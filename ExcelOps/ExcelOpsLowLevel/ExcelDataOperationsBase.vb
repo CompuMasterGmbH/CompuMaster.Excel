@@ -2,6 +2,7 @@
 Option Strict On
 
 Imports System.IO
+Imports System.Reflection
 Imports System.Text
 Imports System.Threading.Tasks
 Imports CompuMaster.Excel.ExcelOps.ExcelDataOperationsOptions
@@ -2641,25 +2642,26 @@ Namespace ExcelOps
             If options Is Nothing Then Throw New ArgumentNullException(NameOf(options))
             EnsureHtmlExportSupported()
             ValidateHtmlChartOptions(options, chartFiles)
-            Dim Result As New System.Text.StringBuilder(128 * 1024)
+            Dim Result As New StringBuilder(128 * 1024)
+            Dim output = CreateHtmlExportWriter(Result, options)
             Dim exportSheetNames As List(Of String)
             Dim activeSheetName As String = Nothing
-            Dim capturedContents As Action(Of StringBuilder)() = Nothing
+            Dim capturedContents As Action(Of HtmlExportWriter)() = Nothing
             If SerializeWorkbookOperations Then
                 Using LockWorkbookOperation()
                     exportSheetNames = GetHtmlExportSheetNames(options)
                     activeSheetName = GetHtmlActiveSheet(exportSheetNames)
                     ValidateFormulaCalculationMode(options.FormulaCalculationMode)
-                    capturedContents = exportSheetNames.Select(Function(name) CaptureHtmlSheetContent(name, options, chartFiles)).ToArray()
+                    capturedContents = exportSheetNames.Select(Function(name) CaptureHtmlSheetContent(name, options, chartFiles, output)).ToArray()
                 End Using
-                Result.AppendLine(options.EffectiveHtmlDocumentHeaderAndBody)
+                output.AppendLine(options.EffectiveHtmlDocumentHeaderAndBody)
             Else
-                Result.AppendLine(options.EffectiveHtmlDocumentHeaderAndBody)
+                output.AppendLine(options.EffectiveHtmlDocumentHeaderAndBody)
                 exportSheetNames = GetHtmlExportSheetNames(options)
             End If
 
             If options.SheetNavigationPosition = HtmlWorkbookExportOptions.SheetNavigationPositions.Top Then
-                options.GenerateWorkbookSubNavigation(Result, If(capturedContents Is Nothing, exportSheetNames, exportSheetNames.ToList()), options)
+                output.AppendMarkup(Sub(builder) options.GenerateWorkbookSubNavigation(builder, If(capturedContents Is Nothing, exportSheetNames, exportSheetNames.ToList()), options))
             End If
 
             Dim ExportAnchorNames = HtmlWorkbookExportOptions.CreateUniqueAnchorNames(ExportSheetNames)
@@ -2668,15 +2670,15 @@ Namespace ExcelOps
                 Dim MySheetName As String = ExportSheetNames(SheetCounter)
                 Dim MyAnchorName As String = ExportAnchorNames(SheetCounter)
                 Dim IsSelected As Boolean = (MySheetName = ActiveSheetName)
-                AppendHtmlSheet(MySheetName, MyAnchorName, IsSelected, Result, options, HtmlDocumentExportParts.ContentOnly, chartFiles,
+                AppendHtmlSheet(MySheetName, MyAnchorName, IsSelected, output, options, HtmlDocumentExportParts.ContentOnly, chartFiles,
                                 If(capturedContents Is Nothing, Nothing, capturedContents(SheetCounter)))
             Next
 
             If options.SheetNavigationPosition = HtmlWorkbookExportOptions.SheetNavigationPositions.Bottom Then
-                options.GenerateWorkbookSubNavigation(Result, If(capturedContents Is Nothing, exportSheetNames, exportSheetNames.ToList()), options)
+                output.AppendMarkup(Sub(builder) options.GenerateWorkbookSubNavigation(builder, If(capturedContents Is Nothing, exportSheetNames, exportSheetNames.ToList()), options))
             End If
 
-            Result.AppendLine().AppendLine(options.EffectiveHtmlDocumentEnd)
+            output.AppendLine().AppendLine(options.EffectiveHtmlDocumentEnd)
             Return Result
         End Function
 
@@ -2709,8 +2711,8 @@ Namespace ExcelOps
         End Function
 
         Private Function CaptureHtmlSheetContent(worksheetName As String, options As HtmlSheetExportOptions,
-                                                 chartFiles As HtmlChartFiles) As Action(Of StringBuilder)
-            Return options.CaptureSheetContent(
+                                                 chartFiles As HtmlChartFiles, output As HtmlExportWriter) As Action(Of HtmlExportWriter)
+            Return options.CaptureSheetContent(output,
                 Sub(captureOptions, content) AppendHtmlSheetContent(worksheetName, content, captureOptions, chartFiles))
         End Function
 
@@ -2823,7 +2825,7 @@ Namespace ExcelOps
         Private Function BuildHtmlSheet(worksheetName As String, options As HtmlSheetExportOptions,
                                         exportedHtmlDocumentParts As HtmlDocumentExportParts, chartFiles As HtmlChartFiles) As StringBuilder
             Dim sb As New StringBuilder()
-            AppendHtmlSheet(worksheetName, HtmlWorkbookExportOptions.Slugify(worksheetName), True, sb, options, exportedHtmlDocumentParts, chartFiles)
+            AppendHtmlSheet(worksheetName, HtmlWorkbookExportOptions.Slugify(worksheetName), True, CreateHtmlExportWriter(sb, options), options, exportedHtmlDocumentParts, chartFiles)
             Return sb
         End Function
 
@@ -2841,42 +2843,103 @@ Namespace ExcelOps
         ''' <exception cref="ArgumentException">The range partially intersects merged cells or header settings conflict.</exception>
         ''' <exception cref="NotSupportedException">The engine does not support ExcelOps HTML export.</exception>
         Public Sub ExportSheetToHtml(worksheetName As String, anchorName As String, initiallyVisible As Boolean, sb As System.Text.StringBuilder, options As HtmlSheetExportOptions, exportedHtmlDocumentParts As HtmlDocumentExportParts)
-            AppendHtmlSheet(worksheetName, anchorName, initiallyVisible, sb, options, exportedHtmlDocumentParts, Nothing)
+            Dim output = CreateHtmlExportWriter(sb, options)
+            Dim start = sb.Length
+            Try
+                AppendHtmlSheet(worksheetName, anchorName, initiallyVisible, output, options, exportedHtmlDocumentParts, Nothing)
+            Catch
+                sb.Length = start
+                Throw
+            End Try
         End Sub
 
-        Private Sub AppendHtmlSheet(worksheetName As String, anchorName As String, initiallyVisible As Boolean, sb As StringBuilder,
+        Private Sub AppendHtmlSheet(worksheetName As String, anchorName As String, initiallyVisible As Boolean, output As HtmlExportWriter,
                                     options As HtmlSheetExportOptions, exportedHtmlDocumentParts As HtmlDocumentExportParts, chartFiles As HtmlChartFiles,
-                                    Optional capturedContent As Action(Of StringBuilder) = Nothing)
-            If sb Is Nothing Then Throw New ArgumentNullException(NameOf(sb))
-            If options Is Nothing Then Throw New ArgumentNullException(NameOf(options))
+                                    Optional capturedContent As Action(Of HtmlExportWriter) = Nothing)
             EnsureHtmlExportSupported()
             ValidateHtmlChartOptions(options, chartFiles)
             ValidateFormulaCalculationMode(options.FormulaCalculationMode)
-            If SerializeWorkbookOperations AndAlso capturedContent Is Nothing AndAlso
-                [Enum].IsDefined(GetType(HtmlDocumentExportParts), exportedHtmlDocumentParts) Then
+            If Not [Enum].IsDefined(GetType(HtmlDocumentExportParts), exportedHtmlDocumentParts) Then
+                Throw New ArgumentOutOfRangeException(NameOf(exportedHtmlDocumentParts))
+            End If
+            If SerializeWorkbookOperations AndAlso capturedContent Is Nothing Then
                 Using LockWorkbookOperation()
-                    capturedContent = CaptureHtmlSheetContent(worksheetName, options, chartFiles)
+                    capturedContent = CaptureHtmlSheetContent(worksheetName, options, chartFiles, output)
                 End Using
             End If
-            Dim appendContent = If(capturedContent, Sub(output) AppendHtmlSheetContent(worksheetName, output, options, chartFiles))
-            Select Case exportedHtmlDocumentParts
-                Case HtmlDocumentExportParts.FullHtmlDocument
-                    sb.AppendLine(options.EffectiveHtmlDocumentHeaderAndBody)
-                    options.GenerateBeginSheetSection(sb, anchorName, initiallyVisible)
-                    options.GenerateSheetSectionTitle(sb, worksheetName)
-                    appendContent(sb)
-                    options.GenerateEndSheetSection(sb)
-                    sb.AppendLine().AppendLine(options.EffectiveHtmlDocumentEnd)
-                Case HtmlDocumentExportParts.ContentOnly
-                    options.GenerateBeginSheetSection(sb, anchorName, initiallyVisible)
-                    options.GenerateSheetSectionTitle(sb, worksheetName)
-                    appendContent(sb)
-                    options.GenerateEndSheetSection(sb)
-                Case HtmlDocumentExportParts.TableOnly
-                    appendContent(sb)
-                Case Else
-                    Throw New ArgumentOutOfRangeException(NameOf(exportedHtmlDocumentParts))
-            End Select
+            If exportedHtmlDocumentParts = HtmlDocumentExportParts.FullHtmlDocument Then
+                output.AppendLine(options.EffectiveHtmlDocumentHeaderAndBody)
+            End If
+            If exportedHtmlDocumentParts <> HtmlDocumentExportParts.TableOnly Then
+                output.AppendMarkup(Sub(builder) options.GenerateBeginSheetSection(builder, anchorName, initiallyVisible))
+                output.AppendMarkup(Sub(builder) options.GenerateSheetSectionTitle(builder, worksheetName))
+            End If
+            If capturedContent Is Nothing Then
+                AppendHtmlSheetContent(worksheetName, output, options, chartFiles)
+            Else
+                capturedContent(output)
+            End If
+            If exportedHtmlDocumentParts <> HtmlDocumentExportParts.TableOnly Then
+                output.AppendMarkup(AddressOf options.GenerateEndSheetSection)
+            End If
+            If exportedHtmlDocumentParts = HtmlDocumentExportParts.FullHtmlDocument Then
+                output.AppendLine().AppendLine(options.EffectiveHtmlDocumentEnd)
+            End If
+        End Sub
+
+        ''' <summary>Gets the default limits of a renderer that supports bounded HTML export.</summary>
+        ''' <value>The default limits, or <see langword="Nothing"/> for a legacy renderer.</value>
+        Protected Overridable ReadOnly Property DefaultHtmlExportResourceLimits As HtmlExportResourceLimits
+            Get
+                Return Nothing
+            End Get
+        End Property
+
+        ''' <summary>Creates the writer used to enforce the engine's HTML export limits.</summary>
+        ''' <param name="builder">The destination for generated HTML.</param>
+        ''' <param name="options">The HTML export options.</param>
+        ''' <returns>A writer with a fresh budget.</returns>
+        ''' <exception cref="ArgumentNullException"><paramref name="builder"/> or <paramref name="options"/> is null.</exception>
+        ''' <exception cref="NotSupportedException">The engine cannot enforce the requested limits.</exception>
+        Protected Function CreateHtmlExportWriter(builder As StringBuilder, options As HtmlSheetExportOptions) As HtmlExportWriter
+            If builder Is Nothing Then Throw New ArgumentNullException(NameOf(builder))
+            If options Is Nothing Then Throw New ArgumentNullException(NameOf(options))
+            EnsureHtmlExportSupported()
+            Dim defaultLimits = DefaultHtmlExportResourceLimits
+            If defaultLimits IsNot Nothing AndAlso Not UsesBudgetedHtmlRenderer() Then defaultLimits = Nothing
+            If options.ResourceLimits IsNot Nothing AndAlso defaultLimits Is Nothing Then
+                Throw New NotSupportedException("This engine does not support configurable HTML export resource limits.")
+            End If
+            Return New HtmlExportWriter(builder, If(options.ResourceLimits, defaultLimits))
+        End Function
+
+        Private Function UsesBudgetedHtmlRenderer() As Boolean
+            Const flags As BindingFlags = BindingFlags.Instance Or BindingFlags.NonPublic
+            Dim engineType = Me.GetType()
+            Dim legacyRenderer = engineType.GetMethod(NameOf(ExportSheetToHtmlInternal), flags, Nothing,
+                                                      {GetType(String), GetType(StringBuilder), GetType(HtmlSheetExportOptions)}, Nothing)
+            Dim boundedRenderer = engineType.GetMethod(NameOf(RenderWorksheetHtml), flags, Nothing,
+                                                       {GetType(String), GetType(HtmlExportWriter), GetType(HtmlSheetExportOptions)}, Nothing)
+            ' A subclass can still replace a built-in renderer through the earlier override.
+            Return boundedRenderer.DeclaringType IsNot GetType(ExcelDataOperationsBase) AndAlso
+                legacyRenderer.DeclaringType.IsAssignableFrom(boundedRenderer.DeclaringType)
+        End Function
+
+        Private Sub RenderWorksheetHtmlCore(worksheetName As String, output As HtmlExportWriter, options As HtmlSheetExportOptions)
+            If output.HasLimits Then
+                RenderWorksheetHtml(worksheetName, output, options)
+            Else
+                ExportSheetToHtmlInternal(worksheetName, output.Builder, options)
+            End If
+        End Sub
+
+        ''' <summary>Writes engine-specific worksheet content using the export's shared resource budget.</summary>
+        ''' <param name="worksheetName">The worksheet to export.</param>
+        ''' <param name="output">The shared writer. Reserve the final worksheet rectangle before rendering it.</param>
+        ''' <param name="options">The HTML export options.</param>
+        ''' <remarks>Override this method along with <see cref="DefaultHtmlExportResourceLimits"/> to support bounded rendering.</remarks>
+        Protected Overridable Sub RenderWorksheetHtml(worksheetName As String, output As HtmlExportWriter, options As HtmlSheetExportOptions)
+            ExportSheetToHtmlInternal(worksheetName, output.Builder, options)
         End Sub
 
         ''' <summary>

@@ -1394,8 +1394,20 @@ Namespace ExcelOps
         End Function
 
         ''' <inheritdoc/>
+        Protected Overrides ReadOnly Property DefaultHtmlExportResourceLimits As HtmlExportResourceLimits
+            Get
+                Return HtmlExportResourceLimits.Default
+            End Get
+        End Property
+
+        ''' <inheritdoc/>
         Protected Overrides Sub ExportSheetToHtmlInternal(worksheetName As String, sb As StringBuilder, options As HtmlSheetExportOptions)
-            ExportSheetToHtmlInternal(Me.Workbook.Worksheets(worksheetName), sb, options)
+            RenderWorksheetHtml(worksheetName, CreateHtmlExportWriter(sb, options), options)
+        End Sub
+
+        ''' <inheritdoc/>
+        Protected Overloads Overrides Sub RenderWorksheetHtml(worksheetName As String, output As HtmlExportWriter, options As HtmlSheetExportOptions)
+            RenderWorksheetHtml(Me.Workbook.Worksheets(worksheetName), output, options)
         End Sub
 
     End Class

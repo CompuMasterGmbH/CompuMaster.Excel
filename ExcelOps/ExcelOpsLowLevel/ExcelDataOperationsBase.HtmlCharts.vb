@@ -24,9 +24,9 @@ Namespace ExcelOps
             End Select
         End Sub
 
-        Private Sub AppendHtmlSheetContent(sheetName As String, output As StringBuilder, options As HtmlSheetExportOptions, chartFiles As HtmlChartFiles)
+        Private Sub AppendHtmlSheetContent(sheetName As String, output As HtmlExportWriter, options As HtmlSheetExportOptions, chartFiles As HtmlChartFiles)
             If options.ChartOutputMode = HtmlChartOutputMode.EngineDefault Then
-                ExportSheetToHtmlInternal(sheetName, output, options)
+                RenderWorksheetHtmlCore(sheetName, output, options)
                 Return
             End If
             Dim isChartSheet = SheetType(sheetName) = ExcelSheetTypes.ChartSheet
@@ -34,7 +34,7 @@ Namespace ExcelOps
                 If isChartSheet Then
                     options.AppendEmptySheetHtml(output)
                 Else
-                    ExportSheetToHtmlInternal(sheetName, output, options)
+                    RenderWorksheetHtmlCore(sheetName, output, options)
                 End If
                 Return
             End If
@@ -42,10 +42,15 @@ Namespace ExcelOps
             Dim imageSource As Func(Of RenderedChart, String) =
                 Function(chart) If(chartFiles Is Nothing, chart.DataUrl(), chartFiles.Add(chart))
             If isChartSheet Then
-                AppendChartImages(output, {ExportChartSheet(sheetName, options.ChartRendering)}, imageSource)
+                output.AppendMarkup(Sub(builder) AppendChartImages(builder, {ExportChartSheet(sheetName, options.ChartRendering)}, imageSource))
             Else
-                ExportWorksheetWithChartsToHtml(sheetName, output, options, imageSource)
+                RenderHtmlWorksheetWithCharts(sheetName, output, options, imageSource)
             End If
+        End Sub
+
+        Friend Overridable Sub RenderHtmlWorksheetWithCharts(worksheetName As String, output As HtmlExportWriter,
+                                                            options As HtmlSheetExportOptions, imageSource As Func(Of RenderedChart, String))
+            output.AppendMarkup(Sub(builder) ExportWorksheetWithChartsToHtml(worksheetName, builder, options, imageSource))
         End Sub
 
         ''' <summary>Appends the worksheet cells and chart images to an HTML export.</summary>

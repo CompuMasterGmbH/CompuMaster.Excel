@@ -130,6 +130,32 @@ dotnet test ExcelOpsTest/TestExcelOps.vbproj -f net8.0 --filter FullyQualifiedNa
 ## Examples
 
 
+### HTML export resource limits
+
+Open XML, EPPlus 4 FixCalcs and EPPlus Polyform apply these defaults to a worksheet or workbook HTML export.
+
+| Limit | Default |
+| --- | ---: |
+| Grid positions per exported worksheet | 100,000 |
+| Combined grid positions per export | 500,000 |
+| HTML output in UTF-16 code units | 24,000,000 |
+
+The grid is the exported rectangle after applying the range options. Its size includes blanks and positions covered by merged cells. The HTML limit includes markup and escaped text. An export exceeding a limit throws `HtmlExportLimitExceededException` before creating or replacing a destination file. The exception supplies the limit name, the configured limit and the amount reached when it stopped the export.
+
+Supply `ResourceLimits` on the export options to give a larger trusted export more room. This example raises the worksheet limit and uses the defaults for the other limits.
+
+```csharp
+using CompuMaster.Excel.ExcelOps;
+
+var options = new HtmlWorkbookExportOptions
+{
+    ResourceLimits = new HtmlExportResourceLimits(maxWorksheetCells: 200_000)
+};
+workbook.ExportWorkbookToHtml("report.html", options);
+```
+
+`HtmlSheetExportOptions` accepts the same setting for a single worksheet. Custom renderers that override the legacy HTML renderer hook continue to use that hook. Implement budgeted rendering to accept explicit limits.
+
 ### Missing formula results in HTML
 
 The EPPlus and Open XML exporters read stored formula results by default. A formula in the exported area without a result raises `MissingCalculatedCellValueException`, with the position and formula. Set `HtmlSheetExportOptions.MissingFormulaResultText` to plain text such as `"#Value?"`, or set it to `""` to explicitly leave the cell blank. The exporter HTML-encodes the replacement text. A computed empty string, zero, false, or an Excel error is a stored result.

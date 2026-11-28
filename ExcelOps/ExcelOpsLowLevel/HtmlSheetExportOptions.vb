@@ -25,21 +25,29 @@ Namespace ExcelOps
             End If
         End Sub
 
-        Friend Function CaptureSheetContent(render As Action(Of HtmlSheetExportOptions, StringBuilder)) As Action(Of StringBuilder)
+        Friend Sub AppendEmptySheetHtml(output As HtmlExportWriter)
+            If _emptySheetOffsets Is Nothing Then
+                output.AppendLine(EffectiveHtmlForEmptySheet())
+            Else
+                _emptySheetOffsets.Add(output.Builder.Length)
+            End If
+        End Sub
+
+        Friend Function CaptureSheetContent(writer As HtmlExportWriter, render As Action(Of HtmlSheetExportOptions, HtmlExportWriter)) As Action(Of HtmlExportWriter)
             Dim captureOptions = DirectCast(MemberwiseClone(), HtmlSheetExportOptions)
             Dim emptySheetOffsets As New List(Of Integer)
             captureOptions._emptySheetOffsets = emptySheetOffsets
-            Dim content As New StringBuilder
+            Dim content = writer.CreateCapture()
             render(captureOptions, content)
-            Dim markup = content.ToString()
+            Dim markup = content.Builder.ToString()
             Return Sub(output)
                        Dim copied = 0
                        For Each offset In emptySheetOffsets
-                           output.Append(markup, copied, offset - copied)
+                           output.Builder.Append(markup, copied, offset - copied)
                            output.AppendLine(EffectiveHtmlForEmptySheet())
                            copied = offset
                        Next
-                       output.Append(markup, copied, markup.Length - copied)
+                       output.Builder.Append(markup, copied, markup.Length - copied)
                    End Sub
         End Function
 
@@ -48,6 +56,11 @@ Namespace ExcelOps
         ''' </summary>
         Public Sub New()
         End Sub
+
+        ''' <summary>Gets or sets custom resource limits for the HTML export.</summary>
+        ''' <value>The limits, or <see langword="Nothing"/> to use the engine's default.</value>
+        ''' <remarks>The Open XML and EPPlus adapters enforce limits during rendering. An adapter must support bounded HTML export to accept non-null limits.</remarks>
+        Public Property ResourceLimits As HtmlExportResourceLimits
 
         ''' <summary>
         ''' Defines how a worksheet title is rendered before exported worksheet data.

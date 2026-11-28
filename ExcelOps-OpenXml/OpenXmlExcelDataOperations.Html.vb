@@ -10,16 +10,27 @@ Namespace ExcelOps
     Partial Public Class OpenXmlExcelDataOperations
 
         ''' <inheritdoc/>
+        Protected Overrides ReadOnly Property DefaultHtmlExportResourceLimits As HtmlExportResourceLimits
+            Get
+                Return HtmlExportResourceLimits.Default
+            End Get
+        End Property
+
+        ''' <inheritdoc/>
         Protected Overrides Sub ExportSheetToHtmlInternal(worksheetName As String, sb As StringBuilder, options As HtmlSheetExportOptions)
-            Using LockWorkbookOperation()
-                ValidateHtmlExportRange(options)
-                ExportWorksheetTableHtml(worksheetName, sb, options, GetWorksheetPart(worksheetName))
-            End Using
+            RenderWorksheetHtml(worksheetName, CreateHtmlExportWriter(sb, options), options)
         End Sub
 
         ''' <inheritdoc/>
-        Protected Overrides Sub ExportWorksheetWithChartsToHtml(worksheetName As String, output As StringBuilder,
-                                                                options As HtmlSheetExportOptions, imageSource As Func(Of RenderedChart, String))
+        Protected Overrides Sub RenderWorksheetHtml(worksheetName As String, output As HtmlExportWriter, options As HtmlSheetExportOptions)
+            Using LockWorkbookOperation()
+                ValidateHtmlExportRange(options)
+                ExportWorksheetTableHtml(worksheetName, output, options, GetWorksheetPart(worksheetName))
+            End Using
+        End Sub
+
+        Friend Overrides Sub RenderHtmlWorksheetWithCharts(worksheetName As String, output As HtmlExportWriter,
+                                                            options As HtmlSheetExportOptions, imageSource As Func(Of RenderedChart, String))
             ValidateOpenXmlChartExport(options.ChartRendering)
             ValidateHtmlExportRange(options)
             Using LockWorkbookOperation()
@@ -48,7 +59,7 @@ Namespace ExcelOps
             End Using
         End Sub
 
-        Private Shared Sub AppendAnchoredHtmlChart(output As StringBuilder, image As RenderedChart, imageSource As Func(Of RenderedChart, String),
+        Private Shared Sub AppendAnchoredHtmlChart(output As HtmlExportWriter, image As RenderedChart, imageSource As Func(Of RenderedChart, String),
                                                    anchor As ChartRectangle, viewport As ChartRectangle)
             output.Append("<img src=""").Append(WebUtility.HtmlEncode(imageSource(image))).
                 Append(""" alt=""").Append(WebUtility.HtmlEncode(image.Name)).
@@ -70,7 +81,7 @@ Namespace ExcelOps
             Return value.ToString("0.###", CultureInfo.InvariantCulture) & "px"
         End Function
 
-        Private Sub ExportWorksheetTableHtml(worksheetName As String, sb As StringBuilder, options As HtmlSheetExportOptions,
+        Private Sub ExportWorksheetTableHtml(worksheetName As String, output As HtmlExportWriter, options As HtmlSheetExportOptions,
                                              part As DocumentFormat.OpenXml.Packaging.WorksheetPart,
                                              Optional grid As ChartGrid = Nothing, Optional viewport As ChartRectangle = Nothing)
             Dim headers = options.EffectiveTableHeaderRowIndexes()
@@ -78,7 +89,7 @@ Namespace ExcelOps
             Dim merges = MergedCells(worksheetName)
             Dim cells = EnumerateWorksheetCells(data).ToList()
             If cells.Count = 0 AndAlso merges.Count = 0 Then
-                options.AppendEmptySheetHtml(sb)
+                options.AppendEmptySheetHtml(output)
                 Return
             End If
             Dim firstRow = If(cells.Count = 0, Integer.MaxValue, cells.Min(Function(c) c.RowIndex))
@@ -96,9 +107,10 @@ Namespace ExcelOps
             lastRow = Math.Min(lastRow, options.LastRowIndex.GetValueOrDefault(lastRow))
             lastColumn = Math.Min(lastColumn, options.LastColumnIndex.GetValueOrDefault(lastColumn))
             If firstRow > lastRow OrElse firstColumn > lastColumn Then
-                options.AppendEmptySheetHtml(sb)
+                options.AppendEmptySheetHtml(output)
                 Return
             End If
+            output.ReserveWorksheet(lastRow - firstRow + 1, lastColumn - firstColumn + 1)
             Dim includedMerges = merges.Where(Function(m) m.AddressStart.RowIndex <= lastRow AndAlso m.AddressEnd.RowIndex >= firstRow AndAlso
                 m.AddressStart.ColumnIndex <= lastColumn AndAlso m.AddressEnd.ColumnIndex >= firstColumn).ToList()
             For Each merge In includedMerges
@@ -115,21 +127,21 @@ Namespace ExcelOps
             Dim palette = GetThemePalette()
             Dim styleCache As New Dictionary(Of UInteger, String)
             Dim formatCache As New Dictionary(Of UInteger, NumberFormat)
-            sb.Append("<table class=""").Append(WebUtility.HtmlEncode(options.TableCssClassName)).Append(""""c)
+            output.Append("<table class=""").AppendEncoded(options.TableCssClassName).Append(""""c)
             If grid Is Nothing Then
-                sb.Append(">"c)
+                output.Append(">"c)
             Else
                 Dim rectangle = grid.Rectangle(firstRow, lastRow, firstColumn, lastColumn)
-                sb.Append(" style=""table-layout:fixed;border-collapse:collapse;width:").Append(CssPixels(rectangle.Width)).
+                output.Append(" style=""table-layout:fixed;border-collapse:collapse;width:").Append(CssPixels(rectangle.Width)).
                     Append(";margin:").Append(CssPixels(rectangle.Y - viewport.Y)).Append(" 0 0 ").
                     Append(CssPixels(rectangle.X - viewport.X)).Append("""><colgroup>")
                 For column = firstColumn To lastColumn
                     Dim width = (grid.Columns.Value(column + 1) - grid.Columns.Value(column)) / ChartRectangle.EmuPerPixel
-                    sb.Append("<col style=""width:").Append(CssPixels(width))
-                    If width = 0 Then sb.Append(";visibility:collapse")
-                    sb.Append(""">")
+                    output.Append("<col style=""width:").Append(CssPixels(width))
+                    If width = 0 Then output.Append(";visibility:collapse")
+                    output.Append(""">")
                 Next
-                sb.Append("</colgroup>")
+                output.Append("</colgroup>")
             End If
             For rowIndex = firstRow To lastRow
                 Dim rowCells = rows(rowIndex).ToDictionary(Function(c) c.ColumnIndex, Function(c) c.Value)
@@ -139,12 +151,12 @@ Namespace ExcelOps
                 Dim rowMerges = includedMerges.Where(Function(m) m.AddressStart.RowIndex <= currentRow AndAlso m.AddressEnd.RowIndex >= currentRow).ToArray()
                 Dim tag = If(headers IsNot Nothing AndAlso headers.Contains(rowIndex), "th", "td")
                 If grid Is Nothing Then
-                    sb.Append("<tr>")
+                    output.Append("<tr>")
                 Else
                     Dim height = (grid.Rows.Value(rowIndex + 1) - grid.Rows.Value(rowIndex)) / ChartRectangle.EmuPerPixel
-                    sb.Append("<tr style=""height:").Append(CssPixels(height))
-                    If height = 0 Then sb.Append(";display:none")
-                    sb.Append(""">")
+                    output.Append("<tr style=""height:").Append(CssPixels(height))
+                    If height = 0 Then output.Append(";display:none")
+                    output.Append(""">")
                 End If
                 Dim columnIndex = firstColumn
                 While columnIndex <= lastColumn
@@ -163,13 +175,13 @@ Namespace ExcelOps
                             content = ReadHtmlCellText(worksheetName, currentRow, columnIndex, cell, format)
                         End If
                         If Not styleCache.ContainsKey(index) Then styleCache.Add(index, HtmlCellStyle(stylesheet, index, palette))
-                        AppendHtmlCell(sb, tag, merge, styleCache(index), content)
+                        AppendHtmlCell(output, tag, merge, styleCache(index), content)
                     End If
                     columnIndex = If(merge Is Nothing, columnIndex + 1, merge.AddressEnd.ColumnIndex + 1)
                 End While
-                sb.AppendLine("</tr>")
+                output.AppendLine("</tr>")
             Next
-            sb.AppendLine("</table>")
+            output.AppendLine("</table>")
         End Sub
 
         Private Function ReadHtmlCellText(sheetName As String, rowIndex As Integer, columnIndex As Integer, cell As Cell, format As NumberFormat) As String
@@ -179,17 +191,17 @@ Namespace ExcelOps
             Return FormatCellValue(value, format)
         End Function
 
-        Private Shared Sub AppendHtmlCell(sb As StringBuilder, tag As String, merge As ExcelRange, style As String, content As String)
-            sb.Append("<").Append(tag)
+        Private Shared Sub AppendHtmlCell(output As HtmlExportWriter, tag As String, merge As ExcelRange, style As String, content As String)
+            output.Append("<").Append(tag)
             If merge IsNot Nothing Then
                 Dim rows = merge.AddressEnd.RowIndex - merge.AddressStart.RowIndex + 1
                 Dim columns = merge.AddressEnd.ColumnIndex - merge.AddressStart.ColumnIndex + 1
-                If rows > 1 Then sb.Append(" rowspan=""").Append(rows).Append(""""c)
-                If columns > 1 Then sb.Append(" colspan=""").Append(columns).Append(""""c)
+                If rows > 1 Then output.Append(" rowspan=""").Append(rows).Append(""""c)
+                If columns > 1 Then output.Append(" colspan=""").Append(columns).Append(""""c)
             End If
-            sb.Append(" style=""").Append(style).Append(""">")
-            sb.Append(WebUtility.HtmlEncode(If(String.IsNullOrEmpty(content), " ", content)))
-            sb.Append("</").Append(tag).Append(">"c)
+            output.Append(" style=""").Append(style).Append(""">")
+            output.AppendEncoded(If(String.IsNullOrEmpty(content), " ", content))
+            output.Append("</").Append(tag).Append(">"c)
         End Sub
 
         Private Function GetThemePalette() As String()
