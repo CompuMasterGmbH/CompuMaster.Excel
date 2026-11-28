@@ -13,11 +13,16 @@ Namespace ExcelOps
         Private Const StandardHashBytes As Integer = 20
         Private Const StandardProvider As String = "Microsoft Enhanced RSA and AES Cryptographic Provider"
 
-        Friend Shared Sub WritePackage(plaintext As Stream, destination As Stream, password As String, method As OpenXmlFileEncryptionMethod)
-            If method = OpenXmlFileEncryptionMethod.Agile Then
-                WriteAgilePackage(plaintext, destination, password)
+        Friend Shared Sub WritePackage(plaintext As Stream, destination As Stream, encryption As OfficeFileEncryption)
+            If encryption.RequiresExplicitRecipients Then
+                Throw New NotSupportedException("This Office workbook has multiple encryption recipients. Explicitly select the encryption or recipients for the output before saving.")
+            End If
+            If encryption.Provider IsNot Nothing Then
+                WriteExtensiblePackage(plaintext, destination, encryption.Provider)
+            ElseIf encryption.Method = OpenXmlFileEncryptionMethod.Agile Then
+                WriteAgilePackage(plaintext, destination, encryption)
             Else
-                WriteStandardPackage(plaintext, destination, password, CInt(method))
+                WriteStandardPackage(plaintext, destination, encryption.Password, CInt(encryption.Method))
             End If
         End Sub
 
@@ -35,7 +40,8 @@ Namespace ExcelOps
             Return package
         End Function
 
-        Private Shared Function ReadPackageSize(package As CfbStream, inputLength As Long, limits As OpenXmlPackageLoadLimits) As Long
+        Private Shared Function ReadPackageSize(package As CfbStream, inputLength As Long, limits As OpenXmlPackageLoadLimits,
+                                                Optional blockSize As Integer = BlockBytes) As Long
             If package.Length > inputLength Then Throw New InvalidDataException("Invalid encrypted Office package stream size.")
             Dim size As Long
             Using reader As New BinaryReader(package, Encoding.UTF8, leaveOpen:=True)
@@ -44,7 +50,7 @@ Namespace ExcelOps
             If size <= 0 OrElse size > limits.MaxInputBytes OrElse size > Integer.MaxValue Then
                 Throw New InvalidDataException("The decrypted Office workbook exceeds the configured input size limit or has an invalid size.")
             End If
-            If package.Length <> 8L + ((size + BlockBytes - 1) \ BlockBytes) * BlockBytes Then
+            If package.Length <> 8L + ((size + blockSize - 1) \ blockSize) * blockSize Then
                 Throw New InvalidDataException("The Office encrypted package stream length does not match its declared size.")
             End If
             Return size

@@ -12,6 +12,8 @@
 
 ### Changes
 
+- `CompuMaster.Excel.OpenXml` preserves supported cell styles, sheet geometry, print settings, conditional formatting, data validation, notes and hyperlinks when importing Excel 2002/2003 XML Spreadsheet. `CompuMaster.Excel.ExcelOps` exposes the legacy header/footer culture option.
+- `CompuMaster.Excel.OpenXml` opens historical Agile cipher variants and adds RSA certificate encryption. `CompuMaster.Excel.ExcelOps` exposes the opening certificate option and the Office extensible provider contract used by `CompuMaster.Excel.OpenXml`.
 - `CompuMaster.Excel.OpenXml` adds XLAM package support and imports Excel 2002/2003 XML Spreadsheet and Flat OPC into editable workbooks for saving as Open XML packages.
 - `CompuMaster.Excel.OpenXml` opens password-protected Office Agile and Standard workbooks, preserves encryption on save, and supports setting a password, changing it, and making explicit plaintext copies. `CompuMaster.Excel.ExcelOps` adds encryption metadata and password hashing limits to `OpenXmlPackageLoadLimits`.
 - `CompuMaster.Excel.OpenXml` reduces repeated worksheet range work during recalculation and matches the reference Excel build for near-zero cancellation and intermediate division rounding.

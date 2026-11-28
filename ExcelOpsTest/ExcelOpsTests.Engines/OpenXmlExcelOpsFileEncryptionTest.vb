@@ -1,4 +1,8 @@
 ﻿Imports System.IO
+Imports System.Security.Cryptography
+Imports System.Security.Cryptography.X509Certificates
+Imports System.Text
+Imports System.Xml.Linq
 Imports CompuMaster.Excel.ExcelOps
 Imports CompuMaster.Epplus4
 Imports CompuMaster.Excel.ExcelOps.ExcelDataOperationsBase
@@ -98,6 +102,159 @@ Partial Public Class OpenXmlExcelOpsTest
             End Using
         Next
     End Sub
+
+    ' The packages use Windows CNG for symmetric encryption and an independent MS-OFFCRYPTO envelope.
+    <TestCase("AesCfb-DesX")>
+    <TestCase("Rc2-TripleDes")>
+    <TestCase("Des-TripleDes112")>
+    Public Sub OpensWindowsCngLegacyAgileFixtures(fixtureName As String)
+        Const password As String = "Legacy-Fixture-Only"
+        Dim source = TestEnvironment.FullPathOfExistingTestFile("test_data", "LegacyAgile-" & fixtureName & ".xlsx")
+        Dim copy = IO.Path.Combine(_directory, "Rekeyed.xlsx")
+        AssertInvalidEncryptionPassword(source, SecondPassword)
+        Using workbook As New OpenXmlExcelDataOperations(source, OpenMode.OpenExistingFile, EncryptionOptions(password))
+            Assert.That(workbook.LookupCellValue(Of Integer)("Sheet1", 0, 0, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(417))
+            workbook.SaveCopyAs(copy, recalculateWorkbook:=False, SaveOptionsForDisabledCalculationEngines.NoReset)
+        End Using
+        Using workbook As New OpenXmlExcelDataOperations(copy, OpenMode.OpenExistingFile, EncryptionOptions(password))
+            Assert.That(workbook.LookupCellValue(Of Integer)("Sheet1", 0, 0, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(417))
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub CertificateEncryptionOpensAndResavesWithTheSameRecipient()
+        Dim path = IO.Path.Combine(_directory, "Certificate.xlsx")
+        Dim copy = IO.Path.Combine(_directory, "CertificateCopy.xlsx")
+#If NETFRAMEWORK Then
+        Using rsa As RSA = New RSACng(2048)
+#Else
+        Using rsa As RSA = System.Security.Cryptography.RSA.Create(2048)
+#End If
+            Dim request As New CertificateRequest("CN=ExcelOps test", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+            Using certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1)),
+                  publicOnly As New X509Certificate2(certificate.RawData)
+                Using workbook As New OpenXmlExcelDataOperations(path, OpenMode.CreateFile, EncryptionOptions(Nothing))
+                    workbook.WriteCellValue("Sheet1", 0, 0, 25)
+                    workbook.SetFileEncryptionCertificate(publicOnly)
+                    workbook.Save()
+                End Using
+                Dim options = EncryptionOptions(Nothing)
+                options.OpenXmlCertificateForOpening = publicOnly
+                Assert.Throws(Of FilePasswordProtectedMismatchException)(
+                    Sub()
+                        Using workbook As New OpenXmlExcelDataOperations(path, OpenMode.OpenExistingFile, options)
+                        End Using
+                    End Sub)
+                options.OpenXmlCertificateForOpening = certificate
+                Using workbook As New OpenXmlExcelDataOperations(path, OpenMode.OpenExistingFile, options)
+                    Assert.That(workbook.FileEncryptionEnabled, [Is].True)
+                    Assert.That(workbook.LookupCellValue(Of Integer)("Sheet1", 0, 0, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(25))
+                    workbook.WriteCellValue("Sheet1", 0, 0, 60)
+                    workbook.SaveCopyAs(copy, recalculateWorkbook:=False, SaveOptionsForDisabledCalculationEngines.NoReset)
+                End Using
+                Using workbook As New OpenXmlExcelDataOperations(copy, OpenMode.OpenExistingFile, options)
+                    Assert.That(workbook.LookupCellValue(Of Integer)("Sheet1", 0, 0, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(60))
+                End Using
+            End Using
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub ExtensibleEncryptionUsesOnlyTheRegisteredProviderAndPreservesItOnSave()
+        Dim path = IO.Path.Combine(_directory, "Provider.xlsx")
+        Dim copy = IO.Path.Combine(_directory, "ProviderCopy.xlsx")
+        Dim provider As New FixtureEncryptionProvider(Guid.NewGuid())
+        Using workbook As New OpenXmlExcelDataOperations(path, OpenMode.CreateFile, EncryptionOptions(Nothing))
+            workbook.WriteCellValue("Sheet1", 0, 0, 81)
+            workbook.SetFileEncryptionProvider(provider)
+            workbook.Save()
+        End Using
+        Dim options = EncryptionOptions(Nothing)
+        Dim mismatched As New FixtureEncryptionProvider(Guid.NewGuid())
+        options.OpenXmlExtensibleEncryptionProvider = mismatched
+        Assert.Throws(Of NotSupportedException)(
+            Sub()
+                Using workbook As New OpenXmlExcelDataOperations(path, OpenMode.OpenExistingFile, options)
+                End Using
+            End Sub)
+        Assert.That(mismatched.Opened, [Is].False)
+        options.OpenXmlExtensibleEncryptionProvider = provider
+        Using workbook As New OpenXmlExcelDataOperations(path, OpenMode.OpenExistingFile, options)
+            Assert.That(workbook.LookupCellValue(Of Integer)("Sheet1", 0, 0, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(81))
+            workbook.WriteCellValue("Sheet1", 0, 0, 94)
+            workbook.SaveCopyAs(copy, recalculateWorkbook:=False, SaveOptionsForDisabledCalculationEngines.NoReset)
+        End Using
+        Using workbook As New OpenXmlExcelDataOperations(copy, OpenMode.OpenExistingFile, options)
+            Assert.That(workbook.LookupCellValue(Of Integer)("Sheet1", 0, 0, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(94))
+        End Using
+    End Sub
+
+    Private NotInheritable Class FixtureEncryptionProvider
+        Implements IOpenXmlExtensibleEncryptionProvider
+
+        Private ReadOnly _key As Byte() = Enumerable.Range(1, 32).Select(Function(index) CByte(index)).ToArray()
+
+        Friend Sub New(id As Guid)
+            ProviderId = id
+        End Sub
+
+        Public ReadOnly Property ProviderId As Guid Implements IOpenXmlExtensibleEncryptionProvider.ProviderId
+
+        Friend Property Opened As Boolean
+
+        Public Function Decrypt(container As Stream, maximumPlaintextBytes As Long) As Stream Implements IOpenXmlExtensibleEncryptionProvider.Decrypt
+            Opened = True
+            Using root = RootStorage.Open(container, StorageModeFlags.LeaveOpen), package = root.OpenStream("EncryptedPackage"),
+                  reader As New BinaryReader(package), aes = System.Security.Cryptography.Aes.Create(), tagger As New HMACSHA256(_key)
+                Dim length = reader.ReadInt64()
+                If length <= 0 OrElse length > maximumPlaintextBytes Then Throw New InvalidDataException("Invalid test package size.")
+                Dim tag = reader.ReadBytes(32)
+                Dim authenticated = reader.ReadBytes(CInt(package.Length - package.Position))
+                If Not tag.SequenceEqual(tagger.ComputeHash(authenticated)) Then Throw New InvalidDataException("Invalid test package authentication.")
+                aes.Key = _key
+                aes.IV = authenticated.Take(16).ToArray()
+                Using cipher = aes.CreateDecryptor()
+                    Dim decoded = cipher.TransformFinalBlock(authenticated, 16, authenticated.Length - 16)
+                    If decoded.Length <> length Then Throw New InvalidDataException("Incorrect test package length.")
+                    Return New MemoryStream(decoded, writable:=False)
+                End Using
+            End Using
+        End Function
+
+        Public Sub Encrypt(plaintext As Stream, container As Stream) Implements IOpenXmlExtensibleEncryptionProvider.Encrypt
+            Using copy As New MemoryStream(), aes = System.Security.Cryptography.Aes.Create(), tagger As New HMACSHA256(_key),
+                  root = RootStorage.Create(container, OpenMcdf.Version.V3, StorageModeFlags.LeaveOpen)
+                plaintext.CopyTo(copy)
+                aes.Key = _key
+                Dim authenticated As Byte()
+                Using cipher = aes.CreateEncryptor()
+                    authenticated = aes.IV.Concat(cipher.TransformFinalBlock(copy.GetBuffer(), 0, CInt(copy.Length))).ToArray()
+                End Using
+                Using package = root.CreateStream("EncryptedPackage"), writer As New BinaryWriter(package)
+                    writer.Write(copy.Length)
+                    writer.Write(tagger.ComputeHash(authenticated))
+                    writer.Write(authenticated)
+                End Using
+                Using info = root.CreateStream("EncryptionInfo"), writer As New BinaryWriter(info)
+                    Dim providerName = Encoding.Unicode.GetBytes(ProviderId.ToString("B") & ChrW(0))
+                    writer.Write(4US)
+                    writer.Write(3US)
+                    writer.Write(&H10UI)
+                    writer.Write(CUInt(32 + providerName.Length))
+                    writer.Write(&H10UI)
+                    writer.Write(New Byte(27) {})
+                    writer.Write(providerName)
+                    Dim ns As XNamespace = "urn:schemas-microsoft-com:office:office"
+                    Dim metadata = New XElement(ns + "EncryptionData", New XElement(ns + "EncryptionProvider",
+                        New XAttribute("Id", ProviderId.ToString("B")), New XAttribute("Url", "https://example.invalid"),
+                        New XElement(ns + "EncryptionProviderData")))
+                    writer.Write(Encoding.Unicode.GetPreamble())
+                    writer.Write(Encoding.Unicode.GetBytes(metadata.ToString()))
+                End Using
+            End Using
+        End Sub
+
+    End Class
 
     <Test>
     Public Sub OrdinarySavesPreserveEncryptionAndExplicitCopiesHaveTheirOwnPassword()

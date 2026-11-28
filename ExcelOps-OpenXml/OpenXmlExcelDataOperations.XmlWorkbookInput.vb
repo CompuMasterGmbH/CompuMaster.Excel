@@ -34,7 +34,7 @@ Namespace ExcelOps
             Dim converted As New MemoryStream()
             Try
                 If xml.Root.Name = Excel2003 + "Workbook" Then
-                    ImportExcel2003Workbook(xml.Root, converted)
+                    ImportExcel2003Workbook(xml.Root, converted, LoadOptions.OpenXmlLegacyHeaderFooterCulture)
                 ElseIf xml.Root.Name = FlatOpc + "package" Then
                     If xml.Root.Elements(FlatOpc + "part").Count() > PackageLoadLimits.MaxZipEntries Then
                         Throw New InvalidDataException("The Flat OPC workbook exceeds the package part count limit.")
@@ -63,9 +63,11 @@ Namespace ExcelOps
                 (length >= 2 AndAlso bytes(0) = 0 AndAlso bytes(1) = AscW("<"c))
         End Function
 
-        Private Shared Sub ImportExcel2003Workbook(root As XElement, output As Stream)
-            If root.Descendants(Excel2003 + "NamedRange").Any() OrElse root.Descendants(Excel2003 + "Names").Any() Then
-                Throw New NotSupportedException("Import of named ranges from Excel XML Spreadsheet is not supported.")
+        Private Shared Sub ImportExcel2003Workbook(root As XElement, output As Stream, headerFooterCulture As CultureInfo)
+            Dim germanCodes = headerFooterCulture?.TwoLetterISOLanguageName = "de"
+            If headerFooterCulture IsNot Nothing AndAlso Not headerFooterCulture.Equals(CultureInfo.InvariantCulture) AndAlso
+                Not germanCodes AndAlso headerFooterCulture.TwoLetterISOLanguageName <> "en" Then
+                Throw New NotSupportedException("The Excel XML Spreadsheet header and footer culture must be invariant, English, or German.")
             End If
             If root.Descendants(Excel2003Options + "PivotTable").Any() OrElse
                 root.Descendants().Any(Function(element) element.Name.NamespaceName = "http://schemas.microsoft.com/office/excel/2003/xml") Then
@@ -81,7 +83,10 @@ Namespace ExcelOps
                 workbook.Workbook = New Workbook(
                     New WorkbookProperties With {.Date1904 = workbookOptions?.Element(Excel2003Options + "Date1904") IsNot Nothing},
                     views, sheets)
-                Dim styles = ImportExcel2003NumberFormats(root, workbook)
+                Dim styles = ImportExcel2003Styles(root, workbook)
+                Dim differential As New DifferentialFormats()
+                Dim definedNames As New DefinedNames()
+                AppendExcel2003DefinedNames(definedNames, root, Nothing)
                 Dim names As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
                 For Each item In root.Elements(Excel2003 + "Worksheet")
                     Dim name = CStr(item.Attribute(Excel2003 + "Name"))
@@ -89,7 +94,7 @@ Namespace ExcelOps
                         Throw New InvalidDataException("Invalid or duplicate Excel XML Spreadsheet sheet name.")
                     End If
                     Dim worksheet = workbook.AddNewPart(Of WorksheetPart)()
-                    worksheet.Worksheet = ReadExcel2003Sheet(item, styles)
+                    ReadExcel2003Sheet(worksheet, item, styles, differential, germanCodes)
                     Dim options = item.Element(Excel2003Options + "WorksheetOptions")
                     Dim sheet As New Sheet With {.Name = name, .Id = workbook.GetIdOfPart(worksheet), .SheetId = CUInt(names.Count)}
                     Select Case CStr(options?.Element(Excel2003Options + "Visible"))
@@ -98,48 +103,41 @@ Namespace ExcelOps
                     End Select
                     If options?.Element(Excel2003Options + "Selected") IsNot Nothing AndAlso sheet.State Is Nothing Then view.ActiveTab = sheet.SheetId.Value - 1UI
                     sheets.AppendChild(sheet)
+                    AppendExcel2003DefinedNames(definedNames, item, CUInt(names.Count - 1))
                 Next
+                If definedNames.HasChildren Then workbook.Workbook.AppendChild(definedNames)
+                If differential.HasChildren Then
+                    differential.Count = CUInt(differential.ChildElements.Count)
+                    Dim stylePart = If(workbook.WorkbookStylesPart, workbook.AddNewPart(Of WorkbookStylesPart)())
+                    If stylePart.Stylesheet Is Nothing Then stylePart.Stylesheet = New Stylesheet()
+                    stylePart.Stylesheet.DifferentialFormats = differential
+                End If
                 If names.Count = 0 Then Throw New InvalidDataException("The Excel XML Spreadsheet has no worksheets.")
             End Using
         End Sub
 
-        Private Shared Function ImportExcel2003NumberFormats(root As XElement, workbook As WorkbookPart) As Dictionary(Of String, UInteger)
-            Dim formats As New NumberingFormats()
-            Dim cellFormats As New CellFormats(New CellFormat())
-            Dim styles As New Dictionary(Of String, UInteger)(StringComparer.Ordinal)
-            For Each style In root.Elements(Excel2003 + "Styles").Elements(Excel2003 + "Style")
-                Dim code = CStr(style.Element(Excel2003 + "NumberFormat")?.Attribute(Excel2003 + "Format"))
-                If String.IsNullOrEmpty(code) Then Continue For
-                Dim id = 164UI + CUInt(formats.ChildElements.Count)
-                formats.AppendChild(New NumberingFormat With {.NumberFormatId = id, .FormatCode = code})
-                styles.Add(CStr(style.Attribute(Excel2003 + "ID")), CUInt(cellFormats.ChildElements.Count))
-                cellFormats.AppendChild(New CellFormat With {.NumberFormatId = id, .ApplyNumberFormat = True})
-            Next
-            If styles.Count > 0 Then
-                formats.Count = CUInt(formats.ChildElements.Count)
-                cellFormats.Count = CUInt(cellFormats.ChildElements.Count)
-                workbook.AddNewPart(Of WorkbookStylesPart)().Stylesheet = New Stylesheet(formats,
-                    New Fonts(New Font()), New Fills(New Fill(New PatternFill With {.PatternType = PatternValues.None}),
-                        New Fill(New PatternFill With {.PatternType = PatternValues.Gray125})),
-                    New Borders(New Border()), New CellStyleFormats(New CellFormat()), cellFormats)
-            End If
-            Return styles
-        End Function
-
-        Private Shared Function ReadExcel2003Sheet(item As XElement, styles As Dictionary(Of String, UInteger)) As Worksheet
+        Private Shared Sub ReadExcel2003Sheet(part As WorksheetPart, item As XElement, styles As Dictionary(Of String, UInteger),
+                                              differential As DifferentialFormats, germanCodes As Boolean)
             Dim table = item.Element(Excel2003 + "Table")
             Dim data As New SheetData()
-            Dim worksheet As New Worksheet(data)
-            If table Is Nothing Then Return worksheet
-            If item.Elements(Excel2003 + "Table").Skip(1).Any() OrElse table.Attribute(Excel2003 + "TopCell") IsNot Nothing OrElse
-                table.Attribute(Excel2003 + "LeftCell") IsNot Nothing Then
+            Dim worksheet As New Worksheet()
+            part.Worksheet = worksheet
+            Dim links As New Hyperlinks()
+            Dim notes As New List(Of KeyValuePair(Of String, XElement))()
+            Dim options = item.Element(Excel2003Options + "WorksheetOptions")
+            AppendExcel2003SheetView(worksheet, options)
+            If table IsNot Nothing Then AppendExcel2003Dimensions(worksheet, table, styles)
+            worksheet.AppendChild(data)
+            If table IsNot Nothing AndAlso (item.Elements(Excel2003 + "Table").Skip(1).Any() OrElse
+                table.Attribute(Excel2003 + "TopCell") IsNot Nothing OrElse table.Attribute(Excel2003 + "LeftCell") IsNot Nothing) Then
                 Throw New NotSupportedException("Import of multiple or offset Excel XML Spreadsheet tables is not supported.")
             End If
             Dim merges As New MergeCells()
             Dim rowNumber As Integer
-            For Each row In table.Elements(Excel2003 + "Row")
+            For Each row In item.Elements(Excel2003 + "Table").Elements(Excel2003 + "Row")
                 rowNumber = ReadXmlSpreadsheetIndex(row, "Index", rowNumber + 1, rowNumber + 1, 65536)
                 Dim destination As New Row With {.RowIndex = CUInt(rowNumber)}
+                SetExcel2003RowLayout(row, destination, styles)
                 Dim columnNumber As Integer = 0
                 For Each source In row.Elements(Excel2003 + "Cell")
                     columnNumber = ReadXmlSpreadsheetIndex(source, "Index", columnNumber + 1, columnNumber + 1, 256)
@@ -148,6 +146,9 @@ Namespace ExcelOps
                     Dim styleName = CStr(source.Attribute(Excel2003 + "StyleID"))
                     If styleName IsNot Nothing AndAlso styles.TryGetValue(styleName, style) Then cell.StyleIndex = style
                     destination.AppendChild(cell)
+                    AppendExcel2003CellLink(part, links, source, cell.CellReference.Value)
+                    Dim note = source.Element(Excel2003 + "Comment")
+                    If note IsNot Nothing Then notes.Add(New KeyValuePair(Of String, XElement)(cell.CellReference.Value, note))
                     Dim across = ReadXmlSpreadsheetIndex(source, "MergeAcross", 0, 0, 256 - columnNumber)
                     Dim down = ReadXmlSpreadsheetIndex(source, "MergeDown", 0, 0, 65536 - rowNumber)
                     If across + down > 0 Then
@@ -159,8 +160,12 @@ Namespace ExcelOps
                 data.AppendChild(destination)
             Next
             If merges.HasChildren Then worksheet.AppendChild(merges)
-            Return worksheet
-        End Function
+            AppendExcel2003CellRules(worksheet, item, differential)
+            If links.HasChildren Then worksheet.AppendChild(links)
+            AppendExcel2003PageLayout(worksheet, options, germanCodes)
+            AppendExcel2003PageBreaks(worksheet, item.Element(Excel2003Options + "PageBreaks"))
+            AppendExcel2003Notes(part, notes)
+        End Sub
 
         Private Shared Function ReadXmlSpreadsheetIndex(element As XElement, name As String, fallback As Integer, minimum As Integer, maximum As Integer) As Integer
             Dim value = CStr(element.Attribute(Excel2003 + name))
@@ -177,13 +182,7 @@ Namespace ExcelOps
             End If
             Dim formula = CStr(source.Attribute(Excel2003 + "Formula"))
             If formula IsNot Nothing Then
-                If formula.Length < 2 OrElse formula(0) <> "="c Then Throw New InvalidDataException("Invalid Excel XML Spreadsheet formula.")
-                Try
-                    cell.CellFormula = New CellFormula(XmlSpreadsheetReferences.Replace(formula.Substring(1),
-                        Function(token) ConvertXmlSpreadsheetReference(token, row, column)))
-                Catch ex As RegexMatchTimeoutException
-                    Throw New InvalidDataException("The Excel XML Spreadsheet formula could not be converted.", ex)
-                End Try
+                cell.CellFormula = New CellFormula(ConvertExcel2003Formula(formula, row, column))
             End If
             Dim value = source.Element(Excel2003 + "Data")
             If value Is Nothing Then Return cell
@@ -191,7 +190,8 @@ Namespace ExcelOps
                 Case "String"
                     If cell.CellFormula Is Nothing Then
                         cell.DataType = CellValues.InlineString
-                        cell.InlineString = New InlineString(New Text(EncodeText(value.Value)) With {.Space = SpaceProcessingModeValues.Preserve})
+                        cell.InlineString = New InlineString()
+                        AppendExcel2003RichText(cell.InlineString, value)
                         Return cell
                     End If
                     cell.DataType = CellValues.String
@@ -213,6 +213,17 @@ Namespace ExcelOps
                     Throw New NotSupportedException("Unsupported cell data type in Excel XML Spreadsheet.")
             End Select
             Return cell
+        End Function
+
+        Private Shared Function ConvertExcel2003Formula(formula As String, row As Integer, column As Integer) As String
+            If String.IsNullOrEmpty(formula) OrElse formula.Length < 2 OrElse formula(0) <> "="c Then
+                Throw New InvalidDataException("Invalid Excel XML Spreadsheet formula or defined name.")
+            End If
+            Try
+                Return XmlSpreadsheetReferences.Replace(formula.Substring(1), Function(token) ConvertXmlSpreadsheetReference(token, row, column))
+            Catch ex As RegexMatchTimeoutException
+                Throw New InvalidDataException("The Excel XML Spreadsheet formula could not be converted.", ex)
+            End Try
         End Function
 
         Private Shared Function ConvertXmlSpreadsheetReference(token As Match, row As Integer, column As Integer) As String

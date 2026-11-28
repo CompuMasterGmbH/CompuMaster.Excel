@@ -1,15 +1,16 @@
-﻿Namespace ExcelOps
+﻿Imports System.Security.Cryptography.X509Certificates
+
+Namespace ExcelOps
 
     Partial Public Class OpenXmlExcelDataOperations
 
-        Private _fileEncryptionPassword As String
-        Private _fileEncryptionMethod As OpenXmlFileEncryptionMethod
+        Private _fileEncryption As OfficeFileEncryption
 
         ''' <summary>Gets whether subsequent saves use file encryption.</summary>
         Public ReadOnly Property FileEncryptionEnabled As Boolean
             Get
                 SyncLock WorkbookSaveLock
-                    Return _fileEncryptionPassword IsNot Nothing
+                    Return _fileEncryption IsNot Nothing
                 End SyncLock
             End Get
         End Property
@@ -31,8 +32,7 @@
             If String.IsNullOrEmpty(password) Then Throw New ArgumentException("A file encryption password is required.", NameOf(password))
             SyncLock WorkbookSaveLock
                 If IsClosed Then Throw New InvalidOperationException("No workbook is open.")
-                _fileEncryptionPassword = password
-                _fileEncryptionMethod = method
+                _fileEncryption = New OfficeFileEncryption(password:=password, method:=method)
             End SyncLock
         End Sub
 
@@ -41,8 +41,7 @@
         Public Sub RemoveFileEncryption()
             SyncLock WorkbookSaveLock
                 If IsClosed Then Throw New InvalidOperationException("No workbook is open.")
-                _fileEncryptionPassword = Nothing
-                _fileEncryptionMethod = OpenXmlFileEncryptionMethod.Agile
+                _fileEncryption = Nothing
             End SyncLock
         End Sub
 
@@ -66,7 +65,39 @@
                 Throw New ArgumentException("Use a nonempty password or Nothing for an unencrypted copy.", NameOf(fileEncryptionPassword))
             End If
             SyncLock WorkbookSaveLock
-                SaveCopyWithEncryption(filePath, recalculateWorkbook, cachedCalculationsOption, fileEncryptionPassword, method, requireSeparatePath:=True)
+                Dim encryption = If(fileEncryptionPassword Is Nothing, Nothing, New OfficeFileEncryption(password:=fileEncryptionPassword, method:=method))
+                SaveCopyWithEncryption(filePath, recalculateWorkbook, cachedCalculationsOption, encryption, requireSeparatePath:=True)
+            End SyncLock
+        End Sub
+
+        ''' <summary>Uses the recipient certificate for subsequent Agile-encrypted saves.</summary>
+        ''' <param name="recipient">An X.509 certificate containing an RSA public key.</param>
+        ''' <remarks>The engine stores only the public certificate. Existing encryption recipients are replaced.</remarks>
+        ''' <exception cref="ArgumentNullException">The recipient is null.</exception>
+        ''' <exception cref="ArgumentException">The recipient does not contain a suitable RSA public key.</exception>
+        ''' <exception cref="InvalidOperationException">The workbook is closed.</exception>
+        Public Sub SetFileEncryptionCertificate(recipient As X509Certificate2)
+            If recipient Is Nothing Then Throw New ArgumentNullException(NameOf(recipient))
+            Using rsa = recipient.GetRSAPublicKey()
+                If rsa Is Nothing OrElse rsa.KeySize < 2048 Then Throw New ArgumentException("An RSA recipient certificate of at least 2048 bits is required.", NameOf(recipient))
+            End Using
+            SyncLock WorkbookSaveLock
+                If IsClosed Then Throw New InvalidOperationException("No workbook is open.")
+                _fileEncryption = New OfficeFileEncryption(certificate:=recipient.RawData)
+            End SyncLock
+        End Sub
+
+        ''' <summary>Uses an application-supplied Office extensible encryption provider for subsequent saves.</summary>
+        ''' <param name="provider">A trusted provider that writes Office compound containers for its registered identifier.</param>
+        ''' <exception cref="ArgumentNullException">The provider is null.</exception>
+        ''' <exception cref="ArgumentException">The provider identifier is empty.</exception>
+        ''' <exception cref="InvalidOperationException">The workbook is closed.</exception>
+        Public Sub SetFileEncryptionProvider(provider As IOpenXmlExtensibleEncryptionProvider)
+            If provider Is Nothing Then Throw New ArgumentNullException(NameOf(provider))
+            If provider.ProviderId = Guid.Empty Then Throw New ArgumentException("An Office encryption provider identifier is required.", NameOf(provider))
+            SyncLock WorkbookSaveLock
+                If IsClosed Then Throw New InvalidOperationException("No workbook is open.")
+                _fileEncryption = New OfficeFileEncryption(provider:=provider)
             End SyncLock
         End Sub
 

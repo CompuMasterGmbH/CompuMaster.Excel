@@ -160,6 +160,19 @@ Namespace ExcelOps
         ''' <returns>The password required to open the workbook, or <see langword="Nothing"/> when no password is configured.</returns>
         Public Property PasswordForOpening As String
 
+        ''' <summary>Gets or sets the certificate used to open certificate-encrypted Open XML workbooks.</summary>
+        ''' <remarks>Supply an X.509 certificate with its RSA private key. The caller owns the certificate. The engine uses the private key only during opening.</remarks>
+        Public Property OpenXmlCertificateForOpening As System.Security.Cryptography.X509Certificates.X509Certificate2
+
+        ''' <summary>Gets or sets the trusted provider used to open matching Office extensible encryption containers.</summary>
+        ''' <remarks>The engine invokes the provider only when its identifier matches the workbook header.</remarks>
+        Public Property OpenXmlExtensibleEncryptionProvider As IOpenXmlExtensibleEncryptionProvider
+
+        ''' <summary>Gets or sets the language of Excel XML Spreadsheet header and footer codes.</summary>
+        ''' <value>Use a German culture for localized German codes, or <see langword="Nothing"/> for invariant Excel codes.</value>
+        ''' <remarks>This setting is independent of worksheet formula and value conversion cultures. It only affects Excel 2002/2003 XML imports.</remarks>
+        Public Property OpenXmlLegacyHeaderFooterCulture As CultureInfo
+
         ''' <summary>Gets or sets the resource limits used when opening an Open XML workbook.</summary>
         ''' <value>The limits, or <see langword="Nothing"/> to use <see cref="OpenXmlPackageLoadLimits.Default"/>.</value>
         ''' <remarks>The Open XML engine applies these limits to file paths, byte arrays and streams.</remarks>
@@ -191,6 +204,9 @@ Namespace ExcelOps
                 .FormulaLocalClock = Me.FormulaLocalClock,
                 .FormulaSession = Me.FormulaSession,
                 .OpenXmlPackageLoadLimits = Me.OpenXmlPackageLoadLimits,
+                .OpenXmlCertificateForOpening = Me.OpenXmlCertificateForOpening,
+                .OpenXmlExtensibleEncryptionProvider = Me.OpenXmlExtensibleEncryptionProvider,
+                .OpenXmlLegacyHeaderFooterCulture = Me.OpenXmlLegacyHeaderFooterCulture,
                 .AllowedNativeRtdProgIds = Me.AllowedNativeRtdProgIds?.ToArray(),
                 .FormulaWorkbookName = Me.FormulaWorkbookName,
                 .AllowKnownStructuralReferenceDifferences = Me.AllowKnownStructuralReferenceDifferences,
