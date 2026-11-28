@@ -43,13 +43,15 @@ The Open XML engine checks the compressed input and ZIP expansion before opening
 
 | Limit | Default |
 | --- | ---: |
-| Compressed input | 128 MiB |
+| Compressed or encrypted input | 128 MiB |
 | ZIP entries | 20,000 |
 | Uncompressed size per entry | 512 MiB |
 | Total uncompressed size | 1 GiB |
 | Uncompressed size per `.xml`, `.rels` or `.vml` entry | 128 MiB |
 | Decoded characters per XML part in the SDK and engine XML readers | 134,217,728 |
 | Uncompressed to compressed size ratio per entry | 200:1 |
+| Office encryption metadata | 1 MiB |
+| Office password hash iterations during opening | 1,000,000 |
 
 When a package exceeds a limit during opening, the engine raises `FileCorruptedOrInvalidFileFormatException`. For a limit enforced before parsing, the inner `InvalidDataException` identifies the limit that was exceeded. An XML reader can raise an `XmlException` when reading a part on demand. Set a limit explicitly for a trusted workbook that needs it.
 
@@ -65,6 +67,31 @@ using var workbook = new OpenXmlExcelDataOperations("trusted-report.xlsx", OpenM
 ```
 
 The limits bound package reading. For processing files supplied by unknown parties, also set application-level time and memory limits, and keep formula recalculation disabled unless the workflow requires it.
+
+## Password-encrypted workbooks
+
+Open an Office Agile AES-CBC workbook by setting `ExcelDataOperationsOptions.PasswordForOpening` before opening it from a path, byte array or stream. A missing or incorrect password raises `FilePasswordProtectedMismatchException`. The opening password applies only to encrypted input. The engine checks the file's integrity before handing the decrypted ZIP package to the Open XML SDK. The load limits cover the encrypted input, password work and the decrypted package. [Microsoft Office encryption specification](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-offcrypto/2995dc93-0564-468c-891a-d950464479fb)
+
+`Save`, `SaveAs` and `SaveCopyAs` preserve encryption and the opening password by default. The engine writes new encrypted outputs with AES-256, SHA-512 and 100,000 password hash iterations. It constructs the plaintext package in memory and writes only encrypted data to the temporary output file.
+
+```csharp
+using CompuMaster.Excel.ExcelOps;
+using static CompuMaster.Excel.ExcelOps.ExcelDataOperationsBase;
+
+var options = new ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
+{
+    PasswordForOpening = existingPassword
+};
+using var workbook = new OpenXmlExcelDataOperations("protected.xlsx", OpenMode.OpenExistingFile, options);
+workbook.WriteCellValue("Inputs", 0, 0, "Updated");
+workbook.Save(false, SaveOptionsForDisabledCalculationEngines.NoReset);
+workbook.SaveCopyAs("protected-copy.xlsx", false, SaveOptionsForDisabledCalculationEngines.NoReset,
+    fileEncryptionPassword: copyPassword);
+workbook.SaveCopyAs("plain-copy.xlsx", false, SaveOptionsForDisabledCalculationEngines.NoReset,
+    fileEncryptionPassword: null);
+```
+
+Use `SetFileEncryptionPassword` on a new or open workbook to set the password for subsequent saves. Call `RemoveFileEncryption` before saving to persist a plaintext version. The password argument on `SaveCopyAs` controls only the separate copy. Excel's **Encrypt with Password** command produces an opening password. Worksheet and workbook structure protection use separate APIs. Older Office Standard Encryption and certificate-based protection require another reader. [Excel file protection](https://support.microsoft.com/en-us/excel/protection-and-security-in-excel)
 
 ## Formula syntax and calculation
 

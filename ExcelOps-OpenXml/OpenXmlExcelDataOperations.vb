@@ -140,9 +140,6 @@ Namespace ExcelOps
             If options.DisableCalculationEngine.Value AndAlso Not options.DisableInitialCalculation.Value Then
                 Throw CalculationFeatureDisabled()
             End If
-            If Not String.IsNullOrEmpty(options.PasswordForOpening) Then
-                Throw New NotSupportedException("The Open XML SDK engine does not open password-encrypted workbooks.")
-            End If
         End Sub
 
         ''' <inheritdoc/>
@@ -170,9 +167,18 @@ Namespace ExcelOps
             Dim snapshot As New MemoryStream()
             Try
                 CopyBoundedPackageInput(data, snapshot)
+                Dim encrypted = OfficeAgileEncryption.IsCompoundFile(snapshot)
+                If encrypted Then
+                    Dim plaintext = OfficeAgileEncryption.OpenPackage(snapshot, PasswordForOpening, FilePath, PackageLoadLimits)
+                    snapshot.Dispose()
+                    snapshot = plaintext
+                End If
                 ValidatePackageInput(snapshot)
                 OpenSnapshot(snapshot)
-            Catch ex As InvalidDataException
+                _fileEncryptionPassword = If(encrypted, PasswordForOpening, Nothing)
+            Catch ex As Exception When TypeOf ex Is InvalidDataException OrElse TypeOf ex Is XmlException OrElse
+                                       TypeOf ex Is Security.Cryptography.CryptographicException OrElse TypeOf ex Is EndOfStreamException OrElse
+                                       TypeOf ex Is OpenMcdf.FileFormatException
                 snapshot.Dispose()
                 Throw New FileCorruptedOrInvalidFileFormatException(FilePath, ex)
             Catch
@@ -324,6 +330,7 @@ Namespace ExcelOps
                 If _formulaWorkbookName IsNot Nothing Then _formulaSession.DetachWorkbook(_formulaWorkbookName, Me)
                 _formulaWorkbookName = Nothing
                 _document = Nothing
+                _fileEncryptionPassword = Nothing
                 _source?.Dispose()
                 _source = Nothing
                 _changedSheets.Clear()
@@ -393,6 +400,10 @@ Namespace ExcelOps
 
         ''' <inheritdoc/>
         Protected Overrides Sub SaveAsInternal(fileName As String, cachedCalculationsOption As SaveOptionsForDisabledCalculationEngines)
+            SaveFileAsInternal(fileName, cachedCalculationsOption, _fileEncryptionPassword)
+        End Sub
+
+        Private Sub SaveFileAsInternal(fileName As String, cachedCalculationsOption As SaveOptionsForDisabledCalculationEngines, encryptionPassword As String)
             Dim destination = ValidateSaveDestination(fileName)
             Dim documentType = GetDocumentType(destination)
             Dim clearCache = cachedCalculationsOption = SaveOptionsForDisabledCalculationEngines.AlwaysResetCalculatedValuesForForcedCellRecalculation OrElse
@@ -403,7 +414,19 @@ Namespace ExcelOps
             Dim temporaryFile As New FileStream(temporaryPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None)
             Try
                 Using output = temporaryFile
-                    WritePackage(output, clearCache, documentType, _vbaProjectRemoved OrElse IsMacroFree(documentType))
+                    Dim removeVba = _vbaProjectRemoved OrElse IsMacroFree(documentType)
+                    If encryptionPassword Is Nothing Then
+                        WritePackage(output, clearCache, documentType, removeVba)
+                    Else
+                        Using plaintext As New MemoryStream()
+                            Try
+                                WritePackage(plaintext, clearCache, documentType, removeVba)
+                                OfficeAgileEncryption.WritePackage(plaintext, output, encryptionPassword)
+                            Finally
+                                Array.Clear(plaintext.GetBuffer(), 0, CInt(plaintext.Length))
+                            End Try
+                        End Using
+                    End If
                 End Using
                 If File.Exists(destination) Then
                     File.Replace(temporaryPath, destination, Nothing)
@@ -417,11 +440,17 @@ Namespace ExcelOps
 
         ''' <inheritdoc/>
         Protected Overrides Sub SaveCopyAsCore(filePath As String, recalculateWorkbook As Boolean?, cachedCalculationsOption As SaveOptionsForDisabledCalculationEngines)
-            Dim destination = ValidateSaveDestination(filePath)
+            SaveCopyWithEncryption(filePath, recalculateWorkbook, cachedCalculationsOption, _fileEncryptionPassword)
+        End Sub
+
+        Private Sub SaveCopyWithEncryption(filePath As String, recalculateWorkbook As Boolean?,
+                                           cachedCalculationsOption As SaveOptionsForDisabledCalculationEngines, encryptionPassword As String,
+                                           Optional requireSeparatePath As Boolean = False)
+            Dim destination = ValidateSaveDestination(filePath, requireSeparatePath)
             EnsureVisibleSheetForSave()
             If Not recalculateWorkbook.GetValueOrDefault(RecalculationRequired AndAlso Not CalculationModuleDisabled) Then
                 SaveInternal_ApplyCachedCalculationOption(cachedCalculationsOption)
-                SaveAsInternal(destination, cachedCalculationsOption)
+                SaveFileAsInternal(destination, cachedCalculationsOption, encryptionPassword)
                 Return
             End If
 
@@ -439,6 +468,7 @@ Namespace ExcelOps
                     calculation.Commit()
                     copy.RecalculationRequired = False
                 End If
+                copy._fileEncryptionPassword = encryptionPassword
                 copy.SaveAs(destination, recalculateWorkbook:=False, cachedCalculationsOption)
             End Using
         End Sub
@@ -455,11 +485,12 @@ Namespace ExcelOps
             WorkbookSession?.BindTemporaryLink(TemporaryWorkbookName, destination)
         End Sub
 
-        Private Function ValidateSaveDestination(fileName As String) As String
+        Private Function ValidateSaveDestination(fileName As String, Optional requireSeparatePath As Boolean = False) As String
             Dim destination = Path.GetFullPath(fileName)
             Dim pathComparison = If(Path.DirectorySeparatorChar = ChrW(92), StringComparison.OrdinalIgnoreCase, StringComparison.Ordinal)
-            If Me.ReadOnly AndAlso String.Equals(destination, FilePath, pathComparison) Then
-                Throw New FileReadOnlyException(destination)
+            If String.Equals(destination, FilePath, pathComparison) Then
+                If requireSeparatePath Then Throw New ArgumentException("The copy must have a separate file path.", NameOf(fileName))
+                If Me.ReadOnly Then Throw New FileReadOnlyException(destination)
             End If
             Return destination
         End Function
@@ -497,6 +528,7 @@ Namespace ExcelOps
                 Try
                     WritePackage(snapshot, clearCache:=False, documentType:=_currentDocumentType, removeVba:=_vbaProjectRemoved)
                     copy.OpenSnapshot(snapshot)
+                    copy._fileEncryptionPassword = _fileEncryptionPassword
                     copy.RecalculationRequired = RecalculationRequired
                     copy._recalculateOnOpen = _recalculateOnOpen
                     copy.AutoCalculationResetToEnabledForAllSavedWorkbooks = AutoCalculationResetToEnabledForAllSavedWorkbooks

@@ -19,7 +19,8 @@ workbook.RequestRecalculationOnOpen();
 workbook.SaveCopyAs("filled.xlsx", SaveOptionsForDisabledCalculationEngines.NoReset);
 ```
 
-- Open an unencrypted XLSX, XLSM, XLTX or XLTM file from a path, byte array or stream, or create a file with one worksheet. The engine snapshots the input. The caller owns any supplied stream.
+- Open XLSX, XLSM, XLTX or XLTM files from a path, byte array or stream, or create a file with one worksheet. The engine snapshots the input. The caller owns any supplied stream.
+- Open and save files protected by an Excel opening password using Office Agile Encryption. Use the [file encryption guide](https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/ExcelOps-OpenXml/COMPATIBILITY.md#password-encrypted-workbooks) for password changes, protected copies and plaintext exports.
 - Read and write strings, booleans, finite numbers and blanks with zero-based cell coordinates. Numeric reads return the stored number and do not interpret number formats as dates or currency. Writing a value replaces the cell's formula or old value and retains its formatting. Ordinary formulas can also be stored for later calculation.
 - `LookupLastCell`, `LookupLastRowIndex` and `LookupLastColumnIndex` read the live used range, including formatting and merged areas. Clearing the last unformatted contents or deleting the last used cells can shrink the range immediately. During `RecalculateAll` or `RecalculateSheet`, repeated lookups reuse that worksheet's bounds until the run ends.
 - Select a visible worksheet by name or zero-based worksheet index with `SelectSheet`. Saving a copy retains the selected tab and the existing worksheet view settings.
