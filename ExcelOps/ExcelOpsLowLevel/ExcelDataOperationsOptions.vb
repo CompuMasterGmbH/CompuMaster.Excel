@@ -160,6 +160,11 @@ Namespace ExcelOps
         ''' <returns>The password required to open the workbook, or <see langword="Nothing"/> when no password is configured.</returns>
         Public Property PasswordForOpening As String
 
+        ''' <summary>Gets or sets the resource limits used when opening an Open XML workbook.</summary>
+        ''' <value>The limits, or <see langword="Nothing"/> to use <see cref="OpenXmlPackageLoadLimits.Default"/>.</value>
+        ''' <remarks>The Open XML engine applies these limits to file paths, byte arrays and streams.</remarks>
+        Public Property OpenXmlPackageLoadLimits As OpenXmlPackageLoadLimits
+
         ''' <summary>Allows structural edits with known differences from Microsoft Excel.</summary>
         ''' <value>True to run an engine's existing implementation despite a detected Excel compatibility limitation. The default is false.</value>
         ''' <remarks>
@@ -185,6 +190,7 @@ Namespace ExcelOps
                 .FormulaEvaluationCulture = Me.FormulaEvaluationCulture,
                 .FormulaLocalClock = Me.FormulaLocalClock,
                 .FormulaSession = Me.FormulaSession,
+                .OpenXmlPackageLoadLimits = Me.OpenXmlPackageLoadLimits,
                 .AllowedNativeRtdProgIds = Me.AllowedNativeRtdProgIds?.ToArray(),
                 .FormulaWorkbookName = Me.FormulaWorkbookName,
                 .AllowKnownStructuralReferenceDifferences = Me.AllowKnownStructuralReferenceDifferences,

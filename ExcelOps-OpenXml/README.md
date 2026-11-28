@@ -37,6 +37,10 @@ workbook.SaveCopyAs("filled.xlsx", SaveOptionsForDisabledCalculationEngines.NoRe
 - Saved worksheet changes include the default SpreadsheetML namespace for compatibility with EPPlus 4 editing.
 - Direct writes can update shared-formula cells and single-cell legacy arrays. Clear an entire multi-cell legacy array or data-table output range before replacing its contents.
 
+## Opening workbooks from external sources
+
+Open XML checks a private snapshot of the supplied file, byte array or stream before the SDK opens it. The limits cover compressed input, ZIP entries, per-entry and total expansion, compression ratio, and large XML parts. See the [default limits and configuration example](https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/ExcelOps-OpenXml/COMPATIBILITY.md#workbook-load-limits).
+
 ## Formula calculation
 
 `GETPIVOTDATA` reads visible aggregate values from saved worksheet-based pivot tables by data field and visible row or column item. It supports multiple measures and sheet-qualified pivot references. Refresh the pivot table in a compatible engine when its source data changes. Report-filter fields, grouped-field lookups and OLAP pivots require a different engine.

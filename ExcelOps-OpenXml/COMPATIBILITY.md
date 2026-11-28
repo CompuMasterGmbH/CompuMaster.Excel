@@ -37,6 +37,35 @@ Treat all EPPlus 4 variants as non-thread-safe. Applications using those engines
 synchronize access to the underlying workbook, including when calling shared methods
 on `ExcelDataOperationsBase`.
 
+## Workbook load limits
+
+The Open XML engine checks the compressed input and ZIP expansion before opening a workbook. It reads each entry through a fixed-size buffer to confirm its uncompressed size, and applies character limits to the SDK and the engine's package XML readers. File paths, byte arrays and streams use the same limits. [Open XML SDK OpenSettings](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.packaging.opensettings) / [EPPlus4 load-limit design](https://github.com/CompuMasterGmbH/CompuMaster.Excel/pull/22)
+
+| Limit | Default |
+| --- | ---: |
+| Compressed input | 128 MiB |
+| ZIP entries | 20,000 |
+| Uncompressed size per entry | 512 MiB |
+| Total uncompressed size | 1 GiB |
+| Uncompressed size per `.xml`, `.rels` or `.vml` entry | 128 MiB |
+| Decoded characters per XML part in the SDK and engine XML readers | 134,217,728 |
+| Uncompressed to compressed size ratio per entry | 200:1 |
+
+When a package exceeds a limit during opening, the engine raises `FileCorruptedOrInvalidFileFormatException`. For a limit enforced before parsing, the inner `InvalidDataException` identifies the limit that was exceeded. An XML reader can raise an `XmlException` when reading a part on demand. Set a limit explicitly for a trusted workbook that needs it.
+
+```csharp
+using CompuMaster.Excel.ExcelOps;
+using static CompuMaster.Excel.ExcelOps.ExcelDataOperationsBase;
+
+var options = new ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly)
+{
+    OpenXmlPackageLoadLimits = new OpenXmlPackageLoadLimits(maxInputBytes: 192L * 1024 * 1024)
+};
+using var workbook = new OpenXmlExcelDataOperations("trusted-report.xlsx", OpenMode.OpenExistingFile, options);
+```
+
+The limits bound package reading. For processing files supplied by unknown parties, also set application-level time and memory limits, and keep formula recalculation disabled unless the workflow requires it.
+
 ## Formula syntax and calculation
 
 - **Missing and existing results.** Suppose `A1` contains `B1+1`, its saved result is 11, and the application writes 20 to `B1`. In manual mode, `CalculateIfMissing` still reads 11. Use `RecalculateCell("Sheet1", 0, 0)` before reading `A1` to get 21. To calculate after value edits, enable the evaluator and set `CalculateOnCellEdit = True` when opening the workbook in automatic mode.

@@ -213,7 +213,7 @@ Namespace ExcelOps
             Try
                 _source.WriteTo(snapshot)
                 snapshot.Position = 0
-                Using staged = SpreadsheetDocument.Open(snapshot, True, New OpenSettings With {.AutoSave = False})
+                Using staged = SpreadsheetDocument.Open(snapshot, True, PackageOpenSettings())
                     Dim book = staged.WorkbookPart
                     SaveChangedParts(WorkbookPart, book, clearCache:=False)
                     edit(book)
@@ -243,7 +243,7 @@ Namespace ExcelOps
                 Dim snapshot = workbook.StageSheetTransfer(edit, resetFormulaResults)
                 Try
                     snapshot.Position = 0
-                    Dim document = SpreadsheetDocument.Open(snapshot, False, New OpenSettings With {.AutoSave = False})
+                    Dim document = SpreadsheetDocument.Open(snapshot, False, workbook.PackageOpenSettings())
                     _changes.Add((workbook, snapshot, document))
                 Catch
                     snapshot.Dispose()

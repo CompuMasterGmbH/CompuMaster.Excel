@@ -169,8 +169,12 @@ Namespace ExcelOps
             ValidateLoadOptions(LoadOptions)
             Dim snapshot As New MemoryStream()
             Try
-                data.CopyTo(snapshot)
+                CopyBoundedPackageInput(data, snapshot)
+                ValidatePackageInput(snapshot)
                 OpenSnapshot(snapshot)
+            Catch ex As InvalidDataException
+                snapshot.Dispose()
+                Throw New FileCorruptedOrInvalidFileFormatException(FilePath, ex)
             Catch
                 snapshot.Dispose()
                 Throw
@@ -181,7 +185,7 @@ Namespace ExcelOps
             snapshot.Position = 0
             Dim document As SpreadsheetDocument = Nothing
             Try
-                document = SpreadsheetDocument.Open(snapshot, False, New OpenSettings With {.AutoSave = False})
+                document = SpreadsheetDocument.Open(snapshot, False, PackageOpenSettings())
                 Select Case document.DocumentType
                     Case SpreadsheetDocumentType.Workbook, SpreadsheetDocumentType.MacroEnabledWorkbook,
                          SpreadsheetDocumentType.Template, SpreadsheetDocumentType.MacroEnabledTemplate
@@ -484,6 +488,7 @@ Namespace ExcelOps
                     Nothing, disableInitialCalculation:=True, disableAutoCalculation:=Nothing, disableCalculationEngine:=CalculationModuleDisabled) With {
                         .FormulaEvaluationCulture = LoadOptions.FormulaEvaluationCulture, .FormulaLocalClock = LoadOptions.FormulaLocalClock,
                         .CalculateOnCellEdit = LoadOptions.CalculateOnCellEdit,
+                        .OpenXmlPackageLoadLimits = LoadOptions.OpenXmlPackageLoadLimits,
                         .AllowedNativeRtdProgIds = LoadOptions.AllowedNativeRtdProgIds?.ToArray(),
                         .AllowKnownStructuralReferenceDifferences = LoadOptions.AllowKnownStructuralReferenceDifferences
                     }
@@ -518,7 +523,7 @@ Namespace ExcelOps
                     documentType <> _document.DocumentType OrElse (IsMacroFree(documentType) AndAlso HasMacroSheets(sourceWorkbook))) Then Return
 
             output.Position = 0
-            Using target = SpreadsheetDocument.Open(output, True, New OpenSettings With {.AutoSave = False})
+            Using target = SpreadsheetDocument.Open(output, True, PackageOpenSettings())
                 Dim targetWorkbook = target.WorkbookPart
                 If IsMacroFree(documentType) AndAlso HasMacroSheets(targetWorkbook) Then
                     Throw UnsupportedOperation("Saving Excel 4.0 macro sheets to a macro-free format")

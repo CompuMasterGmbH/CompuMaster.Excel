@@ -50,12 +50,12 @@ Namespace ExcelOps
                 Select(Function(item) TryCast(item.OpenXmlPart, VmlDrawingPart)).FirstOrDefault()
         End Function
 
-        Private Shared Function IsNotesDrawing(part As VmlDrawingPart) As Boolean
+        Private Function IsNotesDrawing(part As VmlDrawingPart) As Boolean
             If part Is Nothing OrElse part.Parts.Any() OrElse part.ExternalRelationships.Any() OrElse part.HyperlinkRelationships.Any() Then Return False
             Dim vml As XNamespace = "urn:schemas-microsoft-com:vml"
             Dim excel As XNamespace = "urn:schemas-microsoft-com:office:excel"
             Try
-                Using input = part.GetStream(), reader = XmlReader.Create(input, New XmlReaderSettings With {.DtdProcessing = DtdProcessing.Prohibit})
+                Using input = part.GetStream(), reader = XmlReader.Create(input, PackageXmlReaderSettings())
                     Dim root = XDocument.Load(reader).Root
                     Dim shapes = root.Descendants(vml + "shape").ToArray()
                     Return shapes.Length > 0 AndAlso Not root.Descendants(vml + "group").Any() AndAlso
