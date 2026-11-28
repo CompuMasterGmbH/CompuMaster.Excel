@@ -1,5 +1,6 @@
 ﻿Imports System.IO
 Imports CompuMaster.Excel.ExcelOps
+Imports CompuMaster.Epplus4
 Imports CompuMaster.Excel.ExcelOps.ExcelDataOperationsBase
 Imports CompuMaster.Excel.ExcelOps.ExcelDataOperationsOptions
 Imports NUnit.Framework
@@ -41,6 +42,61 @@ Partial Public Class OpenXmlExcelOpsTest
             Next
             Assert.That(stream.CanRead, [Is].True)
         End Using
+    End Sub
+
+    <TestCase(OpenXmlFileEncryptionMethod.StandardAes128, EncryptionAlgorithm.AES128)>
+    <TestCase(OpenXmlFileEncryptionMethod.StandardAes192, EncryptionAlgorithm.AES192)>
+    <TestCase(OpenXmlFileEncryptionMethod.StandardAes256, EncryptionAlgorithm.AES256)>
+    Public Sub StandardEncryptionInteroperatesWithEpplus(method As OpenXmlFileEncryptionMethod, algorithm As EncryptionAlgorithm)
+        Dim source = IO.Path.Combine(_directory, "EpplusStandard.xlsx")
+        Dim copy = IO.Path.Combine(_directory, "OpenXmlStandard.xlsx")
+        Dim resaved = IO.Path.Combine(_directory, "OpenXmlSaveAs.xlsx")
+        Dim preserved = IO.Path.Combine(_directory, "Preserved.xlsx")
+        Using package As New ExcelPackage()
+            Dim sheet = package.Workbook.Worksheets.Add("Sheet1")
+            sheet.Cells("A1").Value = FixtureText()
+            sheet.Cells("B1").Value = 27
+            package.Encryption.Version = EncryptionVersion.Standard
+            package.Encryption.Algorithm = algorithm
+            package.Encryption.Password = ExamplePassword
+            package.SaveAs(New FileInfo(source))
+        End Using
+
+        AssertInvalidEncryptionPassword(source, SecondPassword)
+        Dim limits = New OpenXmlPackageLoadLimits(maxPasswordHashIterations:=49999)
+        Dim failure = Assert.Throws(Of FileCorruptedOrInvalidFileFormatException)(
+            Sub()
+                Using workbook As New OpenXmlExcelDataOperations(source, OpenMode.OpenExistingFile, EncryptionOptions(ExamplePassword, limits))
+                End Using
+            End Sub)
+        Assert.That(failure.InnerException.Message, Does.Contain("iteration count"))
+
+        Using workbook As New OpenXmlExcelDataOperations(source, OpenMode.OpenExistingFile, EncryptionOptions(ExamplePassword))
+            Assert.That(workbook.LookupCellValue(Of String)("Sheet1", 0, 0, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(FixtureText()))
+            workbook.WriteCellFormula("Sheet1", 0, 2, "B1*2", False)
+            workbook.SaveCopyAs(preserved, recalculateWorkbook:=True, SaveOptionsForDisabledCalculationEngines.NoReset)
+            workbook.SaveCopyAs(copy, recalculateWorkbook:=True, SaveOptionsForDisabledCalculationEngines.NoReset, SecondPassword, method)
+            workbook.SetFileEncryptionPassword(SecondPassword, method)
+            workbook.SaveAs(resaved, recalculateWorkbook:=True, SaveOptionsForDisabledCalculationEngines.NoReset)
+        End Using
+
+        For Each path In {copy, resaved, preserved}
+            Dim chosenPassword = If(path = preserved, ExamplePassword, SecondPassword)
+            Using root = RootStorage.OpenRead(path), info = root.OpenStream("EncryptionInfo"), reader As New BinaryReader(info)
+                Assert.That(reader.ReadUInt16(), [Is].EqualTo(4US))
+                Assert.That(reader.ReadUInt16(), [Is].EqualTo(2US))
+                info.Position = 28
+                Assert.That(reader.ReadUInt32(), [Is].EqualTo(CUInt(method)))
+            End Using
+            Using package As New ExcelPackage(New FileInfo(path), chosenPassword)
+                Dim sheet = package.Workbook.Worksheets("Sheet1")
+                Assert.That(sheet.Cells("A1").GetValue(Of String)(), [Is].EqualTo(FixtureText()))
+                Assert.That(sheet.Cells("C1").GetValue(Of Integer)(), [Is].EqualTo(54))
+            End Using
+            Using workbook As New OpenXmlExcelDataOperations(File.ReadAllBytes(path), EncryptionOptions(chosenPassword))
+                Assert.That(workbook.LookupCellValue(Of Double)("Sheet1", 0, 2, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(54))
+            End Using
+        Next
     End Sub
 
     <Test>

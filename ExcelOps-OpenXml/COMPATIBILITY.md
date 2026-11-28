@@ -68,11 +68,31 @@ using var workbook = new OpenXmlExcelDataOperations("trusted-report.xlsx", OpenM
 
 The limits bound package reading. For processing files supplied by unknown parties, also set application-level time and memory limits, and keep formula recalculation disabled unless the workflow requires it.
 
+## Earlier Excel XML formats
+
+| Input | Open XML engine behavior |
+| --- | --- |
+| Transitional XLSX, XLSM, XLTX, XLTM and XLAM | Opens and saves the corresponding package type. Add-in packages retain supported parts. |
+| Strict XLSX | Opens and reads the Strict workbook through the SDK. Saving an edited workbook can convert parts to Transitional. The engine does not offer a Strict output mode. |
+| Flat OPC XML (Excel workbook package) | Imports the serialized package for editing. Use the proper package extension such as `.xlsx` or `.xlsm` when saving a copy. |
+| Excel XML Spreadsheet (Excel 2002/2003) | Imports worksheets, sparse cells, typed values, cached formula results, standard R1C1 references, merged cells, sheet visibility, the active sheet and explicit cell number formats. Save the converted workbook as `.xlsx`. |
+
+The Excel 2002/2003 importer migrates editable cell data. Fonts, borders, fills, print settings, comments, hyperlinks and data validation are not carried over. Named ranges, array formulas, pivot tables, XML mappings and multiple or offset tables require a prior conversion in Excel. For those features or to preserve the layout, save the source as an Excel workbook in Microsoft Excel before opening the `.xlsx` in this engine. The `.xml` extension is also used for arbitrary XML Data exports, which have no workbook structure. [Microsoft Excel file format reference](https://learn.microsoft.com/en-us/office/compatibility/office-file-format-reference)
+
+```csharp
+using CompuMaster.Excel.ExcelOps;
+using static CompuMaster.Excel.ExcelOps.ExcelDataOperationsBase;
+
+var options = new ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly);
+using var workbook = new OpenXmlExcelDataOperations("excel-2003.xml", OpenMode.OpenExistingFile, options);
+workbook.SaveCopyAs("migrated.xlsx", false, SaveOptionsForDisabledCalculationEngines.NoReset);
+```
+
 ## Password-encrypted workbooks
 
-Open an Office Agile AES-CBC workbook by setting `ExcelDataOperationsOptions.PasswordForOpening` before opening it from a path, byte array or stream. A missing or incorrect password raises `FilePasswordProtectedMismatchException`. The opening password applies only to encrypted input. The engine checks the file's integrity before handing the decrypted ZIP package to the Open XML SDK. The load limits cover the encrypted input, password work and the decrypted package. [Microsoft Office encryption specification](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-offcrypto/2995dc93-0564-468c-891a-d950464479fb)
+Open an Office Agile AES-CBC or Standard AES workbook by setting `ExcelDataOperationsOptions.PasswordForOpening` before opening it from a path, byte array or stream. A missing or incorrect password raises `FilePasswordProtectedMismatchException`. The opening password applies only to encrypted input. The engine verifies Agile integrity before opening the decrypted ZIP package. Standard verifies the password and the package structure and has no equivalent authenticated integrity tag. The load limits cover the encrypted input, password work and the decrypted package. [Microsoft Office encryption specification](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-offcrypto/2995dc93-0564-468c-891a-d950464479fb)
 
-`Save`, `SaveAs` and `SaveCopyAs` preserve encryption and the opening password by default. The engine writes new encrypted outputs with AES-256, SHA-512 and 100,000 password hash iterations. It constructs the plaintext package in memory and writes only encrypted data to the temporary output file.
+`Save`, `SaveAs` and `SaveCopyAs` preserve encryption and the opening password by default. An existing Standard-encrypted workbook retains its Standard AES key size. New encrypted output defaults to Agile with AES-256, SHA-512 and 100,000 password hash iterations. The engine constructs the plaintext package in memory and writes only encrypted data to the temporary output file.
 
 ```csharp
 using CompuMaster.Excel.ExcelOps;
@@ -91,7 +111,17 @@ workbook.SaveCopyAs("plain-copy.xlsx", false, SaveOptionsForDisabledCalculationE
     fileEncryptionPassword: null);
 ```
 
-Use `SetFileEncryptionPassword` on a new or open workbook to set the password for subsequent saves. Call `RemoveFileEncryption` before saving to persist a plaintext version. The password argument on `SaveCopyAs` controls only the separate copy. Excel's **Encrypt with Password** command produces an opening password. Worksheet and workbook structure protection use separate APIs. Older Office Standard Encryption and certificate-based protection require another reader. [Excel file protection](https://support.microsoft.com/en-us/excel/protection-and-security-in-excel)
+Use `SetFileEncryptionPassword` on a new or open workbook to set the password for subsequent saves. Call `RemoveFileEncryption` before saving to persist a plaintext version. The password argument on `SaveCopyAs` controls only the separate copy. Excel's **Encrypt with Password** command produces an opening password. Worksheet and workbook structure protection use separate APIs. [Excel file protection](https://support.microsoft.com/en-us/excel/protection-and-security-in-excel)
+
+Use the encryption method overload only when an older reader requires Standard Encryption. Standard uses AES in ECB mode with SHA-1 and 50,000 password hash iterations. The encryption method can be selected for the current workbook or for a single copy.
+
+```csharp
+workbook.SetFileEncryptionPassword(existingPassword, OpenXmlFileEncryptionMethod.StandardAes128);
+workbook.SaveCopyAs("office-2007-copy.xlsx", false, SaveOptionsForDisabledCalculationEngines.NoReset,
+    copyPassword, OpenXmlFileEncryptionMethod.StandardAes128);
+```
+
+Binary `.xls` files use a different workbook format and separate XOR or RC4 password methods. Certificate-only Agile encryption, extensible provider encryption, and rights-managed files require a reader with the relevant credentials and provider. [Microsoft file encryption overview](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-offcrypto/806f2b53-1915-4fd5-9e28-385ad2ab5513)
 
 ## Formula syntax and calculation
 

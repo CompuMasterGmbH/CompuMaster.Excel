@@ -9,7 +9,7 @@ Imports OpenMcdf
 Namespace ExcelOps
 
     ' MS-OFFCRYPTO 2.3.4.10 through 2.3.4.15.
-    Friend NotInheritable Class OfficeAgileEncryption
+    Partial Friend NotInheritable Class OfficePackageEncryption
 
         Private Const Version As UShort = 4
         Private Const AgileFlags As UInteger = &H40UI
@@ -40,7 +40,7 @@ Namespace ExcelOps
         End Function
 
         Friend Shared Function OpenPackage(source As MemoryStream, password As String, filePath As String,
-                                           limits As OpenXmlPackageLoadLimits) As MemoryStream
+                                           limits As OpenXmlPackageLoadLimits, ByRef method As OpenXmlFileEncryptionMethod) As MemoryStream
             Using input As New MemoryStream(source.GetBuffer(), 0, CInt(source.Length), writable:=False),
                   root = RootStorage.Open(input, StorageModeFlags.LeaveOpen Or StorageModeFlags.StrictValidation)
                 Dim info As CfbStream = Nothing
@@ -53,14 +53,18 @@ Namespace ExcelOps
                         Throw New InvalidDataException("The Office encryption metadata exceeds the configured size limit.")
                     End If
                     Using reader As New BinaryReader(info, Encoding.UTF8, leaveOpen:=True)
-                        If reader.ReadUInt16() <> Version OrElse reader.ReadUInt16() <> Version Then
-                            Throw New NotSupportedException("The Open XML engine supports Office password-based Agile Encryption.")
+                        Dim major = reader.ReadUInt16()
+                        Dim minor = reader.ReadUInt16()
+                        If minor = 2US AndAlso (major = 2US OrElse major = 3US OrElse major = 4US) Then
+                            Return OpenStandardPackage(root, reader, input.Length, password, filePath, limits, method)
+                        End If
+                        If major <> Version OrElse minor <> Version Then
+                            Throw New NotSupportedException("This Office encryption provider is not supported. A password-based Standard or Agile encryption header is required.")
                         End If
                         If reader.ReadUInt32() <> AgileFlags Then Throw New InvalidDataException("Invalid Office Agile Encryption header.")
                     End Using
-                    If String.IsNullOrEmpty(password) Then
-                        Throw New FilePasswordProtectedMismatchException(filePath, New CryptographicException("An opening password is required."))
-                    End If
+                    method = OpenXmlFileEncryptionMethod.Agile
+                    RequireOpeningPassword(password, filePath)
 
                     Dim settings As New XmlReaderSettings With {
                         .DtdProcessing = DtdProcessing.Prohibit,
@@ -88,22 +92,8 @@ Namespace ExcelOps
                     End If
                     Dim passwordData = ReadParameters(passwordKey)
 
-                    Dim encryptedPackage As CfbStream = Nothing
-                    If Not root.TryOpenStream(PackageStreamName, encryptedPackage) Then
-                        Throw New InvalidDataException("The Office container is missing its encrypted package stream.")
-                    End If
-                    Using encryptedPackage
-                        If encryptedPackage.Length > input.Length Then Throw New InvalidDataException("Invalid encrypted Office package stream size.")
-                        Dim size As Long
-                        Using reader As New BinaryReader(encryptedPackage, Encoding.UTF8, leaveOpen:=True)
-                            size = reader.ReadInt64()
-                        End Using
-                        If size <= 0 OrElse size > limits.MaxInputBytes OrElse size > Integer.MaxValue Then
-                            Throw New InvalidDataException("The decrypted Office workbook exceeds the configured input size limit or has an invalid size.")
-                        End If
-                        If encryptedPackage.Length <> 8L + ((size + BlockBytes - 1) \ BlockBytes) * BlockBytes Then
-                            Throw New InvalidDataException("The Office encrypted package stream length does not match its declared size.")
-                        End If
+                    Using encryptedPackage = OpenEncryptedPackageStream(root)
+                        Dim size = ReadPackageSize(encryptedPackage, input.Length, limits)
 
                         Dim passwordHash = HashPassword(password, passwordData, spinCount)
                         Dim key As Byte() = Nothing
@@ -137,7 +127,7 @@ Namespace ExcelOps
             End Using
         End Function
 
-        Friend Shared Sub WritePackage(plaintext As Stream, destination As Stream, password As String)
+        Private Shared Sub WriteAgilePackage(plaintext As Stream, destination As Stream, password As String)
             Dim packageData As New Parameters(RandomBytes(BlockBytes), 32, "SHA512", 64)
             Dim passwordData As New Parameters(RandomBytes(BlockBytes), 32, "SHA512", 64)
             Dim key = RandomBytes(packageData.KeyBytes)

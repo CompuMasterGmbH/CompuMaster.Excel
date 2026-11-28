@@ -167,15 +167,23 @@ Namespace ExcelOps
             Dim snapshot As New MemoryStream()
             Try
                 CopyBoundedPackageInput(data, snapshot)
-                Dim encrypted = OfficeAgileEncryption.IsCompoundFile(snapshot)
+                Dim method = OpenXmlFileEncryptionMethod.Agile
+                Dim encrypted = OfficePackageEncryption.IsCompoundFile(snapshot)
                 If encrypted Then
-                    Dim plaintext = OfficeAgileEncryption.OpenPackage(snapshot, PasswordForOpening, FilePath, PackageLoadLimits)
+                    Dim plaintext = OfficePackageEncryption.OpenPackage(snapshot, PasswordForOpening, FilePath, PackageLoadLimits, method)
                     snapshot.Dispose()
                     snapshot = plaintext
+                Else
+                    Dim imported = ConvertXmlWorkbookInput(snapshot)
+                    If imported IsNot Nothing Then
+                        snapshot.Dispose()
+                        snapshot = imported
+                    End If
                 End If
                 ValidatePackageInput(snapshot)
                 OpenSnapshot(snapshot)
                 _fileEncryptionPassword = If(encrypted, PasswordForOpening, Nothing)
+                _fileEncryptionMethod = method
             Catch ex As Exception When TypeOf ex Is InvalidDataException OrElse TypeOf ex Is XmlException OrElse
                                        TypeOf ex Is Security.Cryptography.CryptographicException OrElse TypeOf ex Is EndOfStreamException OrElse
                                        TypeOf ex Is OpenMcdf.FileFormatException
@@ -194,9 +202,9 @@ Namespace ExcelOps
                 document = SpreadsheetDocument.Open(snapshot, False, PackageOpenSettings())
                 Select Case document.DocumentType
                     Case SpreadsheetDocumentType.Workbook, SpreadsheetDocumentType.MacroEnabledWorkbook,
-                         SpreadsheetDocumentType.Template, SpreadsheetDocumentType.MacroEnabledTemplate
+                         SpreadsheetDocumentType.Template, SpreadsheetDocumentType.MacroEnabledTemplate, SpreadsheetDocumentType.AddIn
                     Case Else
-                        Throw New NotSupportedException("The Open XML SDK engine supports XLSX, XLSM, XLTX and XLTM files.")
+                        Throw New NotSupportedException("The Open XML SDK engine supports XLSX, XLSM, XLTX, XLTM and XLAM packages.")
                 End Select
                 If document.WorkbookPart?.Workbook?.Sheets Is Nothing Then
                     Throw New InvalidDataException("The package does not contain a workbook with sheets.")
@@ -400,10 +408,11 @@ Namespace ExcelOps
 
         ''' <inheritdoc/>
         Protected Overrides Sub SaveAsInternal(fileName As String, cachedCalculationsOption As SaveOptionsForDisabledCalculationEngines)
-            SaveFileAsInternal(fileName, cachedCalculationsOption, _fileEncryptionPassword)
+            SaveFileAsInternal(fileName, cachedCalculationsOption, _fileEncryptionPassword, _fileEncryptionMethod)
         End Sub
 
-        Private Sub SaveFileAsInternal(fileName As String, cachedCalculationsOption As SaveOptionsForDisabledCalculationEngines, encryptionPassword As String)
+        Private Sub SaveFileAsInternal(fileName As String, cachedCalculationsOption As SaveOptionsForDisabledCalculationEngines, encryptionPassword As String,
+                                       encryptionMethod As OpenXmlFileEncryptionMethod)
             Dim destination = ValidateSaveDestination(fileName)
             Dim documentType = GetDocumentType(destination)
             Dim clearCache = cachedCalculationsOption = SaveOptionsForDisabledCalculationEngines.AlwaysResetCalculatedValuesForForcedCellRecalculation OrElse
@@ -421,7 +430,7 @@ Namespace ExcelOps
                         Using plaintext As New MemoryStream()
                             Try
                                 WritePackage(plaintext, clearCache, documentType, removeVba)
-                                OfficeAgileEncryption.WritePackage(plaintext, output, encryptionPassword)
+                                OfficePackageEncryption.WritePackage(plaintext, output, encryptionPassword, encryptionMethod)
                             Finally
                                 Array.Clear(plaintext.GetBuffer(), 0, CInt(plaintext.Length))
                             End Try
@@ -440,17 +449,17 @@ Namespace ExcelOps
 
         ''' <inheritdoc/>
         Protected Overrides Sub SaveCopyAsCore(filePath As String, recalculateWorkbook As Boolean?, cachedCalculationsOption As SaveOptionsForDisabledCalculationEngines)
-            SaveCopyWithEncryption(filePath, recalculateWorkbook, cachedCalculationsOption, _fileEncryptionPassword)
+            SaveCopyWithEncryption(filePath, recalculateWorkbook, cachedCalculationsOption, _fileEncryptionPassword, _fileEncryptionMethod)
         End Sub
 
         Private Sub SaveCopyWithEncryption(filePath As String, recalculateWorkbook As Boolean?,
                                            cachedCalculationsOption As SaveOptionsForDisabledCalculationEngines, encryptionPassword As String,
-                                           Optional requireSeparatePath As Boolean = False)
+                                           encryptionMethod As OpenXmlFileEncryptionMethod, Optional requireSeparatePath As Boolean = False)
             Dim destination = ValidateSaveDestination(filePath, requireSeparatePath)
             EnsureVisibleSheetForSave()
             If Not recalculateWorkbook.GetValueOrDefault(RecalculationRequired AndAlso Not CalculationModuleDisabled) Then
                 SaveInternal_ApplyCachedCalculationOption(cachedCalculationsOption)
-                SaveFileAsInternal(destination, cachedCalculationsOption, encryptionPassword)
+                SaveFileAsInternal(destination, cachedCalculationsOption, encryptionPassword, encryptionMethod)
                 Return
             End If
 
@@ -469,6 +478,7 @@ Namespace ExcelOps
                     copy.RecalculationRequired = False
                 End If
                 copy._fileEncryptionPassword = encryptionPassword
+                copy._fileEncryptionMethod = encryptionMethod
                 copy.SaveAs(destination, recalculateWorkbook:=False, cachedCalculationsOption)
             End Using
         End Sub
@@ -501,7 +511,8 @@ Namespace ExcelOps
                 Case ".xlsm" : Return SpreadsheetDocumentType.MacroEnabledWorkbook
                 Case ".xltx" : Return SpreadsheetDocumentType.Template
                 Case ".xltm" : Return SpreadsheetDocumentType.MacroEnabledTemplate
-                Case Else : Throw New NotSupportedException("The Open XML SDK engine saves XLSX, XLSM, XLTX and XLTM files.")
+                Case ".xlam" : Return SpreadsheetDocumentType.AddIn
+                Case Else : Throw New NotSupportedException("The Open XML SDK engine saves XLSX, XLSM, XLTX, XLTM and XLAM packages. Save converted XML workbooks as XLSX.")
             End Select
         End Function
 
@@ -529,6 +540,7 @@ Namespace ExcelOps
                     WritePackage(snapshot, clearCache:=False, documentType:=_currentDocumentType, removeVba:=_vbaProjectRemoved)
                     copy.OpenSnapshot(snapshot)
                     copy._fileEncryptionPassword = _fileEncryptionPassword
+                    copy._fileEncryptionMethod = _fileEncryptionMethod
                     copy.RecalculationRequired = RecalculationRequired
                     copy._recalculateOnOpen = _recalculateOnOpen
                     copy.AutoCalculationResetToEnabledForAllSavedWorkbooks = AutoCalculationResetToEnabledForAllSavedWorkbooks
