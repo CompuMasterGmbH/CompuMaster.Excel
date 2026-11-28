@@ -23,7 +23,8 @@ Namespace ExcelOps
                 End Select
             End Function
 
-            Friend Function EvaluateBinary(operation As String, first As Object, second As Object) As Object
+            Friend Function EvaluateBinary(operation As String, first As Object, second As Object,
+                                          Optional adjustCancellation As Boolean = False) As Object
                 If IsMultiValue(first) OrElse IsMultiValue(second) Then Return EvaluateArrayBinary(operation, AsMatrix(first), AsMatrix(second))
                 first = Scalar(first)
                 second = Scalar(second)
@@ -43,18 +44,30 @@ Namespace ExcelOps
                 Dim a = DirectCast(left, Double)
                 Dim b = DirectCast(right, Double)
                 Select Case operation
-                    Case "+" : Return FiniteNumber(a + b)
-                    Case "-" : Return FiniteNumber(a - b)
+                    Case "+" : Return FiniteNumber(If(adjustCancellation, AddWithCancellationAdjustment(a, b), a + b))
+                    Case "-" : Return FiniteNumber(If(adjustCancellation, AddWithCancellationAdjustment(a, -b), a - b))
                     Case "*" : Return FiniteNumber(a * b)
                     Case "/"
                         If b = 0.0 Then Return New FormulaError("#DIV/0!")
-                        Return FiniteNumber(a / b)
+                        Return FiniteNumber(DivideWithWorksheetPrecision(a, b))
                     Case "^"
                         If a = 0.0 AndAlso b < 0.0 Then Return New FormulaError("#DIV/0!")
                         If a = 0.0 AndAlso b = 0.0 Then Return New FormulaError("#NUM!")
                         Return FiniteNumber(Math.Pow(a, b))
                     Case Else : Throw New NotSupportedException("Unsupported binary operator " & operation & ".")
                 End Select
+            End Function
+
+            Private Shared Function AddWithCancellationAdjustment(first As Double, second As Double) As Double
+                ' Excel suppresses residuals from opposite-signed operands up to seven representable steps apart.
+                If (first > 0.0 AndAlso second < 0.0) OrElse (first < 0.0 AndAlso second > 0.0) Then
+                    Const infinityBits As Long = &H7FF0000000000000L
+                    Dim firstMagnitude = BitConverter.DoubleToInt64Bits(Math.Abs(first))
+                    Dim secondMagnitude = BitConverter.DoubleToInt64Bits(Math.Abs(second))
+                    If firstMagnitude < infinityBits AndAlso secondMagnitude < infinityBits AndAlso
+                        Math.Abs(firstMagnitude - secondMagnitude) < 8 Then Return 0.0
+                End If
+                Return first + second
             End Function
 
             Private Shared ReadOnly UnhandledBuiltInFunction As New Object()
@@ -333,6 +346,8 @@ Namespace ExcelOps
             Private Function Aggregate(name As String, arguments As IReadOnlyList(Of FormulaExpression), formulaCell As ExcelCell) As Object
                 If arguments.Count = 0 Then Return New FormulaError("#VALUE!")
                 Dim sum As Double
+                Dim previousSum As Double
+                Dim lastNumber As Double
                 Dim product = 1.0
                 Dim minimum As Double = Double.PositiveInfinity
                 Dim maximum As Double = Double.NegativeInfinity
@@ -352,6 +367,8 @@ Namespace ExcelOps
                         End If
                         Dim numeric = DirectCast(number, Double)
                         count += 1
+                        previousSum = sum
+                        lastNumber = numeric
                         sum += numeric
                         product *= numeric
                         minimum = Math.Min(minimum, numeric)
@@ -361,7 +378,7 @@ Namespace ExcelOps
 
                 If firstError IsNot Nothing Then Return firstError
                 Select Case name
-                    Case "SUM" : Return FiniteNumber(sum)
+                    Case "SUM" : Return FiniteNumber(AddWithCancellationAdjustment(previousSum, lastNumber))
                     Case "PRODUCT" : Return If(count = 0, 0.0, FiniteNumber(product))
                     Case "AVERAGE"
                         If count = 0 Then Return New FormulaError("#DIV/0!")

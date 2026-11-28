@@ -8,6 +8,8 @@ Namespace ExcelOps
 
         Private NotInheritable Partial Class FormulaCalculation
             Private Const MaxMaterializedReferenceCells As Integer = 100000
+            Private Const MaxCachedCriteriaValues As Integer = 1000000
+            Private Const MinCachedCriteriaRangeSize As Integer = 16
 
             Private Function EvaluateCriteriaFunction(name As String, arguments As IReadOnlyList(Of FormulaExpression),
                                                       formulaCell As ExcelCell) As Object
@@ -97,15 +99,45 @@ Namespace ExcelOps
 
             Private Iterator Function DenseCriteriaMatches(ranges As List(Of (Area As FormulaArea, Matches As Predicate(Of Object))),
                                                            amounts As FormulaArea) As IEnumerable(Of Object)
-                Dim dense = ranges.Select(Function(range) (Values:=MaterializeRange(range.Area), Matches:=range.Matches)).ToArray()
+                Dim dense = ranges.Select(Function(range) (Values:=ReadCriteriaValues(range.Area), Matches:=range.Matches)).ToArray()
                 Dim output As Object() = Nothing
                 If amounts IsNot Nothing Then
-                    output = If(amounts Is ranges(0).Area, dense(0).Values, MaterializeRange(amounts))
+                    output = If(amounts Is ranges(0).Area, dense(0).Values, ReadCriteriaValues(amounts))
                 End If
                 For index = 0 To dense(0).Values.Length - 1
-                    Dim position = index
-                    If dense.All(Function(input) input.Matches(input.Values(position))) Then Yield If(output Is Nothing, Nothing, output(index))
+                    Dim matched = True
+                    For Each binding In dense
+                        If binding.Matches(binding.Values(index)) Then Continue For
+                        matched = False
+                        Exit For
+                    Next
+                    If matched Then Yield If(output Is Nothing, Nothing, output(index))
                 Next
+            End Function
+
+            Private Function ReadCriteriaValues(area As FormulaArea) As Object()
+                Dim size = CLng(area.LastRow - area.FirstRow + 1) * (area.LastColumn - area.FirstColumn + 1)
+                If _run.Session IsNot Nothing OrElse _usesIteration OrElse size < MinCachedCriteriaRangeSize Then Return MaterializeRange(area)
+                Dim source = ResolveReference(area)
+                Dim sheet As WorksheetSnapshot = Nothing
+                If source._usesIteration OrElse Not source._worksheets.TryGetValue(area.Sheet, sheet) OrElse
+                    sheet.SpillAnchors.Count > 0 Then Return MaterializeRange(area)
+
+                Dim key = (sheet, area.FirstRow, area.FirstColumn, area.LastRow, area.LastColumn)
+                Dim values As Object() = Nothing
+                If _run.CriteriaRanges.TryGetValue(key, values) Then
+                    If _run.TrackDependencies Then
+                        RecordPrecedent(New FormulaPrecedent(New FormulaLocation(source._owner, area.Sheet, area.FirstRow, area.FirstColumn), area.LastRow, area.LastColumn))
+                    End If
+                    Return values
+                End If
+
+                values = MaterializeRange(area)
+                If values.Length <= MaxCachedCriteriaValues - _run.CachedCriteriaValues Then
+                    _run.CriteriaRanges.Add(key, values)
+                    _run.CachedCriteriaValues += values.Length
+                End If
+                Return values
             End Function
 
             Private Function FindSparseCriteriaMatches(ranges As List(Of (Area As FormulaArea, Matches As Predicate(Of Object))),
@@ -167,11 +199,8 @@ Namespace ExcelOps
                 End Function
 
                 Friend Sub AddStoredPositions(positions As HashSet(Of Long), columns As Integer)
-                    For Each coordinate In _worksheet.Cells.Keys.Concat(_worksheet.SpillChildren.Keys)
-                        If coordinate.RowIndex >= _area.FirstRow AndAlso coordinate.RowIndex <= _area.LastRow AndAlso
-                            coordinate.ColumnIndex >= _area.FirstColumn AndAlso coordinate.ColumnIndex <= _area.LastColumn Then
-                            positions.Add(CLng(coordinate.RowIndex - _area.FirstRow) * columns + coordinate.ColumnIndex - _area.FirstColumn)
-                        End If
+                    For Each coordinate In _worksheet.AddressesInRange(_area)
+                        positions.Add(CLng(coordinate.RowIndex - _area.FirstRow) * columns + coordinate.ColumnIndex - _area.FirstColumn)
                     Next
                 End Sub
             End Class

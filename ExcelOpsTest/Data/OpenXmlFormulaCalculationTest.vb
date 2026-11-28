@@ -49,6 +49,43 @@ Public Class OpenXmlFormulaCalculationTest
         End Using
     End Sub
 
+    ' Compare the exact result with the reference Excel build, including whether the operation is at the outermost level.
+    <TestCase("(1+7*2^-52)-1", 0.0)>
+    <TestCase("(1+8*2^-52)-1", 1.7763568394002505E-15)>
+    <TestCase("((1+7*2^-52)-1)*1", 1.5543122344752192E-15)>
+    <TestCase("SUM(1+7*2^-52,-1)", 0.0)>
+    <TestCase("SUM(1+7*2^-52,-1,0)", 1.5543122344752192E-15)>
+    <TestCase("IF(TRUE,(1+7*2^-52)-1,4)", 1.5543122344752192E-15)>
+    <TestCase("1E-15+0", 1.0E-15)>
+    Public Sub MatchesExcelsScopeOfNearZeroCancellation(formula As String, expected As Double)
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options())
+            workbook.WriteCellFormula(SheetName, 0, 0, "B1", immediatelyCalculateCellValue:=False)
+            workbook.WriteCellFormula(SheetName, 0, 1, formula, immediatelyCalculateCellValue:=False)
+            workbook.RecalculateAll()
+            Assert.That(ReadResult(workbook, "A1"), [Is].EqualTo(expected))
+            Assert.That(ReadResult(workbook, "B1"), [Is].EqualTo(expected))
+        End Using
+    End Sub
+
+    ' The synthetic integer operands are exactly representable. Choose cases on either side of the intermediate rounding boundary.
+    <TestCase(113714151, 19960517, 70719363, 12107950, 1.6079634513580399)>
+    <TestCase(107697860, 56665146, 114395442, 16416592, 0.941452375472027)>
+    <TestCase(96449912, 30928572, 89382308, 49300800, 1.0790716174854578)>
+    Public Sub MatchesExcelsIntermediateDivisionRounding(aHigh As Integer, aLow As Integer,
+                                                         bHigh As Integer, bLow As Integer, expected As Double)
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options())
+            workbook.WriteCellValue(SheetName, 0, 0, 67108864.0 * aHigh + aLow)
+            workbook.WriteCellValue(SheetName, 0, 1, 67108864.0 * bHigh + bLow)
+            workbook.WriteCellFormula(SheetName, 0, 2, "A1/B1", immediatelyCalculateCellValue:=False)
+            workbook.WriteCellFormula(SheetName, 0, 3, "IF(TRUE,A1/B1,0)", immediatelyCalculateCellValue:=False)
+            workbook.WriteCellFormula(SheetName, 0, 4, "-A1/B1", immediatelyCalculateCellValue:=False)
+            workbook.RecalculateAll()
+            Assert.That(ReadResult(workbook, "C1"), [Is].EqualTo(expected))
+            Assert.That(ReadResult(workbook, "D1"), [Is].EqualTo(expected))
+            Assert.That(ReadResult(workbook, "E1"), [Is].EqualTo(-expected))
+        End Using
+    End Sub
+
     <Test>
     Public Sub CalculatesPrecedentsAndAggregatesAcrossWorksheets()
         Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options())
@@ -68,6 +105,29 @@ Public Class OpenXmlFormulaCalculationTest
             Assert.That(ReadResult(workbook, "B1"), [Is].EqualTo(6.0))
             workbook.RecalculateAll()
             Assert.That(ReadResult(workbook, "B1"), [Is].EqualTo(12.0))
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub ReusedCriteriaRangesKeepEachFormulasDependenciesAfterAnEdit()
+        Dim options = OpenXmlFormulaCalculationTest.Options()
+        options.CalculateOnCellEdit = True
+        options.DisableAutoCalculationInWorkbook = False
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), options)
+            For index = 0 To 39
+                workbook.WriteCellValue(SheetName, index, 0, index Mod 2)
+                workbook.WriteCellValue(SheetName, index, 1, 2)
+                workbook.WriteCellValue(SheetName, index, 2, 3)
+            Next
+            workbook.WriteCellFormula(SheetName, 0, 3, "SUMIF(A1:A40,1,B1:B40)", immediatelyCalculateCellValue:=False)
+            workbook.WriteCellFormula(SheetName, 0, 4, "SUMIF(A1:A40,1,C1:C40)", immediatelyCalculateCellValue:=False)
+            workbook.RecalculateAll()
+            Assert.That(ReadResult(workbook, "D1"), [Is].EqualTo(40.0))
+            Assert.That(ReadResult(workbook, "E1"), [Is].EqualTo(60.0))
+
+            workbook.WriteCellValue(SheetName, 0, 0, 1)
+            Assert.That(ReadResult(workbook, "D1"), [Is].EqualTo(42.0))
+            Assert.That(ReadResult(workbook, "E1"), [Is].EqualTo(63.0))
         End Using
     End Sub
 
