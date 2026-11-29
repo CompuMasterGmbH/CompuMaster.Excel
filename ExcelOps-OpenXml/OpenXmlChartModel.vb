@@ -149,7 +149,7 @@ Namespace ExcelOps
             End Function
         End Class
 
-        Private Shared Function ReadData(data As XElement, readReference As Func(Of String, String())) As String()
+        Friend Shared Function ReadData(data As XElement, readReference As Func(Of String, String())) As String()
             If data Is Nothing Then Return Array.Empty(Of String)()
             For Each tag In {"num", "str"}
                 Dim literal = Child(data, tag & "Lit")
@@ -224,7 +224,10 @@ Namespace ExcelOps
 
         Friend Function Fill(shape As XElement, fallback As String) As String
             If shape?.Element(Art + "noFill") IsNot Nothing Then Return "none"
-            Dim color = shape?.Element(Art + "solidFill")?.Elements().FirstOrDefault()
+            Return ResolveColor(shape?.Element(Art + "solidFill")?.Elements().FirstOrDefault(), fallback)
+        End Function
+
+        Friend Function ResolveColor(color As XElement, fallback As String) As String
             If color Is Nothing Then Return fallback
             Dim rgb = CStr(color.Attribute("val"))
             Select Case color.Name.LocalName

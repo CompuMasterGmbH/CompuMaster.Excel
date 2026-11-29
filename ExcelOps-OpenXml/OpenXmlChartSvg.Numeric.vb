@@ -31,6 +31,7 @@ Namespace ExcelOps
             Else
                 DrawScatter(group, axes.XScale, axes.YScale)
             End If
+            DrawNumericAnnotations(group, axes.XScale, axes.YScale)
             _writer.WriteEndElement()
 
             For Each series In group.Series

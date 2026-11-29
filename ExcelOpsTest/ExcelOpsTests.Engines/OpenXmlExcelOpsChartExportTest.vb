@@ -175,6 +175,40 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
+    <TestCase("linear")>
+    <TestCase("log")>
+    <TestCase("exp")>
+    <TestCase("poly")>
+    <TestCase("power")>
+    <TestCase("movingAvg")>
+    Public Sub OpenXmlChartExport_DrawsTrendlinesAndErrorBars(kind As String)
+        Using workbook = ChartExportWorkbook("annotation-" & kind)
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+            Dim plot = svg.Descendants(SvgNs + "g").Single(Function(node) node.Attribute("clip-path") IsNot Nothing)
+            Dim trend = plot.Elements(SvgNs + "path").Single(Function(node) CStr(node.Attribute("stroke")) = "#514080")
+            Dim trendPath = CStr(trend.Attribute("d"))
+            Assert.That(trendPath, Does.StartWith("M").And.Contain("L"))
+            Assert.That(trendPath, Does.Not.Contain("NaN").And.Not.Contain("Infinity"))
+            Dim errors = plot.Elements(SvgNs + "line").Where(Function(node) CStr(node.Attribute("stroke")) = "#991100").ToArray()
+            Assert.That(errors.Length, [Is].EqualTo(9))
+            Assert.That(errors.Count(Function(node) CStr(node.Attribute("x1")) = CStr(node.Attribute("x2"))), [Is].EqualTo(3))
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub OpenXmlChartExport_ResolvesLinearGradientColorsAndOpacity()
+        Using workbook = ChartExportWorkbook("column-gradient")
+            Dim image = workbook.ExportWorksheetCharts("Data").Single()
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(image.ToArray()))
+            Dim gradient = svg.Descendants(SvgNs + "linearGradient").Single()
+            Dim reference = $"url(#{CStr(gradient.Attribute("id"))})"
+            Assert.That(svg.Descendants(SvgNs + "rect").Any(Function(node) CStr(node.Attribute("fill")) = reference), [Is].True)
+            Dim stops = gradient.Elements(SvgNs + "stop").ToArray()
+            Assert.That(stops.Select(Function(node) CStr(node.Attribute("stop-color"))), [Is].EqualTo({"#F00020", "#2070E0"}))
+            Assert.That(stops.Select(Function(node) CStr(node.Attribute("stop-opacity"))), [Is].EqualTo({"1", "0.5"}))
+        End Using
+    End Sub
+
     <Test>
     Public Sub OpenXmlChartExport_UsesWorksheetCellsWhenNumericCacheIsMissing()
         Using workbook = ChartExportWorkbook("clustered", withoutCache:=True)
@@ -399,6 +433,20 @@ Partial Public Class OpenXmlExcelOpsTest
                 axes = Nothing
             Case "line", "area"
                 primary = $"<c:{group}Chart><c:grouping val='standard'/>{first}{second}<c:axId val='1'/><c:axId val='2'/></c:{group}Chart>"
+            Case "annotation-linear", "annotation-log", "annotation-exp", "annotation-poly", "annotation-power", "annotation-movingAvg"
+                Dim style = group.Substring("annotation-".Length)
+                Dim series = FixtureSeries("Trend", 0, {2, 4, 6})
+                Dim annotation = $"<c:trendline><c:spPr><a:ln><a:solidFill><a:srgbClr val='514080'/></a:solidFill></a:ln></c:spPr><c:trendlineType val='{style}'/></c:trendline>" &
+                    "<c:errBars><c:errDir val='y'/><c:errBarType val='both'/><c:errValType val='fixedVal'/><c:val val='1'/>" &
+                    "<c:spPr><a:ln><a:solidFill><a:srgbClr val='991100'/></a:solidFill></a:ln></c:spPr></c:errBars>"
+                series = series.Replace("<c:cat>", annotation & "<c:cat>")
+                axes = FixtureAxes(1, 2, "l", "b", 10)
+                primary = $"<c:lineChart><c:grouping val='standard'/>{series}<c:axId val='1'/><c:axId val='2'/></c:lineChart>"
+            Case "column-gradient"
+                Dim gradient = "<c:spPr><a:gradFill><a:gsLst><a:gs pos='0'><a:srgbClr val='F00020'/></a:gs>" &
+                    "<a:gs pos='100000'><a:srgbClr val='2070E0'><a:alpha val='50000'/></a:srgbClr></a:gs></a:gsLst><a:lin ang='5400000'/></a:gradFill></c:spPr>"
+                first = first.Replace("<c:cat>", gradient & "<c:cat>")
+                primary = $"<c:barChart><c:barDir val='col'/><c:grouping val='clustered'/>{first}<c:axId val='1'/><c:axId val='2'/></c:barChart>"
             Case "column-3d", "bar-3d", "cylinder-3d", "pyramid-3d"
                 Dim direction = If(group = "bar-3d", "bar", "col")
                 Dim shape = If(group = "cylinder-3d", "cylinder", If(group = "pyramid-3d", "pyramid", "box"))
