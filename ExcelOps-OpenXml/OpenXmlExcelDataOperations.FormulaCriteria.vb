@@ -211,14 +211,17 @@ Namespace ExcelOps
                 If CLng(rows) * columns > MaxMaterializedReferenceCells Then
                     Throw New NotSupportedException("The range contains more cells than this function can materialize.")
                 End If
-                Dim source = ResolveReference(area)
-                If Not source._worksheets.ContainsKey(area.Sheet) Then Throw New NotSupportedException("The referenced worksheet is unavailable.")
-                RecordPrecedent(New FormulaPrecedent(New FormulaLocation(source._owner, area.Sheet, area.FirstRow, area.FirstColumn), area.LastRow, area.LastColumn))
+                Dim source = ResolveReference(area, allowOffline:=True)
+                If source IsNot Nothing Then
+                    If Not source._worksheets.ContainsKey(area.Sheet) Then Throw New NotSupportedException("The referenced worksheet is unavailable.")
+                    RecordPrecedent(New FormulaPrecedent(New FormulaLocation(source._owner, area.Sheet, area.FirstRow, area.FirstColumn), area.LastRow, area.LastColumn))
+                End If
                 Dim values(rows * columns - 1) As Object
                 Dim index = 0
                 For row = area.FirstRow To area.LastRow
                     For column = area.FirstColumn To area.LastColumn
-                        values(index) = source.ReadCell(area.Sheet, row, column, trackRead:=False)
+                        values(index) = If(source Is Nothing, ReadOfflineLinkCell(area, row, column),
+                                           source.ReadCell(area.Sheet, row, column, trackRead:=False))
                         index += 1
                     Next
                 Next

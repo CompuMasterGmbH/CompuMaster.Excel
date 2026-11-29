@@ -7,11 +7,19 @@ Namespace ExcelOps
 
     Partial Public Class OpenXmlExcelDataOperations
 
-        Private Function ExternalWorkbookUri(index As Integer) As Uri
+        Private Function ExternalWorkbookPartAt(index As Integer) As ExternalWorkbookPart
             Dim reference = WorkbookPart.Workbook.ExternalReferences?.Elements(Of ExternalReference)().ElementAtOrDefault(index - 1)
             Dim part As OpenXmlPart = Nothing
             If reference?.Id Is Nothing OrElse Not WorkbookPart.TryGetPartById(reference.Id.Value, part) Then Return Nothing
-            Dim link = TryCast(part, ExternalWorkbookPart)
+            Return TryCast(part, ExternalWorkbookPart)
+        End Function
+
+        Private Function ExternalWorkbookData(index As Integer) As ExternalBook
+            Return ExternalWorkbookPartAt(index)?.ExternalLink?.GetFirstChild(Of ExternalBook)()
+        End Function
+
+        Private Function ExternalWorkbookUri(index As Integer) As Uri
+            Dim link = ExternalWorkbookPartAt(index)
             Dim relationshipId As String = link?.ExternalLink?.GetFirstChild(Of ExternalBook)()?.Id?.Value
             If relationshipId Is Nothing Then Return Nothing
             Return link.ExternalRelationships.FirstOrDefault(Function(item) item.Id = relationshipId)?.Uri
@@ -20,7 +28,7 @@ Namespace ExcelOps
         Private NotInheritable Partial Class FormulaCalculation
             Private ReadOnly _externalWorkbooks As New Dictionary(Of Integer, FormulaCalculation)
 
-            Private Function ResolveReference(area As FormulaArea) As FormulaCalculation
+            Private Function ResolveReference(area As FormulaArea, Optional allowOffline As Boolean = False) As FormulaCalculation
                 If area.SourceWorkbook IsNot Nothing Then Return ForWorkbook(area.SourceWorkbook)
                 If Not area.WorkbookIndex.HasValue Then Return Me
                 Dim index = area.WorkbookIndex.Value
@@ -30,8 +38,8 @@ Namespace ExcelOps
                 Dim uri = _owner.ExternalWorkbookUri(index)
                 Dim workbook = FindExternalWorkbook(uri)
                 If workbook Is Nothing Then
-                    Throw New NotSupportedException("External workbook [" & index.ToString(CultureInfo.InvariantCulture) &
-                        "] is unavailable. Open its source workbook in the same calculation session.")
+                    If allowOffline AndAlso _run.OfflineCache IsNot Nothing Then Return Nothing
+                    Throw New UnavailableExternalWorkbookException(index)
                 End If
                 source = ForWorkbook(workbook)
                 _externalWorkbooks.Add(index, source)

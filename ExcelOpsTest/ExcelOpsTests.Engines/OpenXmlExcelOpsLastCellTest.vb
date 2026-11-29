@@ -87,10 +87,10 @@ Partial Public Class OpenXmlExcelOpsTest
             Dim recalculate = GetType(OpenXmlExcelDataOperations).GetMethod("RecalculateSheets", BindingFlags.Instance Or BindingFlags.NonPublic)
             Dim sheets = CheckLastCellsDuringRecalculation(workbook, fail)
             If fail Then
-                Dim failure = Assert.Throws(Of TargetInvocationException)(Sub() recalculate.Invoke(workbook, {sheets}))
+                Dim failure = Assert.Throws(Of TargetInvocationException)(Sub() recalculate.Invoke(workbook, {sheets, Nothing}))
                 Assert.That(failure.InnerException, [Is].TypeOf(Of InvalidOperationException)())
             Else
-                recalculate.Invoke(workbook, {sheets})
+                recalculate.Invoke(workbook, {sheets, Nothing})
             End If
             Assert.That(workbook.LookupLastCell("Inputs").Address, [Is].EqualTo("M50"))
             Assert.That(workbook.LookupLastCell("Notes").Address, [Is].EqualTo("N60"))

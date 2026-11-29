@@ -13,7 +13,7 @@ Namespace ExcelOps
                     Return New FormulaMatrix(matrix.Rows, matrix.Columns,
                         matrix.Values.Select(Function(item) EvaluateUnary(operation, item)).ToArray())
                 End If
-                Dim value = NumberValue(Scalar(operand))
+                Dim value = NumberValue(Scalar(operand), coerceDateText:=True)
                 If TypeOf value Is FormulaError Then Return value
                 Dim number = DirectCast(value, Double)
                 Select Case operation
@@ -37,8 +37,8 @@ Namespace ExcelOps
                         Return EvaluateComparison(operation, first, second)
                 End Select
 
-                Dim left = NumberValue(first)
-                Dim right = NumberValue(second)
+                Dim left = NumberValue(first, coerceDateText:=True)
+                Dim right = NumberValue(second, coerceDateText:=True)
                 If TypeOf left Is FormulaError Then Return left
                 If TypeOf right Is FormulaError Then Return right
                 Dim a = DirectCast(left, Double)
@@ -91,13 +91,16 @@ Namespace ExcelOps
                 Select Case name
                     Case "ABS"
                         If arguments.Count <> 1 Then Return New FormulaError("#VALUE!")
-                        Dim operand = NumberValue(Scalar(EvaluateExpression(arguments(0), formulaCell)))
+                        Dim operand = NumberValue(Scalar(EvaluateExpression(arguments(0), formulaCell)), coerceDateText:=True)
                         If TypeOf operand Is FormulaError Then Return operand
                         Return Math.Abs(DirectCast(operand, Double))
                     Case "RTD", "_XLFN.RTD"
                         Return EvaluateRegisteredFunction(name, arguments, formulaCell)
                     Case "GETPIVOTDATA"
                         Return EvaluatePivotData(arguments, formulaCell)
+                    Case "_XLFN.SINGLE"
+                        If arguments.Count <> 1 Then Return New FormulaError("#VALUE!")
+                        Return ImplicitIntersection(EvaluateExpression(arguments(0), formulaCell), formulaCell)
                     Case "ISREF"
                         If arguments.Count <> 1 Then Return New FormulaError("#VALUE!")
                         Dim reference = TryCast(EvaluateExpression(arguments(0), formulaCell), FormulaArea)
@@ -404,13 +407,19 @@ Namespace ExcelOps
                 End Get
             End Property
 
-            Private Function NumberValue(value As Object) As Object
+            Private Function NumberValue(value As Object, Optional coerceDateText As Boolean = False) As Object
                 If value Is Nothing OrElse value Is MissingLambdaArgument Then Return 0.0
                 If TypeOf value Is FormulaError OrElse TypeOf value Is Double Then Return value
                 If TypeOf value Is Boolean Then Return If(DirectCast(value, Boolean), 1.0, 0.0)
                 If TypeOf value Is String Then
                     Dim parsed As Double
-                    If Double.TryParse(DirectCast(value, String), NumberStyles.Float, ConversionCulture, parsed) Then Return FiniteNumber(parsed)
+                    Dim text = DirectCast(value, String)
+                    If Double.TryParse(text, NumberStyles.Float, ConversionCulture, parsed) Then Return FiniteNumber(parsed)
+                    ' Excel accepts trailing whitespace for date and time text in arithmetic. Leading whitespace requires VALUE or DATEVALUE.
+                    If coerceDateText AndAlso text.Length > 0 AndAlso Not Char.IsWhiteSpace(text(0)) Then
+                        Dim serial = ReadDateTimeText(text.TrimEnd())
+                        If serial.HasValue Then Return serial.Value
+                    End If
                     Return New FormulaError("#VALUE!")
                 End If
                 Throw New NotSupportedException("The referenced value type is outside the supported calculation scope.")

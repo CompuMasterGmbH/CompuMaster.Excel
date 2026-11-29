@@ -155,14 +155,19 @@
             End Function
 
             Private Function MatchSparseVector(needle As Object, area As FormulaArea, mode As Integer, preferLastEqual As Boolean) As Integer
+                Dim vector = ReadSparseLookupVector(area)
+                Dim selected = FindLookupIndex(needle, vector.Values, mode, reverse:=False, preferLastEqual:=preferLastEqual)
+                Return If(selected < 0, -1, vector.Positions(selected))
+            End Function
+
+            Private Function ReadSparseLookupVector(area As FormulaArea) As (Values As Object(), Positions As Integer())
                 Dim reader = BindSparseRange(area)
                 Dim columns = area.LastColumn - area.FirstColumn + 1
                 Dim offsets As New HashSet(Of Long)
                 reader.AddStoredPositions(offsets, columns)
                 Dim sorted = offsets.OrderBy(Function(offset) offset).ToArray()
                 Dim values = sorted.Select(Function(offset) reader.Read(CInt(offset \ columns), CInt(offset Mod columns))).ToArray()
-                Dim selected = FindLookupIndex(needle, values, mode, reverse:=False, preferLastEqual:=preferLastEqual)
-                Return If(selected < 0, -1, CInt(sorted(selected)))
+                Return (values, sorted.Select(Function(offset) CInt(offset)).ToArray())
             End Function
 
             Private Function EvaluateLegacyLookup(arguments As IReadOnlyList(Of FormulaExpression), formulaCell As ExcelCell,
@@ -190,8 +195,16 @@
                 End If
                 Dim indices = AsMatrix(indexInput)
                 Dim keys As Object()
+                Dim keyPositions As Integer() = Nothing
                 If area IsNot Nothing Then
-                    keys = MaterializeRange(SliceArea(area, 0, 0, If(horizontal, 0, rowCount - 1), If(horizontal, columnCount - 1, 0)))
+                    Dim keyArea = SliceArea(area, 0, 0, If(horizontal, 0, rowCount - 1), If(horizontal, columnCount - 1, 0))
+                    If If(horizontal, columnCount, rowCount) > MaxMaterializedReferenceCells Then
+                        Dim vector = ReadSparseLookupVector(keyArea)
+                        keys = vector.Values
+                        keyPositions = vector.Positions
+                    Else
+                        keys = MaterializeRange(keyArea)
+                    End If
                 ElseIf horizontal Then
                     keys = table.Values.Take(columnCount).ToArray()
                 Else
@@ -212,7 +225,7 @@
                 For row = 0 To rows - 1
                     For column = 0 To columns - 1
                         results(row * columns + column) = LegacyLookupValue(needles.BroadcastAt(row, column),
-                            indices.BroadcastAt(row, column), modes.BroadcastAt(row, column), keys, resultCount, selectValue)
+                            indices.BroadcastAt(row, column), modes.BroadcastAt(row, column), keys, keyPositions, resultCount, selectValue)
                     Next
                 Next
                 If results.Length = 1 Then Return results(0)
@@ -220,7 +233,7 @@
             End Function
 
             Private Function LegacyLookupValue(needle As Object, resultIndex As Object, lookupMode As Object,
-                                               keys As Object(), resultCount As Integer,
+                                               keys As Object(), keyPositions As Integer(), resultCount As Integer,
                                                selectValue As Func(Of Integer, Integer, Object)) As Object
                 If TypeOf needle Is FormulaError Then Return needle
                 Dim optionValue = LogicalOptionValue(lookupMode)
@@ -235,7 +248,7 @@
                 Dim index = Math.Truncate(DirectCast(indexValue, Double))
                 If index < 1 Then Return New FormulaError("#VALUE!")
                 If index > resultCount Then Return New FormulaError("#REF!")
-                Return If(selectValue(key, CInt(index) - 1), 0.0)
+                Return If(selectValue(If(keyPositions Is Nothing, key, keyPositions(key)), CInt(index) - 1), 0.0)
             End Function
 
             Private Function EvaluateXMatch(arguments As IReadOnlyList(Of FormulaExpression), formulaCell As ExcelCell) As Object

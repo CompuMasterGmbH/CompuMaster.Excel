@@ -280,6 +280,77 @@ Public Class OpenXmlStandardFormulaTest
         End Using
     End Sub
 
+    <Test>
+    Public Sub VlookupReadsSparseWholeColumnsWithoutLosingSourceRowPositions()
+        Using workbook As New OpenXmlExcelDataOperations(DateWorkbook(False, includeInputs:=True), Options())
+            workbook.WriteCellValue("Inputs", 0, 0, 1)
+            workbook.WriteCellValue("Inputs", 0, 1, 100)
+            workbook.WriteCellValue("Inputs", 119999, 0, 5)
+            workbook.WriteCellValue("Inputs", 119999, 1, 500)
+            workbook.WriteCellValue("Inputs", 120000, 0, 5)
+            workbook.WriteCellValue("Inputs", 120000, 1, 501)
+            AssertResult(workbook, "VLOOKUP(5,Inputs!A:B,2,FALSE)", 500.0)
+            AssertResult(workbook, "VLOOKUP(5,Inputs!A:B,2,TRUE)", 501.0)
+            AssertResult(workbook, "VLOOKUP(4,Inputs!A:B,2,FALSE)", "#N/A")
+            AssertResult(workbook, "VLOOKUP(0,Inputs!A:B,2,FALSE)", "#N/A")
+            AssertResult(workbook, "VLOOKUP(1,Inputs!A:B,3,FALSE)", "#REF!")
+        End Using
+    End Sub
+
+    <TestCase("IFERROR(#REF!/B1,27)", 27.0)>
+    <TestCase("IFERROR(#N/A/B1,29)", 29.0)>
+    <TestCase("IFERROR(#DIV/0!/B1,31)", 31.0)>
+    <TestCase("IFERROR(#CALC!/B1,37)", 37.0)>
+    Public Sub ErrorLiteralsEndBeforeDivision(formula As String, expected As Double)
+        Using workbook As New OpenXmlExcelDataOperations(DateWorkbook(False), Options())
+            AssertResult(workbook, formula, expected)
+        End Using
+    End Sub
+
+    <TestCase("D2", "@Inputs!A1:A2", 15.0)>
+    <TestCase("D3", "@Inputs!A1:A2", "#VALUE!")>
+    <TestCase("B4", "_xlfn.SINGLE(Inputs!A1:B1)", 8.0)>
+    <TestCase("B2", "_xlfn.SINGLE(Inputs!A1:B2)", 16.0)>
+    <TestCase("D4", "@{2,4;6,8}", 2.0)>
+    Public Sub ExplicitImplicitIntersectionUsesTheFormulaCellOrFirstArrayElement(address As String, formula As String, expected As Object)
+        Using workbook As New OpenXmlExcelDataOperations(DateWorkbook(False, includeInputs:=True), Options())
+            workbook.WriteCellValue("Inputs", 0, 0, 4)
+            workbook.WriteCellValue("Inputs", 0, 1, 8)
+            workbook.WriteCellValue("Inputs", 1, 0, 15)
+            workbook.WriteCellValue("Inputs", 1, 1, 16)
+            Dim cell As New ExcelCell("Sheet1", address, ExcelCell.ValueTypes.All)
+            workbook.WriteCellFormula(cell.SheetName, cell.RowIndex, cell.ColumnIndex, formula, False)
+            Assert.That(workbook.LookupCellValueAsObject(cell, FormulaCalculationMode.CalculateIfMissing), [Is].EqualTo(expected))
+        End Using
+    End Sub
+
+    <TestCase("de-DE", False, 45353.0)>
+    <TestCase("de-DE", True, 43891.0)>
+    <TestCase("en-US", False, 45325.0)>
+    <TestCase("en-GB", False, 45353.0)>
+    Public Sub ArithmeticCoercesDateAndTimeTextUsingExcelRules(cultureName As String, date1904 As Boolean, ambiguousDate As Double)
+        Dim options = OpenXmlStandardFormulaTest.Options()
+        options.FormulaEvaluationCulture = Globalization.CultureInfo.GetCultureInfo(cultureName)
+        Dim dateSerial = If(date1904, 43555.0, 45017.0)
+        Using workbook As New OpenXmlExcelDataOperations(DateWorkbook(date1904), options)
+            workbook.WriteCellValue("Sheet1", 0, 1, "Monday, 1 April 2023")
+            AssertResult(workbook, "--_xlfn.TEXTAFTER(B1,"", "")", dateSerial)
+            AssertResult(workbook, "--""1  April  2023 """, dateSerial)
+            AssertResult(workbook, "--"" 1 April 2023""", "#VALUE!")
+            AssertResult(workbook, "DATEVALUE("" 1 April 2023"")", dateSerial)
+            AssertResult(workbook, "--""2/3/2024""", ambiguousDate)
+            AssertResult(workbook, "--""18:30""", 18.5 / 24.0)
+            AssertResult(workbook, "--"" 18:30 """, "#VALUE!")
+            AssertResult(workbook, """1 April 2023""*1", dateSerial)
+            AssertResult(workbook, """1 April 2023""%", dateSerial / 100.0)
+            AssertResult(workbook, "ABS(""1 April 2023"")", dateSerial)
+            AssertResult(workbook, "N(""1 April 2023"")", 0.0)
+            AssertResult(workbook, "+""1 April 2023""", "1 April 2023")
+            AssertResult(workbook, "--"" 12" & options.FormulaEvaluationCulture.NumberFormat.NumberDecimalSeparator & "5 """, 12.5)
+            If cultureName = "de-DE" Then AssertResult(workbook, "--""1 März 2023""", dateSerial - 31.0)
+        End Using
+    End Sub
+
     Private Shared Sub AssertResult(workbook As OpenXmlExcelDataOperations, formula As String, expected As Object)
         workbook.WriteCellFormula("Sheet1", 0, 0, formula, False)
         Dim result = workbook.LookupCellValueAsObject("Sheet1", 0, 0, FormulaCalculationMode.CalculateIfMissing)

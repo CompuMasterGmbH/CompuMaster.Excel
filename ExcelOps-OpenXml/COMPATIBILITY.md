@@ -85,6 +85,23 @@ using var workbook = new OpenXmlExcelDataOperations(
 
 The example evaluates `TRUE&1.5` as `TRUE1.5`. Omit the final argument to use the German session default and get `WAHR1,5`. For a comparison with desktop Excel, check the target Excel language and regional settings, including any separator overrides. See the [engine culture comparison](../README.md#formula-syntax-and-evaluation-culture-by-engine). [Excel separator settings](https://support.microsoft.com/en-gb/excel/change-the-character-used-to-separate-thousands-or-decimals)
 
+Date and time text in arithmetic follows the formula evaluation culture and workbook date system. For example, `=--"1 April 2023"` yields `45017` in the 1900 system and `43555` in the 1904 system. Leading whitespace in date text gives `#VALUE!` in arithmetic. Use `DATEVALUE` for a date string with leading whitespace. Explicit implicit intersection works with `@` and `_xlfn.SINGLE`. For example, `=@A1:A10` in row 3 uses `A3`. [Implicit intersection](https://support.microsoft.com/en-us/excel/implicit-intersection-operator)
+
+### Offline calculation with saved external data
+
+`RecalculateAll()` requires external source workbooks in the calculation session. To opt in to saved source values, use `RecalculateAllWithCachedExternalReferences()`. An open source workbook takes precedence. The offline method can read cached scalar cells and ranges with a stored value for every requested position. Supported values include numbers, text, booleans and Excel errors. An absent cache entry raises `FormulaComplexityNotSupportedException`. Operations that need external workbook metadata require a live source or the explicit whole-formula fallback.
+
+```csharp
+var uses = workbook.RecalculateAllWithCachedExternalReferences(allowSavedFormulaResults: true);
+foreach (var use in uses)
+    Console.WriteLine($"{use.Cell} {use.Source} {use.SourceWorkbook} {use.SourceCell}");
+
+workbook.SaveCopyAs("offline.xlsx", false,
+    ExcelDataOperationsBase.SaveOptionsForDisabledCalculationEngines.NoReset);
+```
+
+For example, if `B2` contains `='[1]Input'!A1+A2`, stored external data lets Open XML recalculate the expression using the current local `A2`. If that link value is absent and `allowSavedFormulaResults` is true, `B2` may reuse its entire saved result. In that case a change to `A2` is also absent from the reused result. A formula like `=B2+1` is freshly evaluated and reported with `B2` as its precedent. The returned report distinguishes those cases. Save and record the report together when the provenance matters. A run that used cached inputs leaves the workbook marked for recalculation with its original sources. [Excel workbook links](https://support.microsoft.com/en-us/excel/manage-workbook-links)
+
 ## Workbook operations and output
 
 - **Last worksheet.** Removing the last worksheet from a workbook can leave Open XML with an empty worksheet collection. Add a worksheet before saving if the application needs a specific name or contents. Saving an empty workbook creates a blank worksheet so the file opens again in Excel.

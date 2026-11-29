@@ -11,7 +11,7 @@ Namespace ExcelOps
 
         Private NotInheritable Class FormulaParser
             Private Shared ReadOnly TokenPattern As New Regex(
-                "\G\s*(""(?:[^""]|"""")*""|'(?:[^']|'')*'|#REF!(?:\$?[A-Z]{1,3}(?:\$?[1-9][0-9]{0,6})?|\$?[1-9][0-9]{0,6})(?![A-Z0-9_.$])|#[A-Z0-9/?!._]+|(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?|\[[0-9]+\][A-Z_][A-Z0-9_.$]*|\$[1-9][0-9]{0,6}|\$?[A-Z_][A-Z0-9_.$]*|<=|>=|<>|[=<>+\-*/^&%(),:!{};])",
+                "\G\s*(""(?:[^""]|"""")*""|'(?:[^']|'')*'|#REF!(?:\$?[A-Z]{1,3}(?:\$?[1-9][0-9]{0,6})?|\$?[1-9][0-9]{0,6})(?![A-Z0-9_.$])|#(?:NULL!|DIV/0!|VALUE!|REF!|NAME\?|NUM!|N/A|GETTING_DATA|SPILL!|CALC!)(?![A-Z0-9_.$])|#[A-Z0-9/?!._]+|(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?|\[[0-9]+\][A-Z_][A-Z0-9_.$]*|\$[1-9][0-9]{0,6}|\$?[A-Z_][A-Z0-9_.$]*|<=|>=|<>|[=<>+\-*/^&%(),:!{};@])",
                 RegexOptions.IgnoreCase Or RegexOptions.CultureInvariant)
             Private Shared ReadOnly CellAddressPattern As New Regex("^\$?[A-Z]{1,3}\$?[1-9][0-9]{0,6}$",
                 RegexOptions.IgnoreCase Or RegexOptions.CultureInvariant)
@@ -127,6 +127,10 @@ Namespace ExcelOps
                 Dim tokenIndex = _position
                 Dim token = Consume()
                 If token = "+" OrElse token = "-" Then Return UnaryExpression(token, ParseExpression(7))
+                If token = "@" Then
+                    Dim argument = ParseExpression(7)
+                    Return Function(calculation, formulaCell) calculation.ImplicitIntersection(calculation.EvaluateExpression(argument, formulaCell), formulaCell)
+                End If
                 If token = "(" Then
                     Dim inner = ParseExpression(1)
                     If Not Match(",") Then
@@ -250,7 +254,7 @@ Namespace ExcelOps
             Private Shared Function ReadErrorLiteral(token As String) As FormulaError
                 Dim code = token.ToUpperInvariant()
                 Select Case code
-                    Case "#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A", "#GETTING_DATA"
+                    Case "#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A", "#GETTING_DATA", SpillErrorCode, CalcErrorCode
                         Return New FormulaError(code)
                     Case Else
                         Throw New NotSupportedException("Unsupported Excel error literal " & token & ".")

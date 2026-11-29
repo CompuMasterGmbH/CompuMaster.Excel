@@ -22,7 +22,7 @@ Namespace ExcelOps
                         Case "ISEVEN", "ISODD"
                             Return New FormulaError("#VALUE!")
                         Case "N", "T"
-                            Dim first = ResolveReference(area).ReadCell(area.Sheet, area.FirstRow, area.FirstColumn)
+                            Dim first = ReadReferencedFormulaCell(area)
                             Return InformationValue(name, first)
                         Case Else
                             matrix = AsMatrix(area)

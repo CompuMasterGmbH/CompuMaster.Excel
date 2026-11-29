@@ -23,11 +23,11 @@ Namespace ExcelOps
             End Using
         End Sub
 
-        Private Sub RecalculateSheets(sheetNames As IEnumerable(Of String))
+        Private Sub RecalculateSheets(sheetNames As IEnumerable(Of String), Optional offlineCache As OfflineFormulaCacheTrace = Nothing)
             Dim previousLastCells = _recalculationLastCells
             _recalculationLastCells = New Dictionary(Of WorksheetPart, (RowIndex As Integer, ColumnIndex As Integer))
             Try
-                Dim calculation As New FormulaCalculation(Me)
+                Dim calculation As New FormulaCalculation(Me, offlineCache)
                 If sheetNames Is Nothing Then
                     calculation.RecalculateWorkbook()
                 Else
@@ -133,8 +133,8 @@ Namespace ExcelOps
             Private ReadOnly _results As New Dictionary(Of Cell, (Part As WorksheetPart, Location As FormulaLocation, Result As Object))
             Private ReadOnly _run As CalculationRun
 
-            Friend Sub New(owner As OpenXmlExcelDataOperations)
-                Me.New(owner, New CalculationRun(owner, owner._formulaSession?.Snapshot()))
+            Friend Sub New(owner As OpenXmlExcelDataOperations, Optional offlineCache As OfflineFormulaCacheTrace = Nothing)
+                Me.New(owner, New CalculationRun(owner, owner._formulaSession?.Snapshot(), offlineCache:=offlineCache))
             End Sub
 
             Friend Sub New(owner As OpenXmlExcelDataOperations, session As ExcelFormulaSessionSnapshot, sourcePath As String)
@@ -195,6 +195,20 @@ Namespace ExcelOps
 
             Friend Function ReadCell(sheetName As String, rowIndex As Integer, columnIndex As Integer,
                                      Optional trackRead As Boolean = True, Optional calculateIterationMember As Boolean = False) As Object
+                If _run.OfflineCache Is Nothing Then Return ReadCellResolvingDeferred(sheetName, rowIndex, columnIndex, trackRead, calculateIterationMember)
+                Dim dependent = _run.ActiveLocation
+                Dim result = ReadCellResolvingDeferred(sheetName, rowIndex, columnIndex, trackRead, calculateIterationMember)
+                _run.OfflineCache.RecordPrecedentUse(dependent, New FormulaLocation(_owner, sheetName, rowIndex, columnIndex))
+                Dim worksheet As WorksheetSnapshot = Nothing
+                Dim spill As SpillArea = Nothing
+                If _worksheets.TryGetValue(sheetName, worksheet) AndAlso worksheet.SpillChildren.TryGetValue((rowIndex, columnIndex), spill) Then
+                    _run.OfflineCache.RecordPrecedentUse(dependent, New FormulaLocation(_owner, sheetName, spill.First.Row, spill.First.Column))
+                End If
+                Return result
+            End Function
+
+            Private Function ReadCellResolvingDeferred(sheetName As String, rowIndex As Integer, columnIndex As Integer,
+                                                     trackRead As Boolean, calculateIterationMember As Boolean) As Object
                 If _run.ResolvingRoot OrElse _run.InOrderedIterationPass OrElse calculateIterationMember Then
                     Return ReadCellCore(sheetName, rowIndex, columnIndex, trackRead, calculateIterationMember)
                 End If
@@ -306,6 +320,7 @@ Namespace ExcelOps
                 _run.ActiveLocation = location
                 _run.CellExpressionDepth = _run.ExpressionDepth + 1
                 If _run.TrackDependencies Then _run.Frames.Push(New FormulaDependencies(location))
+                _run.OfflineCache?.Clear(location)
                 Try
                     If If(formulaDefinition.FormulaType?.Value, CellFormulaValues.Normal) = CellFormulaValues.Shared Then
                         formula = _owner.ResolveSharedFormulaText(formulaDefinition, worksheet.SharedFormulas.Value, worksheet.Name,
@@ -319,6 +334,18 @@ Namespace ExcelOps
                     _results.Add(cell, (worksheet.Part, location, result))
                     If _run.TrackDependencies Then _run.Dependencies(location) = _run.Frames.Peek()
                     Return result
+                Catch ex As UnavailableExternalWorkbookException When _run.OfflineCache IsNot Nothing AndAlso
+                    _run.OfflineCache.AllowSavedFormulaResults AndAlso spill Is Nothing AndAlso Not IsMissingFormulaResult(cell)
+                    Dim result = _owner.ReadCellValue(worksheet.Name, rowIndex, columnIndex, cell)
+                    If cell.DataType?.Value = CellValues.Error Then result = New FormulaError(_owner.ReadStoredFormulaError(cell))
+                    If TypeOf result Is DateTime Then result = ToExcelDateSerial(DirectCast(result, DateTime))
+                    If TypeOf result Is Double Then result = FiniteNumber(DirectCast(result, Double))
+                    _run.OfflineCache.Clear(location)
+                    _run.OfflineCache.Add(location, OpenXmlExternalFormulaCacheSource.FormulaResult, ReferencePath(_owner),
+                                          address.Address(True), ex.Index)
+                    _results.Add(cell, (worksheet.Part, location, If(result, 0.0)))
+                    If _run.TrackDependencies Then _run.Dependencies(location) = _run.Frames.Peek()
+                    Return If(result, 0.0)
                 Catch ex As NotSupportedException When Not TypeOf ex Is FormulaComplexityNotSupportedException
                     If TypeOf ex.InnerException Is InsufficientExecutionStackException AndAlso CanDeferFormulaPrecedent() Then
                         Throw New DeferredFormulaPrecedent(location, formula)
@@ -361,6 +388,7 @@ Namespace ExcelOps
                     If _run.CopyWorkbook IsNot Nothing AndAlso evaluatedWorkbook._owner IsNot _run.CopyWorkbook Then Continue For
                     evaluatedWorkbook.CommitSpillResults()
                     For Each item In evaluatedWorkbook._results
+                        If If(_run.OfflineCache?.ReusedFormulaResult(item.Value.Location), False) Then Continue For
                         WriteCachedResult(item.Key, item.Value.Result)
                         evaluatedWorkbook._owner._changedSheets.Add(item.Value.Part)
                     Next
@@ -393,6 +421,19 @@ Namespace ExcelOps
                 End If
             End Sub
 
+            Friend Function ImplicitIntersection(value As Object, formulaCell As ExcelCell) As Object
+                Dim matrix = TryCast(value, FormulaMatrix)
+                If matrix IsNot Nothing Then Return If(matrix.Values.Length = 0, New FormulaError(CalcErrorCode), matrix.Values(0))
+                Dim area = TryCast(value, FormulaArea)
+                If area Is Nothing Then Return Scalar(value)
+                Dim row = If(area.FirstRow = area.LastRow, area.FirstRow, formulaCell.RowIndex)
+                Dim column = If(area.FirstColumn = area.LastColumn, area.FirstColumn, formulaCell.ColumnIndex)
+                If row < area.FirstRow OrElse row > area.LastRow OrElse column < area.FirstColumn OrElse column > area.LastColumn Then
+                    Return New FormulaError("#VALUE!")
+                End If
+                Return Scalar(SliceArea(area, row - area.FirstRow, column - area.FirstColumn, row - area.FirstRow, column - area.FirstColumn))
+            End Function
+
             Private Function Scalar(value As Object) As Object
                 If value Is MissingLambdaArgument Then Return Nothing
                 If TypeOf value Is FormulaReferenceUnion Then Return New FormulaError("#VALUE!")
@@ -406,12 +447,21 @@ Namespace ExcelOps
                 If area.FirstRow <> area.LastRow OrElse area.FirstColumn <> area.LastColumn Then
                     Throw New NotSupportedException("A multi-cell reference requires a function that supports ranges.")
                 End If
-                Return ResolveReference(area).ReadCell(area.Sheet, area.FirstRow, area.FirstColumn)
+                Return ReadReferencedFormulaCell(area)
             End Function
 
             Private Iterator Function RangeValues(area As FormulaArea,
                     Optional includeCell As Func(Of WorksheetSnapshot, Integer, Integer, Boolean) = Nothing) As IEnumerable(Of Object)
-                Dim source = ResolveReference(area)
+                Dim source = ResolveReference(area, allowOffline:=includeCell Is Nothing)
+                If source Is Nothing Then
+                    ValidateOfflineLinkRange(area)
+                    For row = area.FirstRow To area.LastRow
+                        For column = area.FirstColumn To area.LastColumn
+                            Yield ReadOfflineLinkCell(area, row, column)
+                        Next
+                    Next
+                    Return
+                End If
                 RecordPrecedent(New FormulaPrecedent(New FormulaLocation(source._owner, area.Sheet, area.FirstRow, area.FirstColumn), area.LastRow, area.LastColumn))
                 Dim worksheet As WorksheetSnapshot = Nothing
                 If Not source._worksheets.TryGetValue(area.Sheet, worksheet) Then
@@ -455,6 +505,7 @@ Namespace ExcelOps
                 Friend IterationsApplied As Boolean
                 Friend ReadOnly TemporaryLinks As New Dictionary(Of OpenXmlWorkbookSession, IReadOnlyDictionary(Of String, Uri))
                 Friend ReadOnly Session As ExcelFormulaSessionSnapshot
+                Friend ReadOnly OfflineCache As OfflineFormulaCacheTrace
                 Friend ReadOnly CopyWorkbook As OpenXmlExcelDataOperations
                 Friend ReadOnly CopySourcePath As String
                 Friend ExpressionDepth As Integer
@@ -473,8 +524,10 @@ Namespace ExcelOps
                 Friend ReadOnly FullyCalculated As New HashSet(Of OpenXmlExcelDataOperations)
 
                 Friend Sub New(owner As OpenXmlExcelDataOperations, session As ExcelFormulaSessionSnapshot,
-                               Optional copyWorkbook As OpenXmlExcelDataOperations = Nothing, Optional copySourcePath As String = Nothing)
+                               Optional copyWorkbook As OpenXmlExcelDataOperations = Nothing, Optional copySourcePath As String = Nothing,
+                               Optional offlineCache As OfflineFormulaCacheTrace = Nothing)
                     Me.Session = session
+                    Me.OfflineCache = offlineCache
                     Me.CopyWorkbook = copyWorkbook
                     Me.CopySourcePath = copySourcePath
                     Dim clock = owner.LoadOptions.FormulaLocalClock

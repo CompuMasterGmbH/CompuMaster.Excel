@@ -10,11 +10,11 @@ Namespace ExcelOps
             Private Shared ReadOnly DuplicateSpaces As New Regex(" {2,}", RegexOptions.CultureInvariant)
 
             Private Function ReadNumbers(arguments As IReadOnlyList(Of FormulaExpression), formulaCell As ExcelCell,
-                                         ByRef values As Double()) As FormulaError
+                                         ByRef values As Double(), Optional coerceDateText As Boolean = False) As FormulaError
                 values = New Double(arguments.Count - 1) {}
                 Dim failure As FormulaError = Nothing
                 For index = 0 To arguments.Count - 1
-                    Dim item = NumberValue(Scalar(EvaluateExpression(arguments(index), formulaCell)))
+                    Dim item = NumberValue(Scalar(EvaluateExpression(arguments(index), formulaCell)), coerceDateText)
                     If TypeOf item Is FormulaError Then
                         failure = If(failure, DirectCast(item, FormulaError))
                     Else
@@ -35,7 +35,7 @@ Namespace ExcelOps
                         If arguments.Count <> 2 Then Return New FormulaError("#VALUE!")
                 End Select
                 Dim values As Double() = Nothing
-                Dim failure = ReadNumbers(arguments, formulaCell, values)
+                Dim failure = ReadNumbers(arguments, formulaCell, values, coerceDateText:=True)
                 If failure IsNot Nothing Then Return failure
                 Dim number = values(0)
                 Select Case name
