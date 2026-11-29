@@ -66,7 +66,16 @@ Namespace ExcelOps
 
             Private Function FindExternalWorkbook(uri As Uri) As OpenXmlExcelDataOperations
                 If uri Is Nothing OrElse _run.Session Is Nothing Then Return Nothing
-                uri = If(_owner.WorkbookSession?.ResolveTemporaryLink(uri), uri)
+                Dim session = _owner.WorkbookSession
+                If Not uri.IsAbsoluteUri AndAlso session IsNot Nothing Then
+                    Dim temporaryLinks As IReadOnlyDictionary(Of String, Uri) = Nothing
+                    If Not _run.TemporaryLinks.TryGetValue(session, temporaryLinks) Then
+                        temporaryLinks = session.SnapshotTemporaryLinks()
+                        _run.TemporaryLinks.Add(session, temporaryLinks)
+                    End If
+                    Dim resolved As Uri = Nothing
+                    If temporaryLinks.TryGetValue(uri.OriginalString, resolved) Then uri = resolved
+                End If
                 If uri.IsAbsoluteUri AndAlso Not uri.IsFile Then Return Nothing
                 Dim relativePath As String = Nothing
                 Dim linkedPath As String = Nothing

@@ -16,11 +16,11 @@ Namespace ExcelOps
 
         ''' <inheritdoc/>
         Public Overrides Sub RecalculateSheet(sheetName As String)
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                 EnsureCalculationEnabled()
                 GetWorksheetPart(sheetName)
                 RecalculateSheets({sheetName})
-            End SyncLock
+            End Using
         End Sub
 
         Private Sub RecalculateSheets(sheetNames As IEnumerable(Of String))
@@ -43,7 +43,7 @@ Namespace ExcelOps
 
         ''' <inheritdoc/>
         Public Overrides Sub RecalculateCell(sheetName As String, rowIndex As Integer, columnIndex As Integer, throwExceptionOnCalculationError As Boolean)
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                     EnsureCalculationEnabled()
                     ValidateCoordinates(rowIndex, columnIndex)
                     Dim formula = GetCell(sheetName, rowIndex, columnIndex)?.CellFormula
@@ -54,7 +54,7 @@ Namespace ExcelOps
                     If throwExceptionOnCalculationError Then
                         ThrowIfFormulaError(sheetName, rowIndex, columnIndex, calculation.ReadCell(sheetName, rowIndex, columnIndex))
                     End If
-            End SyncLock
+            End Using
         End Sub
 
         ''' <inheritdoc/>
@@ -453,6 +453,7 @@ Namespace ExcelOps
                 Friend ReadOnly IterationSeeds As New Dictionary(Of Cell, Object)
                 Friend IterationWorkbook As OpenXmlExcelDataOperations
                 Friend IterationsApplied As Boolean
+                Friend ReadOnly TemporaryLinks As New Dictionary(Of OpenXmlWorkbookSession, IReadOnlyDictionary(Of String, Uri))
                 Friend ReadOnly Session As ExcelFormulaSessionSnapshot
                 Friend ReadOnly CopyWorkbook As OpenXmlExcelDataOperations
                 Friend ReadOnly CopySourcePath As String
@@ -476,7 +477,9 @@ Namespace ExcelOps
                     Me.Session = session
                     Me.CopyWorkbook = copyWorkbook
                     Me.CopySourcePath = copySourcePath
-                    LocalTime = New Lazy(Of DateTime)(If(owner.LoadOptions.FormulaLocalClock, Function() DateTime.Now))
+                    Dim clock = owner.LoadOptions.FormulaLocalClock
+                    LocalTime = New Lazy(Of DateTime)(
+                        Function() If(clock Is Nothing, DateTime.Now, WorkbookApplicationCallback.Invoke(clock)))
                     TrackDependencies = copyWorkbook Is Nothing AndAlso (owner.LoadOptions.CalculateOnCellEdit OrElse
                         (session IsNot Nothing AndAlso session.Workbooks.Values.OfType(Of OpenXmlExcelDataOperations)().
                             Any(Function(workbook) workbook.LoadOptions.CalculateOnCellEdit)))

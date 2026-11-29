@@ -34,7 +34,7 @@ Namespace ExcelOps
                 Throw New ArgumentOutOfRangeException(NameOf(minimumWidth))
             End If
 
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                 Dim part = GetWorksheetPart(sheetName)
                 Dim worksheet = part.Worksheet
                 Dim columns = worksheet.Elements(Of Columns)().ToArray()
@@ -86,7 +86,7 @@ Namespace ExcelOps
                     worksheet.ReplaceChild(updated, original)
                 End If
                 _changedSheets.Add(part)
-            End SyncLock
+            End Using
         End Sub
 
         Private Shared Function BuildColumnLayouts(original As Columns, layouts As Column()) As Columns

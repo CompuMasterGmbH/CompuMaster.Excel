@@ -10,7 +10,7 @@ Namespace ExcelOps
         ''' <inheritdoc/>
         ''' <remarks>Removes definitions with broken references or invalid worksheet scope indexes.</remarks>
         Public Overrides Sub CleanupRangeNames()
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                 Dim workbook = WorkbookPart.Workbook
                 Dim names = workbook.DefinedNames
                 If names Is Nothing Then Return
@@ -27,7 +27,7 @@ Namespace ExcelOps
                 _calculationChainInvalid = True
                 RecalculationRequired = True
                 ResetCalculationDependencies()
-            End SyncLock
+            End Using
         End Sub
 
         Private Shared ReadOnly DefinedNameTokens As New Regex(
@@ -53,19 +53,25 @@ Namespace ExcelOps
 
         ''' <inheritdoc/>
         Public Overrides Function SheetNames() As List(Of String)
-            Return WorkbookSheets().Select(Function(sheet) sheet.Name.Value).ToList()
+            Using LockWorkbookOperation()
+                Return WorkbookSheets().Select(Function(sheet) sheet.Name.Value).ToList()
+            End Using
         End Function
 
         ''' <inheritdoc/>
         Public Overrides Function WorkSheetNames() As List(Of String)
-            Return WorkbookSheets().Where(Function(sheet) TypeOf WorkbookPart.GetPartById(sheet.Id.Value) Is WorksheetPart).
-                Select(Function(sheet) sheet.Name.Value).ToList()
+            Using LockWorkbookOperation()
+                Return WorkbookSheets().Where(Function(sheet) TypeOf WorkbookPart.GetPartById(sheet.Id.Value) Is WorksheetPart).
+                    Select(Function(sheet) sheet.Name.Value).ToList()
+            End Using
         End Function
 
         ''' <inheritdoc/>
         Public Overrides Function ChartSheetNames() As List(Of String)
-            Return WorkbookSheets().Where(Function(sheet) TypeOf WorkbookPart.GetPartById(sheet.Id.Value) Is ChartsheetPart).
-                Select(Function(sheet) sheet.Name.Value).ToList()
+            Using LockWorkbookOperation()
+                Return WorkbookSheets().Where(Function(sheet) TypeOf WorkbookPart.GetPartById(sheet.Id.Value) Is ChartsheetPart).
+                    Select(Function(sheet) sheet.Name.Value).ToList()
+            End Using
         End Function
 
         Private Shared Function IsVisible(sheet As Sheet) As Boolean
@@ -74,22 +80,24 @@ Namespace ExcelOps
 
         ''' <inheritdoc/>
         Public Overrides Function IsHiddenSheet(sheetName As String) As Boolean
-            Return Not IsVisible(FindSheet(sheetName))
+            Using LockWorkbookOperation()
+                Return Not IsVisible(FindSheet(sheetName))
+            End Using
         End Function
 
         ''' <inheritdoc/>
         Public Overrides Sub UnhideSheet(sheetName As String)
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                     Dim sheet = FindSheet(sheetName)
                     If IsVisible(sheet) Then Return
                     sheet.State = SheetStateValues.Visible
                     _workbookChanged = True
-            End SyncLock
+            End Using
         End Sub
 
         ''' <inheritdoc/>
         Public Overrides Sub HideSheet(sheetName As String, stronglyHide As Boolean)
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                     Dim sheet = FindSheet(sheetName)
                     Dim state = If(stronglyHide, SheetStateValues.VeryHidden, SheetStateValues.Hidden)
                     If sheet.State?.Value = state Then Return
@@ -99,7 +107,7 @@ Namespace ExcelOps
                     If IsVisible(sheet) Then SwitchFromHiddenSheet(sheets, sheets.IndexOf(sheet), replacementIndex)
                     sheet.State = state
                     _workbookChanged = True
-            End SyncLock
+            End Using
         End Sub
 
         Private Sub SwitchFromHiddenSheet(sheets As List(Of Sheet), oldIndex As Integer, newIndex As Integer)
@@ -124,25 +132,25 @@ Namespace ExcelOps
         ''' <inheritdoc/>
         ''' <remarks>The name must identify a visible worksheet.</remarks>
         Public Overrides Sub SelectSheet(sheetName As String)
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                 Dim sheet = FindSheet(sheetName)
                 If Not TypeOf WorkbookPart.GetPartById(sheet.Id.Value) Is WorksheetPart Then
                     Throw New ArgumentException("The selected sheet is not a worksheet.", NameOf(sheetName))
                 End If
                 SelectVisibleWorksheet(WorkbookSheets(), sheet)
-            End SyncLock
+            End Using
         End Sub
 
         ''' <inheritdoc/>
         ''' <remarks>Hidden worksheets count toward the index. Chart sheets are skipped.</remarks>
         Public Overrides Sub SelectSheet(sheetIndex As Integer)
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                 Dim sheets = WorkbookSheets()
                 Dim sheet = If(sheetIndex < 0, Nothing, sheets.Where(
                     Function(item) TypeOf WorkbookPart.GetPartById(item.Id.Value) Is WorksheetPart).ElementAtOrDefault(sheetIndex))
                 If sheet Is Nothing Then Throw New ArgumentOutOfRangeException(NameOf(sheetIndex))
                 SelectVisibleWorksheet(sheets, sheet)
-            End SyncLock
+            End Using
         End Sub
 
         Private Sub SelectVisibleWorksheet(sheets As List(Of Sheet), selected As Sheet)
@@ -182,7 +190,7 @@ Namespace ExcelOps
         Public Overrides Sub SelectCell(cell As ExcelCell)
             ValidateAddress(cell)
             ValidateCoordinates(cell.RowIndex, cell.ColumnIndex)
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                 Dim part = GetWorksheetPart(cell.SheetName)
                 Dim merged = MergedCells(cell.SheetName).FirstOrDefault(Function(range) CellIsInRange(cell.RowIndex, cell.ColumnIndex, range))
                 Dim address = If(merged?.AddressStart.Address, ExcelCell.LocalCellAddress(cell.RowIndex, cell.ColumnIndex))
@@ -218,7 +226,7 @@ Namespace ExcelOps
                 selection.ActiveCellId = Nothing
                 selection.SequenceOfReferences = New ListValue(Of StringValue) With {.InnerText = reference}
                 _changedSheets.Add(part)
-            End SyncLock
+            End Using
         End Sub
 
         Private Shared Function CellIsInRange(rowIndex As Integer, columnIndex As Integer, range As ExcelRange) As Boolean
@@ -260,20 +268,24 @@ Namespace ExcelOps
 
         ''' <inheritdoc/>
         Public Overrides Function SelectedSheetName() As String
-            Dim sheets = WorkbookSheets()
-            Dim index = WorkbookPart.Workbook.BookViews?.GetFirstChild(Of WorkbookView)()?.ActiveTab?.Value
-            Dim active = sheets.ElementAtOrDefault(CInt(If(index, 0UI)))
-            Return If(active IsNot Nothing AndAlso IsVisible(active), active.Name?.Value, Nothing)
+            Using LockWorkbookOperation()
+                Dim sheets = WorkbookSheets()
+                Dim index = WorkbookPart.Workbook.BookViews?.GetFirstChild(Of WorkbookView)()?.ActiveTab?.Value
+                Dim active = sheets.ElementAtOrDefault(CInt(If(index, 0UI)))
+                Return If(active IsNot Nothing AndAlso IsVisible(active), active.Name?.Value, Nothing)
+            End Using
         End Function
 
         ''' <inheritdoc/>
         Public Overrides Function IsProtectedSheet(sheetName As String) As Boolean
-            Return If(GetWorksheetPart(sheetName).Worksheet.GetFirstChild(Of SheetProtection)()?.Sheet?.Value, False)
+            Using LockWorkbookOperation()
+                Return If(GetWorksheetPart(sheetName).Worksheet.GetFirstChild(Of SheetProtection)()?.Sheet?.Value, False)
+            End Using
         End Function
 
         ''' <inheritdoc/>
         Public Overrides Sub UnprotectSheet(sheetName As String)
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                     Dim part = GetWorksheetPart(sheetName)
                     Dim protection = part.Worksheet.GetFirstChild(Of SheetProtection)()
                     If protection Is Nothing Then Return
@@ -282,13 +294,13 @@ Namespace ExcelOps
                     End If
                     protection.Remove()
                     _changedSheets.Add(part)
-            End SyncLock
+            End Using
         End Sub
 
         ''' <inheritdoc/>
         ''' <remarks>The engine supports the protection levels that leave existing cell-lock styles in place.</remarks>
         Public Overrides Sub ProtectSheet(sheetName As String, level As ProtectionLevel)
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                     Select Case level
                         Case ProtectionLevel.Standard, ProtectionLevel.StandardWithInsertDeleteRows,
                              ProtectionLevel.SelectAndEditUnlockedCellsOnly, ProtectionLevel.SelectNoCellsAndNoEditing
@@ -321,29 +333,33 @@ Namespace ExcelOps
                     protection.AutoFilter = True
                     protection.PivotTables = True
                     _changedSheets.Add(part)
-            End SyncLock
+            End Using
         End Sub
 
         ''' <inheritdoc/>
         Public Overrides Function LookupCellIsLocked(cell As ExcelCell) As Boolean
-            ValidateAddress(cell)
-            Return LookupCellIsLocked(cell.SheetName, cell.RowIndex, cell.ColumnIndex)
+            Using LockWorkbookOperation()
+                ValidateAddress(cell)
+                Return LookupCellIsLocked(cell.SheetName, cell.RowIndex, cell.ColumnIndex)
+            End Using
         End Function
 
         ''' <inheritdoc/>
         Public Overrides Function LookupCellIsLocked(sheetName As String, rowIndex As Integer, columnIndex As Integer) As Boolean
-            ValidateCoordinates(rowIndex, columnIndex)
-            Dim part = GetWorksheetPart(sheetName)
-            Dim row = FindRow(GetSheetData(part), rowIndex, False)
-            Dim cell = FindCell(row, rowIndex, columnIndex, False)
-            Dim stylesheet = CurrentStyles
-            Dim format = GetCellFormat(stylesheet, WorksheetCellStyleIndex(part.Worksheet, row, cell, columnIndex))
-            If format Is Nothing Then Return True
-            If format.Protection IsNot Nothing AndAlso (format.ApplyProtection Is Nothing OrElse format.ApplyProtection.Value) Then
-                Return If(format.Protection.Locked?.Value, True)
-            End If
-            Dim baseFormat = stylesheet.CellStyleFormats?.Elements(Of CellFormat)().ElementAtOrDefault(CInt(If(format.FormatId?.Value, 0UI)))
-            Return If(baseFormat?.Protection?.Locked?.Value, True)
+            Using LockWorkbookOperation()
+                ValidateCoordinates(rowIndex, columnIndex)
+                Dim part = GetWorksheetPart(sheetName)
+                Dim row = FindRow(GetSheetData(part), rowIndex, False)
+                Dim cell = FindCell(row, rowIndex, columnIndex, False)
+                Dim stylesheet = CurrentStyles
+                Dim format = GetCellFormat(stylesheet, WorksheetCellStyleIndex(part.Worksheet, row, cell, columnIndex))
+                If format Is Nothing Then Return True
+                If format.Protection IsNot Nothing AndAlso (format.ApplyProtection Is Nothing OrElse format.ApplyProtection.Value) Then
+                    Return If(format.Protection.Locked?.Value, True)
+                End If
+                Dim baseFormat = stylesheet.CellStyleFormats?.Elements(Of CellFormat)().ElementAtOrDefault(CInt(If(format.FormatId?.Value, 0UI)))
+                Return If(baseFormat?.Protection?.Locked?.Value, True)
+            End Using
         End Function
 
     End Class

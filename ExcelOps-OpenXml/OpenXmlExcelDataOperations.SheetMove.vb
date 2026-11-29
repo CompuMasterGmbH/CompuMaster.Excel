@@ -250,14 +250,18 @@ Namespace ExcelOps
             End Sub
 
             Friend Sub Apply()
-                Dim applied As Integer
+                Dim retired As New List(Of (Source As MemoryStream, Document As SpreadsheetDocument))(_changes.Count)
                 Try
                     For Each change In _changes
-                        change.Workbook.InstallTransferSnapshot(change.Snapshot, change.Document)
-                        applied += 1
+                        retired.Add(change.Workbook.InstallTransferSnapshot(change.Snapshot, change.Document))
                     Next
                 Finally
-                    _changes.RemoveRange(0, applied)
+                    _changes.RemoveRange(0, retired.Count)
+                    ' All participants have switched to their prepared package before releasing retired parts.
+                    For Each package In retired
+                        Using source = package.Source, document = package.Document
+                        End Using
+                    Next
                 End Try
             End Sub
 

@@ -32,7 +32,7 @@ Namespace ExcelOps
             Dim isChartSheet = SheetType(sheetName) = ExcelSheetTypes.ChartSheet
             If options.ChartOutputMode = HtmlChartOutputMode.Omit Then
                 If isChartSheet Then
-                    output.AppendLine(options.EffectiveHtmlForEmptySheet())
+                    options.AppendEmptySheetHtml(output)
                 Else
                     ExportSheetToHtmlInternal(sheetName, output, options)
                 End If

@@ -2,6 +2,41 @@
 
 Use the [worksheet function catalog](../tools/excel-function-catalog.csv) to find the official Microsoft documentation, evaluator coverage, and Excel reference cases for each function. The [engine guide](README.md) describes supported workbook operations. This page gives examples for behavior that differs from Excel and for extensions supplied by the Open XML engine.
 
+## Concurrent workbook access
+
+A single Open XML workbook instance supports concurrent calls to its public operations.
+Each operation uses one coherent workbook state, including range reads, sheet transfers,
+calculation, save, clone, and export. Use application-side coordination when a sequence
+of separate calls must run as a unit. For example, selecting a sheet and then exporting
+the selection are two operations.
+
+Workbooks in the same `ExcelFormulaSession` share a monitor so a calculation can resolve
+references and publish dependent values consistently across those workbooks. Unrelated
+workbooks can proceed independently during ordinary operations. Structural operations
+that coordinate multiple workbooks acquire the structural session monitor first and then
+the workbook monitors in a stable order.
+
+If `Close` or `Dispose` wins the race with a workbook operation, operations that require
+an open workbook throw `InvalidOperationException`. If loading the backing file fails
+while reloading, the workbook is closed. Coordinate its lifetime at the application level
+if it must stay open across several calls. Coordinate access to the same output file or caller-owned
+streams, builders, options, and address objects when sharing them across operations.
+
+Custom formula functions and managed RTD providers can read through their
+`ExcelFormulaContext` synchronously on the callback thread. The context expires when the
+callback returns. A callback or a custom formula clock must avoid direct workbook and
+session calls and must not wait for other work that needs the workbook monitor. An attempt
+to call a synchronized workbook or session API from the callback is rejected before it
+acquires the monitor. Keep callbacks short because they execute during calculation.
+
+HTML output uses one captured workbook state. Overridable HTML markup hooks run after
+that state has been captured. Use these hooks to customize markup. Supply sheet
+selection, bounds, formula behavior, and chart options before calling the export.
+
+Treat all EPPlus 4 variants as non-thread-safe. Applications using those engines must
+synchronize access to the underlying workbook, including when calling shared methods
+on `ExcelDataOperationsBase`.
+
 ## Formula syntax and calculation
 
 - **Missing and existing results.** Suppose `A1` contains `B1+1`, its saved result is 11, and the application writes 20 to `B1`. In manual mode, `CalculateIfMissing` still reads 11. Use `RecalculateCell("Sheet1", 0, 0)` before reading `A1` to get 21. To calculate after value edits, enable the evaluator and set `CalculateOnCellEdit = True` when opening the workbook in automatic mode.

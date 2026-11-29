@@ -8,19 +8,19 @@ Namespace ExcelOps
         ''' <summary>Removes stored formula results from every worksheet in the open workbook.</summary>
         ''' <remarks>Formulas are preserved. The workbook requests recalculation when opened in Excel.</remarks>
         Public Sub ResetCellValueFromFormulaCellInWholeWorkbook()
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                     For Each part In WorkbookPart.WorksheetParts
                         ClearWorksheetFormulaResults(part)
                     Next
-            End SyncLock
+            End Using
         End Sub
 
         ''' <summary>Removes stored formula results from one worksheet in the open workbook.</summary>
         ''' <param name="sheetName">The worksheet name.</param>
         Public Sub ResetCellValueFromFormulaCell(sheetName As String)
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                     ClearWorksheetFormulaResults(GetWorksheetPart(sheetName))
-            End SyncLock
+            End Using
         End Sub
 
         ''' <summary>Removes the stored result of one formula cell in the open workbook.</summary>
@@ -37,7 +37,7 @@ Namespace ExcelOps
         ''' <param name="columnIndex">The zero-based column index.</param>
         ''' <exception cref="ArgumentException">The cell does not contain a formula.</exception>
         Public Sub ResetCellValueFromFormulaCell(sheetName As String, rowIndex As Integer, columnIndex As Integer)
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                     ValidateCoordinates(rowIndex, columnIndex)
                     Dim part = GetWorksheetPart(sheetName)
                     Dim cell = FindCell(FindRow(GetSheetData(part), rowIndex, False), rowIndex, columnIndex, False)
@@ -49,7 +49,7 @@ Namespace ExcelOps
                         changed = ClearSpillChildResults(GetSheetData(part).Descendants(Of Cell)(), {New SpillArea(cell, Nothing)}) OrElse changed
                     End If
                     If changed Then MarkFormulaResultsCleared(part)
-            End SyncLock
+            End Using
         End Sub
 
         Private Sub ClearWorksheetFormulaResults(part As WorksheetPart)

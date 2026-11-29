@@ -145,11 +145,13 @@ Namespace ExcelOps
 
         ''' <inheritdoc/>
         Public Overrides Function HasMissingCachedFormulaResult(sheetName As String, rowIndex As Integer, columnIndex As Integer) As Boolean
-            Dim cell = GetCell(sheetName, rowIndex, columnIndex)
-            If cell?.CellFormula IsNot Nothing Then Return IsMissingFormulaResult(cell)
-            If cell?.CellValue IsNot Nothing OrElse cell?.InlineString IsNot Nothing OrElse FormulaCellMetadata Is Nothing Then Return False
-            Dim cells = GetSheetData(GetWorksheetPart(sheetName)).Descendants(Of Cell)().Where(AddressOf IsMissingFormulaResult)
-            Return ReadDynamicSpills(FormulaCellMetadata, cells).Any(Function(spill) spill.Contains(rowIndex, columnIndex))
+            Using LockWorkbookOperation()
+                Dim cell = GetCell(sheetName, rowIndex, columnIndex)
+                If cell?.CellFormula IsNot Nothing Then Return IsMissingFormulaResult(cell)
+                If cell?.CellValue IsNot Nothing OrElse cell?.InlineString IsNot Nothing OrElse FormulaCellMetadata Is Nothing Then Return False
+                Dim cells = GetSheetData(GetWorksheetPart(sheetName)).Descendants(Of Cell)().Where(AddressOf IsMissingFormulaResult)
+                Return ReadDynamicSpills(FormulaCellMetadata, cells).Any(Function(spill) spill.Contains(rowIndex, columnIndex))
+            End Using
         End Function
 
         Private Shared Function IsMissingFormulaResult(cell As Cell) As Boolean
@@ -166,24 +168,26 @@ Namespace ExcelOps
         End Function
 
         Private Function ReadApiCellValue(sheetName As String, rowIndex As Integer, columnIndex As Integer, targetType As Type) As Object
-            Dim value = ReadCellValue(sheetName, rowIndex, columnIndex, GetCell(sheetName, rowIndex, columnIndex))
-            If TypeOf value Is String Then
-                Dim text = DirectCast(value, String)
-                If text.Length > 0 AndAlso Trim(text) = Nothing Then Return Nothing
-            End If
-            If Not TypeOf value Is Double OrElse (targetType IsNot GetType(Object) AndAlso targetType IsNot GetType(DateTime)) Then Return value
+            Using LockWorkbookOperation()
+                Dim value = ReadCellValue(sheetName, rowIndex, columnIndex, GetCell(sheetName, rowIndex, columnIndex))
+                If TypeOf value Is String Then
+                    Dim text = DirectCast(value, String)
+                    If text.Length > 0 AndAlso Trim(text) = Nothing Then Return Nothing
+                End If
+                If Not TypeOf value Is Double OrElse (targetType IsNot GetType(Object) AndAlso targetType IsNot GetType(DateTime)) Then Return value
 
-            Dim format = LookupCellFormat(sheetName, rowIndex, columnIndex)
-            If Not New ExcelNumberFormat.NumberFormat(format).IsDateTimeFormat Then Return value
-            Dim tokens = Regex.Replace(format, """(?:[^""]|"""")*""|\\.|_.|\*.|\[[^\]]*\]|AM/PM|A/P", String.Empty, RegexOptions.IgnoreCase)
-            If Not Regex.IsMatch(tokens, "[yd]|m{3}", RegexOptions.IgnoreCase) AndAlso
-                (Not Regex.IsMatch(tokens, "m", RegexOptions.IgnoreCase) OrElse Regex.IsMatch(tokens, "[hs]", RegexOptions.IgnoreCase)) Then Return value
+                Dim format = LookupCellFormat(sheetName, rowIndex, columnIndex)
+                If Not New ExcelNumberFormat.NumberFormat(format).IsDateTimeFormat Then Return value
+                Dim tokens = Regex.Replace(format, """(?:[^""]|"""")*""|\\.|_.|\*.|\[[^\]]*\]|AM/PM|A/P", String.Empty, RegexOptions.IgnoreCase)
+                If Not Regex.IsMatch(tokens, "[yd]|m{3}", RegexOptions.IgnoreCase) AndAlso
+                    (Not Regex.IsMatch(tokens, "m", RegexOptions.IgnoreCase) OrElse Regex.IsMatch(tokens, "[hs]", RegexOptions.IgnoreCase)) Then Return value
 
-            ' Excel exposes dates as OLE Automation values. Time-only fractions keep the OLE epoch in either date system.
-            Dim serial = DirectCast(value, Double)
-            If System.Math.Abs(serial) >= 1 AndAlso If(WorkbookPart.Workbook.WorkbookProperties?.Date1904?.Value, False) Then serial += 1462
-            If serial > -657435.0 AndAlso serial < 2958466.0 Then Return DateTime.FromOADate(serial)
-            Return value
+                ' Excel exposes dates as OLE Automation values. Time-only fractions keep the OLE epoch in either date system.
+                Dim serial = DirectCast(value, Double)
+                If System.Math.Abs(serial) >= 1 AndAlso If(WorkbookPart.Workbook.WorkbookProperties?.Date1904?.Value, False) Then serial += 1462
+                If serial > -657435.0 AndAlso serial < 2958466.0 Then Return DateTime.FromOADate(serial)
+                Return value
+            End Using
         End Function
 
 
@@ -270,27 +274,35 @@ Namespace ExcelOps
 
         ''' <inheritdoc/>
         Public Overrides Function LookupCellFormula(cell As ExcelCell) As String
-            ValidateAddress(cell)
-            Return LookupCellFormula(cell.SheetName, cell.RowIndex, cell.ColumnIndex)
+            Using LockWorkbookOperation()
+                ValidateAddress(cell)
+                Return LookupCellFormula(cell.SheetName, cell.RowIndex, cell.ColumnIndex)
+            End Using
         End Function
 
         ''' <inheritdoc/>
         ''' <remarks>Returns the stored formula text. A shared-formula follower may have an empty formula element.</remarks>
         Public Overrides Function LookupCellFormula(sheetName As String, rowIndex As Integer, columnIndex As Integer) As String
-            Return GetCell(sheetName, rowIndex, columnIndex)?.CellFormula?.Text
+            Using LockWorkbookOperation()
+                Return GetCell(sheetName, rowIndex, columnIndex)?.CellFormula?.Text
+            End Using
         End Function
 
         ''' <inheritdoc/>
         Public Overrides Function LookupCellErrorValue(sheetName As String, rowIndex As Integer, columnIndex As Integer) As String
-            Dim cell = GetCell(sheetName, rowIndex, columnIndex)
-            If cell?.DataType?.Value = CellValues.Error Then Return cell.CellValue?.Text
-            Return Nothing
+            Using LockWorkbookOperation()
+                Dim cell = GetCell(sheetName, rowIndex, columnIndex)
+                If cell?.DataType?.Value = CellValues.Error Then Return cell.CellValue?.Text
+                Return Nothing
+            End Using
         End Function
 
         ''' <inheritdoc/>
         Public Overrides Function IsEmptyCell(sheetName As String, rowIndex As Integer, columnIndex As Integer) As Boolean
-            Dim cell = GetCell(sheetName, rowIndex, columnIndex)
-            Return cell Is Nothing OrElse (cell.CellFormula Is Nothing AndAlso cell.CellValue Is Nothing AndAlso cell.InlineString Is Nothing)
+            Using LockWorkbookOperation()
+                Dim cell = GetCell(sheetName, rowIndex, columnIndex)
+                Return cell Is Nothing OrElse (cell.CellFormula Is Nothing AndAlso cell.CellValue Is Nothing AndAlso cell.InlineString Is Nothing)
+            End Using
         End Function
 
         ''' <inheritdoc/>
@@ -302,38 +314,43 @@ Namespace ExcelOps
         ''' <inheritdoc/>
         ''' <remarks>Supports strings, booleans, finite numbers and blank values. Existing cell formatting is retained.</remarks>
         Public Overrides Sub WriteCellValue(Of T)(sheetName As String, rowIndex As Integer, columnIndex As Integer, value As T)
-            SyncLock WorkbookSaveLock
-                    Dim boxed As Object = value
-                    Dim payload As New Cell()
-                    If TypeOf boxed Is String Then
-                        payload.DataType = CellValues.InlineString
-                        Dim encoded = EncodeText(DirectCast(boxed, String))
-                        payload.InlineString = New InlineString(New Text(encoded) With {.Space = SpaceProcessingModeValues.Preserve})
-                    ElseIf TypeOf boxed Is Boolean Then
-                        payload.DataType = CellValues.Boolean
-                        payload.CellValue = New CellValue(If(CBool(boxed), "1", "0"))
-                    ElseIf boxed IsNot Nothing Then
-                        Select Case Convert.GetTypeCode(boxed)
-                            Case TypeCode.Single, TypeCode.Double
-                                Dim number = Convert.ToDouble(boxed, CultureInfo.InvariantCulture)
-                                If Double.IsNaN(number) OrElse Double.IsInfinity(number) Then Throw New ArgumentOutOfRangeException(NameOf(value), "An XLSX number must be finite.")
-                                payload.CellValue = New CellValue(number.ToString("R", CultureInfo.InvariantCulture))
-                            Case TypeCode.SByte, TypeCode.Byte, TypeCode.Int16, TypeCode.UInt16, TypeCode.Int32, TypeCode.UInt32, TypeCode.Int64, TypeCode.UInt64, TypeCode.Decimal
-                                payload.CellValue = New CellValue(Convert.ToString(boxed, CultureInfo.InvariantCulture))
-                            Case Else
-                                Throw UnsupportedOperation("Writing values of type " & boxed.GetType().Name)
-                        End Select
-                        If boxed.GetType().IsEnum Then Throw UnsupportedOperation("Writing enum values")
-                        payload.DataType = CellValues.Number
-                    End If
-                    EditCell(sheetName, rowIndex, columnIndex, payload)
-            End SyncLock
+            WorkbookApplicationCallback.ThrowIfActive()
+            Dim payload = CreateCellPayload(value)
+            Using LockWorkbookOperation()
+                EditCell(sheetName, rowIndex, columnIndex, payload)
+            End Using
         End Sub
+
+        Private Function CreateCellPayload(value As Object) As Cell
+            Dim payload As New Cell()
+            If TypeOf value Is String Then
+                payload.DataType = CellValues.InlineString
+                Dim encoded = EncodeText(DirectCast(value, String))
+                payload.InlineString = New InlineString(New Text(encoded) With {.Space = SpaceProcessingModeValues.Preserve})
+            ElseIf TypeOf value Is Boolean Then
+                payload.DataType = CellValues.Boolean
+                payload.CellValue = New CellValue(If(CBool(value), "1", "0"))
+            ElseIf value IsNot Nothing Then
+                Select Case Convert.GetTypeCode(value)
+                    Case TypeCode.Single, TypeCode.Double
+                        Dim number = Convert.ToDouble(value, CultureInfo.InvariantCulture)
+                        If Double.IsNaN(number) OrElse Double.IsInfinity(number) Then Throw New ArgumentOutOfRangeException(NameOf(value), "An XLSX number must be finite.")
+                        payload.CellValue = New CellValue(number.ToString("R", CultureInfo.InvariantCulture))
+                    Case TypeCode.SByte, TypeCode.Byte, TypeCode.Int16, TypeCode.UInt16, TypeCode.Int32, TypeCode.UInt32, TypeCode.Int64, TypeCode.UInt64, TypeCode.Decimal
+                        payload.CellValue = New CellValue(Convert.ToString(value, CultureInfo.InvariantCulture))
+                    Case Else
+                        Throw UnsupportedOperation("Writing values of type " & value.GetType().Name)
+                End Select
+                If value.GetType().IsEnum Then Throw UnsupportedOperation("Writing enum values")
+                payload.DataType = CellValues.Number
+            End If
+            Return payload
+        End Function
 
         ''' <inheritdoc/>
         ''' <remarks>Evaluates the formula before editing the cell when immediate calculation is requested.</remarks>
         Public Overrides Sub WriteCellFormula(sheetName As String, rowIndex As Integer, columnIndex As Integer, formula As String, immediatelyCalculateCellValue As Boolean)
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                 If immediatelyCalculateCellValue Then EnsureCalculationEnabled()
                 If String.IsNullOrWhiteSpace(formula) Then Throw New ArgumentException("A formula is required.", NameOf(formula))
                 Dim expression = If(formula(0) = "="c, formula.Substring(1), formula)
@@ -353,7 +370,7 @@ Namespace ExcelOps
                 EditCell(sheetName, rowIndex, columnIndex, replacement, calculateOnEdit:=False)
                 calculation.Commit()
                 ThrowIfFormulaError(sheetName, rowIndex, columnIndex, result)
-            End SyncLock
+            End Using
         End Sub
 
         ''' <inheritdoc/>

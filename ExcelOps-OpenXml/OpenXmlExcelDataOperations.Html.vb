@@ -11,8 +11,10 @@ Namespace ExcelOps
 
         ''' <inheritdoc/>
         Protected Overrides Sub ExportSheetToHtmlInternal(worksheetName As String, sb As StringBuilder, options As HtmlSheetExportOptions)
-            ValidateHtmlExportRange(options)
-            ExportWorksheetTableHtml(worksheetName, sb, options, GetWorksheetPart(worksheetName))
+            Using LockWorkbookOperation()
+                ValidateHtmlExportRange(options)
+                ExportWorksheetTableHtml(worksheetName, sb, options, GetWorksheetPart(worksheetName))
+            End Using
         End Sub
 
         ''' <inheritdoc/>
@@ -20,7 +22,7 @@ Namespace ExcelOps
                                                                 options As HtmlSheetExportOptions, imageSource As Func(Of RenderedChart, String))
             ValidateOpenXmlChartExport(options.ChartRendering)
             ValidateHtmlExportRange(options)
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                 Dim worksheet = GetWorksheetPart(worksheetName)
                 If worksheet.DrawingsPart Is Nothing Then
                     ExportWorksheetTableHtml(worksheetName, output, options, worksheet)
@@ -43,7 +45,7 @@ Namespace ExcelOps
                     AppendAnchoredHtmlChart(output, chart.Image, imageSource, chart.Anchor, viewport)
                 Next
                 output.AppendLine("</div>")
-            End SyncLock
+            End Using
         End Sub
 
         Private Shared Sub AppendAnchoredHtmlChart(output As StringBuilder, image As RenderedChart, imageSource As Func(Of RenderedChart, String),
@@ -76,7 +78,7 @@ Namespace ExcelOps
             Dim merges = MergedCells(worksheetName)
             Dim cells = EnumerateWorksheetCells(data).ToList()
             If cells.Count = 0 AndAlso merges.Count = 0 Then
-                sb.AppendLine(options.EffectiveHtmlForEmptySheet())
+                options.AppendEmptySheetHtml(sb)
                 Return
             End If
             Dim firstRow = If(cells.Count = 0, Integer.MaxValue, cells.Min(Function(c) c.RowIndex))
@@ -94,7 +96,7 @@ Namespace ExcelOps
             lastRow = Math.Min(lastRow, options.LastRowIndex.GetValueOrDefault(lastRow))
             lastColumn = Math.Min(lastColumn, options.LastColumnIndex.GetValueOrDefault(lastColumn))
             If firstRow > lastRow OrElse firstColumn > lastColumn Then
-                sb.AppendLine(options.EffectiveHtmlForEmptySheet())
+                options.AppendEmptySheetHtml(sb)
                 Return
             End If
             Dim includedMerges = merges.Where(Function(m) m.AddressStart.RowIndex <= lastRow AndAlso m.AddressEnd.RowIndex >= firstRow AndAlso
@@ -302,17 +304,21 @@ Namespace ExcelOps
 
         ''' <inheritdoc/>
         Public Overrides Function LookupCellFormat(sheetName As String, rowIndex As Integer, columnIndex As Integer) As String
-            ValidateCoordinates(rowIndex, columnIndex)
-            Dim part = GetWorksheetPart(sheetName)
-            Dim row = FindRow(GetSheetData(part), rowIndex, False)
-            Dim cell = FindCell(row, rowIndex, columnIndex, False)
-            Return NumberFormatCode(CurrentStyles, WorksheetCellStyleIndex(part.Worksheet, row, cell, columnIndex))
+            Using LockWorkbookOperation()
+                ValidateCoordinates(rowIndex, columnIndex)
+                Dim part = GetWorksheetPart(sheetName)
+                Dim row = FindRow(GetSheetData(part), rowIndex, False)
+                Dim cell = FindCell(row, rowIndex, columnIndex, False)
+                Return NumberFormatCode(CurrentStyles, WorksheetCellStyleIndex(part.Worksheet, row, cell, columnIndex))
+            End Using
         End Function
 
         ''' <inheritdoc/>
         Public Overrides Function LookupCellFormattedText(sheetName As String, rowIndex As Integer, columnIndex As Integer) As String
-            Dim value = ReadCellValue(sheetName, rowIndex, columnIndex, GetCell(sheetName, rowIndex, columnIndex))
-            Return FormatCellValue(value, New NumberFormat(LookupCellFormat(sheetName, rowIndex, columnIndex)))
+            Using LockWorkbookOperation()
+                Dim value = ReadCellValue(sheetName, rowIndex, columnIndex, GetCell(sheetName, rowIndex, columnIndex))
+                Return FormatCellValue(value, New NumberFormat(LookupCellFormat(sheetName, rowIndex, columnIndex)))
+            End Using
         End Function
 
         Private Shared Iterator Function EnumerateWorksheetRows(data As SheetData) As IEnumerable(Of (Index As Integer, Value As Row))
@@ -336,16 +342,20 @@ Namespace ExcelOps
 
         ''' <inheritdoc/>
         Protected Overrides Function MergedCells(sheetName As String) As List(Of ExcelRange)
-            Return GetWorksheetPart(sheetName).Worksheet.Elements(Of MergeCells)().
-                SelectMany(Function(element) element.Elements(Of MergeCell)()).
-                Select(Function(merge) New ExcelRange(sheetName, merge.Reference.Value)).ToList()
+            Using LockWorkbookOperation()
+                Return GetWorksheetPart(sheetName).Worksheet.Elements(Of MergeCells)().
+                    SelectMany(Function(element) element.Elements(Of MergeCell)()).
+                    Select(Function(merge) New ExcelRange(sheetName, merge.Reference.Value)).ToList()
+            End Using
         End Function
 
         ''' <inheritdoc/>
         Public Overrides Function IsMergedCell(sheetName As String, rowIndex As Integer, columnIndex As Integer) As Boolean
-            ValidateCoordinates(rowIndex, columnIndex)
-            Return MergedCells(sheetName).Any(Function(m) rowIndex >= m.AddressStart.RowIndex AndAlso rowIndex <= m.AddressEnd.RowIndex AndAlso
-                columnIndex >= m.AddressStart.ColumnIndex AndAlso columnIndex <= m.AddressEnd.ColumnIndex)
+            Using LockWorkbookOperation()
+                ValidateCoordinates(rowIndex, columnIndex)
+                Return MergedCells(sheetName).Any(Function(m) rowIndex >= m.AddressStart.RowIndex AndAlso rowIndex <= m.AddressEnd.RowIndex AndAlso
+                    columnIndex >= m.AddressStart.ColumnIndex AndAlso columnIndex <= m.AddressEnd.ColumnIndex)
+            End Using
         End Function
 
     End Class
