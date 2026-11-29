@@ -10,6 +10,7 @@
 
 ### Changes
 
+- `CompuMaster.Excel.OpenXml` reduces repeated worksheet range work during recalculation and matches the reference Excel build for near-zero cancellation and intermediate division rounding.
 - `CompuMaster.Excel.ExcelOps` adds `ExcelDataOperationsOptions.FormulaEvaluationCulture` for locale-sensitive formula evaluation in `CompuMaster.Excel.OpenXml`. The former `FormulaCulture` property remains available as an obsolete alias.
 - `CompuMaster.Excel.OpenXml` updates last-used-cell lookups immediately after editing sheet contents or structure and reuses the bounds per worksheet during a recalculation run.
 - `CompuMaster.Excel.OpenXml` preserves registered external workbook references when rewriting local references during structural edits.

@@ -463,7 +463,9 @@ Namespace ExcelOps
             End Function
 
             Private Shared Function BinaryExpression(operation As String, left As FormulaExpression, right As FormulaExpression) As FormulaExpression
-                Return Function(calculation, formulaCell) calculation.EvaluateBinary(operation, calculation.EvaluateExpression(left, formulaCell), calculation.EvaluateExpression(right, formulaCell))
+                Return Function(calculation, formulaCell) calculation.EvaluateBinary(operation,
+                    calculation.EvaluateExpression(left, formulaCell), calculation.EvaluateExpression(right, formulaCell),
+                    adjustCancellation:=calculation.IsAtCellExpressionRoot)
             End Function
 
             Private Shared Function OperatorPrecedence(operation As String) As Integer

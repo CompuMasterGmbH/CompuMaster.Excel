@@ -128,6 +128,7 @@ Namespace ExcelOps
         Private NotInheritable Partial Class FormulaCalculation
             Private ReadOnly _owner As OpenXmlExcelDataOperations
             Private ReadOnly _unicodeTextPositions As Boolean
+            Private ReadOnly _usesIteration As Boolean
             Private ReadOnly _worksheets As New Dictionary(Of String, WorksheetSnapshot)(StringComparer.OrdinalIgnoreCase)
             Private ReadOnly _results As New Dictionary(Of Cell, (Part As WorksheetPart, Location As FormulaLocation, Result As Object))
             Private ReadOnly _run As CalculationRun
@@ -143,6 +144,7 @@ Namespace ExcelOps
             Private Sub New(owner As OpenXmlExcelDataOperations, run As CalculationRun)
                 _owner = owner
                 _run = run
+                _usesIteration = IterationSettings(owner).Enabled
                 Dim compatibility = owner.WorkbookPart.Workbook.Descendants(Of WorkbookTextVersion)().FirstOrDefault()
                 _unicodeTextPositions = If(compatibility?.SetVersion?.Value, 1UI) >= 2UI
                 run.Workbooks.Add(owner, Me)
@@ -177,7 +179,7 @@ Namespace ExcelOps
                 If replacement.CellMetaIndex IsNot Nothing AndAlso Not worksheet.SpillAnchors.ContainsKey(coordinates) Then
                     worksheet.SpillAnchors.Add(coordinates, New SpillArea(replacement, Nothing))
                 End If
-                worksheet.Cells(coordinates) = replacement
+                worksheet.SetCell(coordinates, replacement)
                 ReadCell(sheetName, rowIndex, columnIndex)
                 CompleteIterations()
                 Dim result = _results(replacement).Result
@@ -187,7 +189,7 @@ Namespace ExcelOps
             End Function
 
             Friend Sub AttachDynamicReplacement(sheetName As String, rowIndex As Integer, columnIndex As Integer, cell As Cell)
-                _worksheets(sheetName).Cells((rowIndex, columnIndex)) = cell
+                _worksheets(sheetName).SetCell((rowIndex, columnIndex), cell)
             End Sub
 
 
@@ -248,19 +250,27 @@ Namespace ExcelOps
                 Dim worksheet As WorksheetSnapshot = Nothing
                 If Not _worksheets.TryGetValue(sheetName, worksheet) Then Return New FormulaError("#REF!")
                 Dim location As New FormulaLocation(_owner, worksheet.Name, rowIndex, columnIndex)
-                If trackRead Then RecordPrecedent(New FormulaPrecedent(location, rowIndex, columnIndex))
+                If trackRead AndAlso _run.TrackDependencies Then RecordPrecedent(New FormulaPrecedent(location, rowIndex, columnIndex))
                 Dim cell As Cell = Nothing
                 worksheet.Cells.TryGetValue((rowIndex, columnIndex), cell)
-                If cell?.CellFormula Is Nothing OrElse IsSpillPlaceholder(cell) Then
+                Dim formulaDefinition = cell?.CellFormula
+                Dim cached As (Part As WorksheetPart, Location As FormulaLocation, Result As Object) = Nothing
+                If formulaDefinition IsNot Nothing AndAlso _results.TryGetValue(cell, cached) Then
+                    If _run.IterationCells.Contains(cell) Then MarkIterationDependents()
+                    Return cached.Result
+                End If
+
+                Dim hasSpills = worksheet.SpillAnchors.Count > 0
+                If hasSpills AndAlso (formulaDefinition Is Nothing OrElse IsSpillPlaceholder(cell)) Then
                     Dim spillValue As Object = Nothing
                     If ReadSpillCell(worksheet, rowIndex, columnIndex, spillValue) Then Return spillValue
                 End If
                 Dim spill As SpillArea = Nothing
-                If Not worksheet.SpillAnchors.TryGetValue((rowIndex, columnIndex), spill) AndAlso
-                   _owner.IsGroupedFormulaCell(worksheet.Part, worksheet.Name, rowIndex, columnIndex, cell?.CellFormula, includeShared:=False) Then
-                    Throw UnsupportedFormula(worksheet.Name, rowIndex, columnIndex, cell?.CellFormula?.Text, "Grouped, array and data-table formulas are outside the supported calculation scope.")
+                If (Not hasSpills OrElse Not worksheet.SpillAnchors.TryGetValue((rowIndex, columnIndex), spill)) AndAlso
+                   _owner.IsGroupedFormulaCell(worksheet.Part, worksheet.Name, rowIndex, columnIndex, formulaDefinition, includeShared:=False) Then
+                    Throw UnsupportedFormula(worksheet.Name, rowIndex, columnIndex, formulaDefinition?.Text, "Grouped, array and data-table formulas are outside the supported calculation scope.")
                 End If
-                If cell?.CellFormula Is Nothing Then
+                If formulaDefinition Is Nothing Then
                     If cell?.DataType?.Value = CellValues.Error Then Return New FormulaError(_owner.ReadStoredFormulaError(cell))
                     Dim value = _owner.ReadCellValue(worksheet.Name, rowIndex, columnIndex, cell)
                     If TypeOf value Is Double Then Return FiniteNumber(DirectCast(value, Double))
@@ -269,12 +279,7 @@ Namespace ExcelOps
                 End If
 
                 _owner.EnsureCalculationEnabled()
-                Dim cached As (Part As WorksheetPart, Location As FormulaLocation, Result As Object) = Nothing
-                If _results.TryGetValue(cell, cached) Then
-                    If _run.IterationCells.Contains(cell) Then MarkIterationDependents()
-                    Return cached.Result
-                End If
-                Dim formula = cell.CellFormula.Text
+                Dim formula = formulaDefinition.Text
                 Dim address As New ExcelCell(worksheet.Name, rowIndex, columnIndex, ExcelCell.ValueTypes.All)
                 If _run.InOrderedIterationPass AndAlso Not calculateIterationMember Then
                     If _run.CircularCells.Contains(cell) Then
@@ -297,11 +302,13 @@ Namespace ExcelOps
                 End If
                 _run.Active.Push(cell)
                 Dim previousLocation = _run.ActiveLocation
+                Dim previousRootDepth = _run.CellExpressionDepth
                 _run.ActiveLocation = location
+                _run.CellExpressionDepth = _run.ExpressionDepth + 1
                 If _run.TrackDependencies Then _run.Frames.Push(New FormulaDependencies(location))
                 Try
-                    If If(cell.CellFormula.FormulaType?.Value, CellFormulaValues.Normal) = CellFormulaValues.Shared Then
-                        formula = _owner.ResolveSharedFormulaText(cell.CellFormula, worksheet.SharedFormulas.Value, worksheet.Name,
+                    If If(formulaDefinition.FormulaType?.Value, CellFormulaValues.Normal) = CellFormulaValues.Shared Then
+                        formula = _owner.ResolveSharedFormulaText(formulaDefinition, worksheet.SharedFormulas.Value, worksheet.Name,
                                                                   rowIndex, columnIndex, Nothing, allowSpillReferences:=True)
                     End If
                     Dim expression = FormulaParser.Parse(formula)
@@ -322,9 +329,16 @@ Namespace ExcelOps
                 Finally
                     If _run.TrackDependencies Then _run.Frames.Pop()
                     _run.ActiveLocation = previousLocation
+                    _run.CellExpressionDepth = previousRootDepth
                     _run.Active.Pop()
                 End Try
             End Function
+
+            Friend ReadOnly Property IsAtCellExpressionRoot As Boolean
+                Get
+                    Return _run.CellExpressionDepth > 0 AndAlso _run.ExpressionDepth = _run.CellExpressionDepth
+                End Get
+            End Property
 
             Friend Function EvaluateExpression(expression As FormulaExpression, formulaCell As ExcelCell) As Object
                 If _run.ExpressionDepth >= 512 OrElse Not HasFormulaStackSpace() Then
@@ -405,12 +419,8 @@ Namespace ExcelOps
                     Return
                 End If
                 RecalculateReferencedSpills(source, worksheet, area)
-                Dim addresses = worksheet.Cells.Keys.AsEnumerable()
-                If worksheet.SpillChildren.Count > 0 Then addresses = addresses.Concat(worksheet.SpillChildren.Keys).Distinct().ToArray()
-                For Each address In addresses
-                    If address.RowIndex >= area.FirstRow AndAlso address.RowIndex <= area.LastRow AndAlso
-                        address.ColumnIndex >= area.FirstColumn AndAlso address.ColumnIndex <= area.LastColumn AndAlso
-                        (includeCell Is Nothing OrElse includeCell(worksheet, address.RowIndex, address.ColumnIndex)) Then
+                For Each address In worksheet.AddressesInRange(area)
+                    If includeCell Is Nothing OrElse includeCell(worksheet, address.RowIndex, address.ColumnIndex) Then
                         Yield source.ReadCell(area.Sheet, address.RowIndex, address.ColumnIndex, trackRead:=False)
                     End If
                 Next
@@ -447,6 +457,10 @@ Namespace ExcelOps
                 Friend ReadOnly CopyWorkbook As OpenXmlExcelDataOperations
                 Friend ReadOnly CopySourcePath As String
                 Friend ExpressionDepth As Integer
+                Friend CellExpressionDepth As Integer
+                Friend CachedCriteriaValues As Integer
+                Friend ReadOnly CriteriaRanges As New Dictionary(Of (Sheet As WorksheetSnapshot, FirstRow As Integer, FirstColumn As Integer,
+                                                                         LastRow As Integer, LastColumn As Integer), Object())
                 Friend ActiveLocation As FormulaLocation
                 Friend ResolvingRoot As Boolean
                 Friend CalledUserCode As Boolean
@@ -471,6 +485,8 @@ Namespace ExcelOps
 
             Private NotInheritable Class WorksheetSnapshot
                 Private ReadOnly _cells As Lazy(Of Dictionary(Of (RowIndex As Integer, ColumnIndex As Integer), Cell))
+                Private _addresses As (RowIndex As Integer, ColumnIndex As Integer)()
+                Private _addressesOrderedByRow As Boolean
                 Friend ReadOnly Name As String
                 Friend ReadOnly Part As WorksheetPart
                 Private ReadOnly _spillAnchors As Lazy(Of Dictionary(Of (RowIndex As Integer, ColumnIndex As Integer), SpillArea))
@@ -498,6 +514,56 @@ Namespace ExcelOps
                     _spillAnchors = New Lazy(Of Dictionary(Of (RowIndex As Integer, ColumnIndex As Integer), SpillArea))(
                         Function() ReadDynamicSpills(metadata, Cells.Values).ToDictionary(Function(item) (item.First.Row, item.First.Column)))
                 End Sub
+
+                Friend Sub SetCell(address As (RowIndex As Integer, ColumnIndex As Integer), cell As Cell)
+                    If Not Cells.ContainsKey(address) Then _addresses = Nothing
+                    Cells(address) = cell
+                End Sub
+
+                Friend Iterator Function AddressesInRange(area As FormulaArea) As IEnumerable(Of (RowIndex As Integer, ColumnIndex As Integer))
+                    If _addresses Is Nothing Then
+                        _addresses = Cells.Keys.ToArray()
+                        _addressesOrderedByRow = True
+                        For index = 1 To _addresses.Length - 1
+                            If _addresses(index - 1).RowIndex <= _addresses(index).RowIndex Then Continue For
+                            _addressesOrderedByRow = False
+                            Exit For
+                        Next
+                    End If
+
+                    Dim first = 0
+                    Dim afterLast = _addresses.Length
+                    If _addressesOrderedByRow Then
+                        first = FindFirstAddressInRow(area.FirstRow)
+                        afterLast = FindFirstAddressInRow(area.LastRow + 1)
+                    End If
+                    Dim spillAddresses = SpillChildren.Keys.ToArray()
+                    ' Keep the workbook's existing order for aggregates and append any spill-only positions.
+                    For index = first To afterLast - 1
+                        Dim address = _addresses(index)
+                        If (_addressesOrderedByRow OrElse (address.RowIndex >= area.FirstRow AndAlso address.RowIndex <= area.LastRow)) AndAlso
+                            address.ColumnIndex >= area.FirstColumn AndAlso address.ColumnIndex <= area.LastColumn Then Yield address
+                    Next
+                    For Each address In spillAddresses
+                        If address.RowIndex >= area.FirstRow AndAlso address.RowIndex <= area.LastRow AndAlso
+                            address.ColumnIndex >= area.FirstColumn AndAlso address.ColumnIndex <= area.LastColumn AndAlso
+                            Not Cells.ContainsKey(address) Then Yield address
+                    Next
+                End Function
+
+                Private Function FindFirstAddressInRow(rowIndex As Integer) As Integer
+                    Dim first = 0
+                    Dim afterLast = _addresses.Length
+                    While first < afterLast
+                        Dim middle = first + (afterLast - first) \ 2
+                        If _addresses(middle).RowIndex < rowIndex Then
+                            first = middle + 1
+                        Else
+                            afterLast = middle
+                        End If
+                    End While
+                    Return first
+                End Function
 
                 Private Shared Function HasRowFilterCriteria(filter As AutoFilter) As Boolean
                     Return filter IsNot Nothing AndAlso filter.Elements(Of FilterColumn)().Any(Function(column) column.HasChildren)
