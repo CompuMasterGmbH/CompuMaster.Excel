@@ -24,6 +24,8 @@ Namespace ExcelOps
         Private ReadOnly _categoryLabelAngle As Double
         Private ReadOnly _titleText As String
         Private ReadOnly _cartesianBands As CartesianGroup()
+        Private ReadOnly _spatialScale As AxisScale
+        Private ReadOnly _surfaceBands As SurfaceBand()
         Private ReadOnly _dateScale As DateCategoryScale
         Private Const AxisFontSize As Double = 40.0 / 3
         Private Const LegendRowHeight As Double = 23.0
@@ -52,10 +54,17 @@ Namespace ExcelOps
             End If
             _legend = Child(chart.Chart, "legend")
             _legendPosition = Value(_legend, "legendPos", "r")
-            _legendItems = GetLegendItems()
-            If Not IsCircular AndAlso Not IsNumeric AndAlso Not IsRadar AndAlso Not _chart.Groups(0).IsSpatial Then
-                _cartesianBands = _chart.Groups.Select(Function(group) New CartesianGroup(group, _chart.Count)).ToArray()
+            If Not IsCircular AndAlso Not IsNumeric AndAlso Not IsRadar Then
+                _cartesianBands = _chart.Groups.Select(Function(item) New CartesianGroup(item, _chart.Count)).ToArray()
+                Dim group = _chart.Groups(0)
+                If group.IsSpatial Then
+                    Dim axis = _chart.Axis(group, "valAx")
+                    Dim tickSpacing = If(group.IsSurface, 95.0, If(group.Kind = "bar3DChart", 32.0, 43.0))
+                    _spatialScale = New AxisScale(axis, _cartesianBands, If(group.Horizontal, _width, _height), tickSpacing)
+                    If group.IsSurface Then _surfaceBands = CreateSurfaceBands(group, axis, _spatialScale)
+                End If
             End If
+            _legendItems = GetLegendItems()
             Dim titleSize = TextSize(Child(_chart.Chart, "title"), 24)
             _titleText = WrapText(_chart.Title, _width - 32, titleSize)
             _plot = GetPlotBounds(_categoryLabelAngle)
@@ -210,6 +219,8 @@ Namespace ExcelOps
                 For index = 0 To _chart.Count - 1
                     result.Add((Category(index), PointColor(_chart.Groups(0).Series(0), index, _chart.Accent(index)), False))
                 Next
+            ElseIf _surfaceBands IsNot Nothing Then
+                result.AddRange(_surfaceBands.Select(Function(band) (band.Label, band.Fill, False)))
             Else
                 Dim index = 0
                 For Each chartGroup In _chart.Groups
@@ -221,7 +232,9 @@ Namespace ExcelOps
             End If
             Dim removed As New HashSet(Of Integer)(_legend.Elements(ChartNamespace + "legendEntry").Where(Function(entry) Enabled(entry, "delete")).
                 Select(Function(entry) IntValue(entry, "idx", -1)))
-            Return result.Where(Function(item, index) Not removed.Contains(index)).ToList()
+            result = result.Where(Function(item, index) Not removed.Contains(index)).ToList()
+            If _surfaceBands IsNot Nothing Then result.Reverse()
+            Return result
         End Function
 
         Private Function LegendWidth() As Double

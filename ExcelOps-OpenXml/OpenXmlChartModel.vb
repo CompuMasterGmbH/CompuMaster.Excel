@@ -107,6 +107,12 @@ Namespace ExcelOps
                 End Get
             End Property
 
+            Friend ReadOnly Property IsSurface As Boolean
+                Get
+                    Return Kind = "surfaceChart" OrElse Kind = "surface3DChart"
+                End Get
+            End Property
+
             Friend ReadOnly Property HasNumericCoordinates As Boolean
                 Get
                     Return Kind = "scatterChart" OrElse Kind = "bubbleChart"

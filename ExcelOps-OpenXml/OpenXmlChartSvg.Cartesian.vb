@@ -392,12 +392,13 @@ Namespace ExcelOps
             Private ReadOnly _logBase As Double
             Friend ReadOnly Percent As Boolean
 
-            Friend Sub New(axis As XElement, bands As CartesianGroup(), dimension As Double)
+            Friend Sub New(axis As XElement, bands As CartesianGroup(), dimension As Double, Optional tickSpacing As Double = 43)
                 Me.New(axis, bands.SelectMany(Function(band) band.Upper).SelectMany(Function(series) series),
-                       dimension, bands.All(Function(band) band.Group.Grouping = "percentStacked"))
+                       dimension, bands.All(Function(band) band.Group.Grouping = "percentStacked"), tickSpacing)
             End Sub
 
-            Friend Sub New(axis As XElement, values As IEnumerable(Of Double?), dimension As Double, Optional normalized As Boolean = False)
+            Friend Sub New(axis As XElement, values As IEnumerable(Of Double?), dimension As Double, Optional normalized As Boolean = False,
+                           Optional tickSpacing As Double = 43)
                 Dim scaling = Child(axis, "scaling")
                 _logBase = Number(Value(scaling, "logBase")).GetValueOrDefault()
                 If Child(scaling, "logBase") IsNot Nothing AndAlso (_logBase < 2 OrElse _logBase > 1000) Then
@@ -443,7 +444,7 @@ Namespace ExcelOps
                         maximum = minimum + Math.Max(1, Math.Abs(minimum) * 0.2)
                     End If
                 End If
-                Dim target = Math.Max(2, Math.Min(10, Math.Floor(dimension / 43)))
+                Dim target = Math.Max(2, Math.Min(10, Math.Floor(dimension / tickSpacing)))
                 _unit = If(_logBase > 0, 1, If(Number(Value(axis, "majorUnit")), NiceUnit((maximum - minimum) / target)))
                 If _unit <= 0 OrElse Double.IsInfinity(_unit) OrElse Double.IsNaN(_unit) Then Throw New NotSupportedException("The value axis scale exceeds the SVG renderer's numeric range.")
                 _minimum = If(explicitMin.HasValue OrElse Percent, minimum, Math.Floor(minimum / _unit) * _unit)
@@ -489,6 +490,12 @@ Namespace ExcelOps
                 ' Keep clipped elements within representable SVG coordinates for explicit axis limits.
                 position = Math.Max(-2, Math.Min(3, position))
                 Return If(_reversed, 1 - position, position)
+            End Function
+
+            Friend Function BandBoundaries() As Double()
+                Dim first = If(_logBase = 0, _minimum, Math.Pow(_logBase, _minimum))
+                Dim last = If(_logBase = 0, _maximum, Math.Pow(_logBase, _maximum))
+                Return ({first}).Concat(Ticks().Where(Function(value) value > first AndAlso value < last)).Concat({last}).ToArray()
             End Function
 
             Friend Iterator Function Ticks() As IEnumerable(Of Double)

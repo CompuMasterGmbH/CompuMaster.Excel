@@ -150,6 +150,32 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
+    <Test>
+    Public Sub OpenXmlChartExport_SpatialLineCentersCategoriesBetweenTicks()
+        Using atEnd = ChartExportWorkbook("line-3d"), centered = ChartExportWorkbook("line-3d-between")
+            Dim endSvg = XElement.Parse(Encoding.UTF8.GetString(atEnd.ExportWorksheetCharts("Data").Single().ToArray()))
+            Dim centeredSvg = XElement.Parse(Encoding.UTF8.GetString(centered.ExportWorksheetCharts("Data").Single().ToArray()))
+            Dim getCategoryX As Func(Of XElement, String, Double) =
+                Function(svg, name) CDbl(svg.Elements(SvgNs + "text").Single(Function(label) label.Value = name).Attribute("x"))
+            Assert.That(getCategoryX(centeredSvg, "North & West"), [Is].GreaterThan(getCategoryX(endSvg, "North & West")))
+            Assert.That(getCategoryX(centeredSvg, "South"), [Is].LessThan(getCategoryX(endSvg, "South")))
+        End Using
+    End Sub
+
+    <TestCase("surface-banded")>
+    <TestCase("contour-banded")>
+    Public Sub OpenXmlChartExport_SurfaceUsesValueAxisBandsAndBandFormats(kind As String)
+        Using workbook = ChartExportWorkbook(kind)
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+            Dim labels = svg.Elements(SvgNs + "text").Select(Function(node) node.Value).ToArray()
+            Dim bandLabels = labels.Where(Function(label) label = "0-10" OrElse label = "10-20" OrElse label = "20-30")
+            Assert.That(bandLabels, [Is].EqualTo({"20-30", "10-20", "0-10"}))
+            Dim meshes = svg.Elements(SvgNs + "path").Where(Function(node) CStr(node.Attribute("fill")) = "#E01987")
+            Assert.That(meshes.Count(), [Is].GreaterThan(1))
+            Assert.That(svg.Elements(SvgNs + "rect").Count(Function(node) CStr(node.Attribute("fill")) = "#E01987"), [Is].EqualTo(1))
+        End Using
+    End Sub
+
     <TestCase("radar-standard", 0, 0)>
     <TestCase("radar-marker", 6, 0)>
     <TestCase("radar-filled", 0, 2)>
@@ -535,16 +561,24 @@ Partial Public Class OpenXmlExcelOpsTest
                 Dim shape = If(group = "cylinder-3d", "cylinder", If(group = "pyramid-3d", "pyramid", "box"))
                 axes = FixtureAxes(1, 2, If(direction = "bar", "b", "l"), If(direction = "bar", "l", "b"))
                 primary = $"<c:bar3DChart><c:barDir val='{direction}'/><c:grouping val='clustered'/>{first}{second}<c:shape val='{shape}'/><c:axId val='1'/><c:axId val='2'/></c:bar3DChart>"
-            Case "line-3d", "area-3d"
-                Dim tag = If(group = "line-3d", "line3DChart", "area3DChart")
+            Case "line-3d", "line-3d-between", "area-3d"
+                Dim tag = If(group = "area-3d", "area3DChart", "line3DChart")
+                If group = "line-3d-between" Then axes = axes.Replace("</c:valAx>", "<c:crossBetween val='between'/></c:valAx>")
                 primary = $"<c:{tag}>{first}{second}<c:axId val='1'/><c:axId val='2'/><c:axId val='3'/></c:{tag}>"
                 axes &= "<c:serAx><c:axId val='3'/><c:scaling/><c:axPos val='b'/><c:crossAx val='2'/></c:serAx>"
             Case "pie-3d"
                 primary = $"<c:pie3DChart><c:varyColors val='1'/>{first}</c:pie3DChart>"
                 axes = Nothing
-            Case "surface-3d", "surface-top"
-                Dim tag = If(group = "surface-3d", "surface3DChart", "surfaceChart")
-                primary = $"<c:{tag}>{first}{second}<c:axId val='1'/><c:axId val='2'/><c:axId val='3'/></c:{tag}>"
+            Case "surface-3d", "surface-top", "surface-banded", "contour-banded"
+                Dim tag = If(group = "surface-3d" OrElse group = "surface-banded", "surface3DChart", "surfaceChart")
+                Dim bandFormats = ""
+                If group.EndsWith("-banded", StringComparison.Ordinal) Then
+                    first = FixtureSeries("Series A", 0, {0, 14, 29})
+                    second = FixtureSeries("Series B", 1, {4, 10, 22})
+                    axes = FixtureAxes(1, 2, "l", "b", 30).Replace("</c:valAx>", "<c:majorUnit val='10'/></c:valAx>")
+                    bandFormats = "<c:bandFmts><c:bandFmt><c:idx val='1'/><c:spPr><a:solidFill><a:srgbClr val='E01987'/></a:solidFill></c:spPr></c:bandFmt></c:bandFmts>"
+                End If
+                primary = $"<c:{tag}>{first}{second}{bandFormats}<c:axId val='1'/><c:axId val='2'/><c:axId val='3'/></c:{tag}>"
                 axes &= "<c:serAx><c:axId val='3'/><c:scaling/><c:axPos val='b'/><c:crossAx val='2'/></c:serAx>"
             Case "futureChart"
                 primary = "<c:futureChart/>"

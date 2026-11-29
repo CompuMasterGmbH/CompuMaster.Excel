@@ -10,36 +10,70 @@ Namespace ExcelOps
                 DrawSpatialPie(group, view)
                 Return
             End If
-            Dim isSurface = group.Kind = "surfaceChart" OrElse group.Kind = "surface3DChart"
             Dim topDown = group.Kind = "surfaceChart"
             Dim valueAxis = _chart.Axis(group, "valAx")
             Dim categoryAxis = _chart.CategoryAxis(group)
-            Dim band = New CartesianGroup(group, _chart.Count)
-            Dim scale = New AxisScale(valueAxis, {band}, _plot.Height)
-            Dim scene As New Projection(New Bounds(_plot.Left + 28, _plot.Top + 9, Math.Max(1, _plot.Width - 56), Math.Max(1, _plot.Height - 43)),
-                                        view, topDown, group.Horizontal)
+            Dim scale = _spatialScale
+            Dim centered = group.Kind = "bar3DChart" OrElse Value(valueAxis, "crossBetween") = "between"
+            Dim reversed = Value(Child(categoryAxis, "scaling"), "orientation") = "maxMin"
+            Dim depthAxis = _chart.Axis(group, "serAx")
+            Dim bounds = SpatialPlotBounds(group)
+            Dim scene As New Projection(bounds, view, topDown, group.Horizontal, If(depthAxis Is Nothing, 0.34, 0.62))
             Dim faces As New List(Of ProjectedFace)
             If group.Kind = "bar3DChart" Then
-                ProjectColumns(scene, faces, group, band, scale)
-            ElseIf isSurface Then
-                ProjectSurface(scene, faces, group, scale, topDown)
+                ProjectColumns(scene, faces, group, _cartesianBands(0), scale)
+            ElseIf group.IsSurface Then
+                ProjectSurface(scene, faces, group, scale, centered, reversed, Not topDown)
             Else
-                ProjectRibbon(scene, faces, group, band, scale)
+                ProjectRibbon(scene, faces, group, _cartesianBands(0), scale, centered, reversed)
             End If
-            If Not topDown Then DrawSpatialAxes(scene, group, scale, valueAxis, categoryAxis)
+            If Not topDown Then DrawSpatialAxes(scene, group, scale, valueAxis, categoryAxis, depthAxis, centered, reversed)
             For Each face In faces.OrderBy(Function(item) item.Depth)
-                Path(face.Data, face.Fill, face.Stroke, 1)
+                ' A thin matching edge covers antialiasing seams between adjacent filled mesh faces.
+                Dim joinFaces = (group.IsSurface OrElse group.Kind = "area3DChart") AndAlso face.Stroke = "none" AndAlso face.Fill <> "none"
+                Path(face.Data, face.Fill, If(joinFaces, face.Fill, face.Stroke), If(joinFaces, 0.4, 1))
             Next
             If topDown AndAlso Not Enabled(categoryAxis, "delete") Then
                 For index = 0 To _chart.Count - 1
-                    Dim point = scene.Project(New SpatialPoint(index / Math.Max(1.0, _chart.Count - 1), 0, 1))
+                    Dim x = SpatialCategory(index, centered)
+                    Dim point = scene.Project(New SpatialPoint(If(reversed, 1 - x, x), 0, 1))
                     Label(point.X, point.Y + 17, Category(index), "middle", 11, "#595959")
                 Next
             End If
         End Sub
 
-        Private Sub DrawSpatialAxes(scene As Projection, group As Group, scale As AxisScale, valueAxis As XElement, categoryAxis As XElement)
+        Private Function SpatialPlotBounds(group As Group) As Bounds
+            Dim leftMargin = Math.Min(30, _plot.Width * 0.2)
+            Dim rightMargin = Math.Min(26, _plot.Width * 0.2)
+            Dim topMargin = 24.0
+            Dim bottomMargin = 42.0
+            Select Case group.Kind
+                Case "surface3DChart"
+                    topMargin = 41
+                    bottomMargin = 65
+                Case "line3DChart"
+                    bottomMargin = 50
+                Case "bar3DChart"
+                    topMargin = 12
+                    bottomMargin = 32
+                Case "surfaceChart"
+                    topMargin = 10
+                    bottomMargin = 28
+            End Select
+            topMargin = Math.Min(topMargin, _plot.Height * 0.25)
+            bottomMargin = Math.Min(bottomMargin, _plot.Height * 0.3)
+            Return New Bounds(_plot.Left + leftMargin, _plot.Top + topMargin,
+                              _plot.Width - leftMargin - rightMargin, _plot.Height - topMargin - bottomMargin)
+        End Function
+
+        Private Sub DrawSpatialAxes(scene As Projection, group As Group, scale As AxisScale, valueAxis As XElement,
+                                    categoryAxis As XElement, depthAxis As XElement, centered As Boolean, reversed As Boolean)
+            Dim valueAxisColor = _chart.Fill(Child(valueAxis, "spPr")?.Element(Art + "ln"), "#898989")
+            Dim categoriesColor = _chart.Fill(Child(categoryAxis, "spPr")?.Element(Art + "ln"), "#898989")
             If Not Enabled(valueAxis, "delete") Then
+                Dim grid = Child(valueAxis, "majorGridlines")
+                Dim gridColor = _chart.Fill(Child(grid, "spPr")?.Element(Art + "ln"), "#8C8C8C")
+                Dim format = AxisFormat(valueAxis, scale)
                 For Each tick In scale.Ticks()
                     Dim fraction = scale.Ratio(tick)
                     Dim edge = If(group.Horizontal, New SpatialPoint(fraction, 0, 0), New SpatialPoint(0, fraction, 0))
@@ -48,33 +82,43 @@ Namespace ExcelOps
                     Dim back = scene.Project(edge)
                     Dim front = scene.Project(frontEdge)
                     Dim oppositeBack = scene.Project(opposite)
-                    Line(front.X, front.Y, back.X, back.Y, "#BFBFBF", 1)
-                    Line(back.X, back.Y, oppositeBack.X, oppositeBack.Y, "#BFBFBF", 1)
+                    If grid IsNot Nothing OrElse valueAxis Is Nothing Then
+                        Line(front.X, front.Y, back.X, back.Y, gridColor, 1)
+                        Line(back.X, back.Y, oppositeBack.X, oppositeBack.Y, gridColor, 1)
+                    End If
                     If Value(valueAxis, "tickLblPos") <> "none" Then
-                        Label(front.X - 4, front.Y + If(group.Horizontal, 10, 4), FormatNumber(tick, AxisFormat(valueAxis, scale)), "end", 11, "#595959")
+                        Label(front.X - 5, front.Y + If(group.Horizontal, 10, 4), FormatNumber(tick, format), "end", 11, "#595959")
                     End If
                 Next
+                If Not group.Horizontal Then
+                    Dim lower = scene.Project(New SpatialPoint(0, 0, 1))
+                    Dim upper = scene.Project(New SpatialPoint(0, 1, 1))
+                    Line(lower.X, lower.Y, upper.X, upper.Y, valueAxisColor, 1)
+                End If
             End If
             Dim frontLeft = scene.Project(New SpatialPoint(0, 0, 1))
             Dim frontRight = scene.Project(New SpatialPoint(1, 0, 1))
             Dim backRight = scene.Project(New SpatialPoint(1, 0, 0))
-            Line(frontLeft.X, frontLeft.Y, frontRight.X, frontRight.Y, "#A6A6A6", 1)
-            Line(frontRight.X, frontRight.Y, backRight.X, backRight.Y, "#A6A6A6", 1)
-            Dim depthAxis = _chart.Axis(group, "serAx")
+            If Not Enabled(categoryAxis, "delete") Then Line(frontLeft.X, frontLeft.Y, frontRight.X, frontRight.Y, categoriesColor, 1)
+            Line(frontRight.X, frontRight.Y, backRight.X, backRight.Y, "#898989", 1)
             If depthAxis IsNot Nothing AndAlso Not Enabled(depthAxis, "delete") AndAlso Value(depthAxis, "tickLblPos") <> "none" Then
                 For index = 0 To group.Series.Length - 1
                     Dim depth = SeriesTrack(group, index)
-                    Dim point = scene.Project(New SpatialPoint(1, 0, (depth + 0.5) / group.Series.Length))
+                    Dim z = If(group.IsSurface, depth / Math.Max(1.0, group.Series.Length - 1), (depth + 0.5) / group.Series.Length)
+                    Dim point = scene.Project(New SpatialPoint(1, 0, z))
                     Label(point.X + 5, point.Y + 5, group.Series(index).Name, "start", 10, "#595959")
                 Next
             End If
             If Enabled(categoryAxis, "delete") OrElse Value(categoryAxis, "tickLblPos") = "none" Then Return
             Dim stepSize = Math.Max(1, IntValue(categoryAxis, "tickLblSkip", CInt(Math.Ceiling(_chart.Count * 23 / _plot.Width))))
             For index = 0 To _chart.Count - 1 Step stepSize
-                Dim fraction = SpatialCategory(index, group.Kind = "bar3DChart")
-                If Value(Child(categoryAxis, "scaling"), "orientation") = "maxMin" Then fraction = 1 - fraction
+                Dim fraction = SpatialCategory(index, centered)
+                If reversed Then fraction = 1 - fraction
                 Dim point = scene.Project(If(group.Horizontal, New SpatialPoint(0, fraction, 0), New SpatialPoint(fraction, 0, 1)))
-                Label(point.X + If(group.Horizontal, -6, 0), point.Y + If(group.Horizontal, 4, 15), Category(index),
+                If Value(categoryAxis, "majorTickMark") = "out" Then
+                    Line(point.X, point.Y, point.X - If(group.Horizontal, 4, 0), point.Y + If(group.Horizontal, 0, 4), categoriesColor, 1)
+                End If
+                Label(point.X + If(group.Horizontal, -6, 0), point.Y + If(group.Horizontal, 4, 17), Category(index),
                       If(group.Horizontal, "end", "middle"), 11, "#595959")
             Next
         End Sub
@@ -154,23 +198,23 @@ Namespace ExcelOps
             Return If(reversed, index, group.Series.Length - index - 1)
         End Function
 
-        Private Sub ProjectRibbon(scene As Projection, faces As List(Of ProjectedFace), group As Group, band As CartesianGroup, scale As AxisScale)
+        Private Sub ProjectRibbon(scene As Projection, faces As List(Of ProjectedFace), group As Group, band As CartesianGroup,
+                                  scale As AxisScale, centered As Boolean, reversed As Boolean)
             Dim area = group.Kind = "area3DChart"
-            Dim reversed = Value(Child(_chart.CategoryAxis(group), "scaling"), "orientation") = "maxMin"
             Dim slice = 1.0 / group.Series.Length
             For seriesIndex = 0 To group.Series.Length - 1
                 Dim series = group.Series(seriesIndex)
                 Dim fill = SeriesColor(group, series, seriesIndex)
                 If fill = "none" Then Continue For
                 Dim light = OpenXmlExcelDataOperations.ApplyChartTint(fill, 0.22)
-                Dim z0 = slice * SeriesTrack(group, seriesIndex) + slice * 0.15
-                Dim z1 = z0 + slice * If(area, 0.67, 0.44)
+                Dim z0 = If(group.Stacked, 0.15, slice * (SeriesTrack(group, seriesIndex) + 0.15))
+                Dim z1 = If(group.Stacked, 0.82, z0 + slice * If(area, 0.67, 0.44))
                 For index = 0 To _chart.Count - 2
                     Dim left = band.Upper(seriesIndex)(index)
                     Dim right = band.Upper(seriesIndex)(index + 1)
                     If Not left.HasValue OrElse Not right.HasValue OrElse Not scale.CanPlot(left.Value) OrElse Not scale.CanPlot(right.Value) Then Continue For
-                    Dim x0 = SpatialCategory(index, False)
-                    Dim x1 = SpatialCategory(index + 1, False)
+                    Dim x0 = SpatialCategory(index, centered)
+                    Dim x1 = SpatialCategory(index + 1, centered)
                     If reversed Then
                         x0 = 1 - x0
                         x1 = 1 - x1
@@ -193,41 +237,94 @@ Namespace ExcelOps
             Next
         End Sub
 
-        Private Sub ProjectSurface(scene As Projection, faces As List(Of ProjectedFace), group As Group, scale As AxisScale, topDown As Boolean)
+        Private Function CreateSurfaceBands(group As Group, axis As XElement, scale As AxisScale) As SurfaceBand()
+            Dim boundaries = scale.BandBoundaries()
+            Dim bandStyles As New Dictionary(Of Integer, XElement)
+            Dim formats = Child(group.Xml, "bandFmts")
+            If formats IsNot Nothing Then
+                For Each bandFormat In formats.Elements(ChartNamespace + "bandFmt")
+                    bandStyles(IntValue(bandFormat, "idx", -1)) = Child(bandFormat, "spPr")
+                Next
+            End If
+            Dim numberFormat = AxisFormat(axis, scale)
+            Dim bands(boundaries.Length - 2) As SurfaceBand
+            For index = 0 To bands.Length - 1
+                Dim first = SpatialRatio(scale, boundaries(index))
+                Dim last = SpatialRatio(scale, boundaries(index + 1))
+                Dim style As XElement = Nothing
+                bandStyles.TryGetValue(index, style)
+                Dim label = FormatNumber(boundaries(index), numberFormat) & "-" & FormatNumber(boundaries(index + 1), numberFormat)
+                bands(index) = New SurfaceBand(Math.Min(first, last), Math.Max(first, last), label,
+                                              _chart.Fill(style, _chart.Accent(index)), _chart.Fill(style?.Element(Art + "ln"), "none"))
+            Next
+            Return bands
+        End Function
+
+        Private Sub ProjectSurface(scene As Projection, faces As List(Of ProjectedFace), group As Group, scale As AxisScale,
+                                   centered As Boolean, reversed As Boolean, shadeBack As Boolean)
             If group.Series.Length < 2 OrElse _chart.Count < 2 Then Throw New NotSupportedException("Surface charts require at least two series and two categories.")
             Dim wireframe = Enabled(group.Xml, "wireframe")
             For depth = 0 To group.Series.Length - 2
+                Dim z0 = SeriesTrack(group, depth) / (group.Series.Length - 1.0)
+                Dim z1 = SeriesTrack(group, depth + 1) / (group.Series.Length - 1.0)
                 For index = 0 To _chart.Count - 2
                     Dim values = {group.Series(depth).ValueAt(index), group.Series(depth).ValueAt(index + 1),
                                   group.Series(depth + 1).ValueAt(index + 1), group.Series(depth + 1).ValueAt(index)}
                     If values.Any(Function(point) Not point.HasValue OrElse Not scale.CanPlot(point.Value)) Then Continue For
-                    Dim x0 = SpatialCategory(index, False)
-                    Dim x1 = SpatialCategory(index + 1, False)
-                    Dim z0 = depth / (group.Series.Length - 1.0)
-                    Dim z1 = (depth + 1) / (group.Series.Length - 1.0)
+                    Dim x0 = SpatialCategory(index, centered)
+                    Dim x1 = SpatialCategory(index + 1, centered)
+                    If reversed Then
+                        x0 = 1 - x0
+                        x1 = 1 - x1
+                    End If
                     Dim elevations = values.Select(Function(point) SpatialRatio(scale, point.Value)).ToArray()
                     Dim vertices = {New SpatialPoint(x0, elevations(0), z0), New SpatialPoint(x1, elevations(1), z0),
                                     New SpatialPoint(x1, elevations(2), z1), New SpatialPoint(x0, elevations(3), z1)}
-                    If topDown AndAlso Not wireframe Then
-                        AddContourTriangle(scene, faces, {vertices(0), vertices(1), vertices(2)})
-                        AddContourTriangle(scene, faces, {vertices(0), vertices(2), vertices(3)})
+                    If wireframe Then
+                        Dim elevation = elevations.Average()
+                        Dim band = _surfaceBands.First(Function(item) item.Contains(elevation))
+                        AddFace(scene, faces, vertices, "none", If(band.Outline = "none", band.Fill, band.Outline))
                     Else
-                        Dim color = _chart.Accent(Math.Min(5, CInt(Math.Floor(elevations.Average() * 6))))
-                        AddFace(scene, faces, vertices, If(wireframe, "none", color), If(wireframe, color, OpenXmlExcelDataOperations.ApplyChartTint(color, -0.2)))
+                        AddSurfaceTriangle(scene, faces, {vertices(0), vertices(1), vertices(2)}, shadeBack)
+                        AddSurfaceTriangle(scene, faces, {vertices(0), vertices(2), vertices(3)}, shadeBack)
                     End If
                 Next
             Next
         End Sub
 
-        Private Sub AddContourTriangle(scene As Projection, faces As List(Of ProjectedFace), triangle As SpatialPoint())
-            Dim firstBand = Math.Min(5, CInt(Math.Floor(triangle.Min(Function(point) point.Y) * 6)))
-            Dim lastBand = Math.Min(5, CInt(Math.Floor(triangle.Max(Function(point) point.Y) * 6)))
-            For band = firstBand To lastBand
-                Dim lower = ClipElevation(triangle, band / 6.0, True)
-                Dim region = ClipElevation(lower, (band + 1) / 6.0, False)
-                If region.Length >= 3 Then AddFace(scene, faces, region, _chart.Accent(band), "none")
+        Private Sub AddSurfaceTriangle(scene As Projection, faces As List(Of ProjectedFace), triangle As SpatialPoint(), shadeBack As Boolean)
+            Dim minimum = triangle.Min(Function(point) point.Y)
+            Dim maximum = triangle.Max(Function(point) point.Y)
+            For Each band In _surfaceBands
+                If minimum = maximum Then
+                    If band.Contains(minimum) Then AddFace(scene, faces, triangle, band.Fill, band.Outline, shadeBack)
+                ElseIf band.Upper > minimum AndAlso band.Lower < maximum Then
+                    Dim lower = ClipElevation(triangle, band.Lower, True)
+                    Dim region = ClipElevation(lower, band.Upper, False)
+                    If region.Length >= 3 Then AddFace(scene, faces, region, band.Fill, band.Outline, shadeBack)
+                End If
             Next
         End Sub
+
+        Private Structure SurfaceBand
+            Friend ReadOnly Lower As Double
+            Friend ReadOnly Upper As Double
+            Friend ReadOnly Label As String
+            Friend ReadOnly Fill As String
+            Friend ReadOnly Outline As String
+
+            Friend Sub New(lower As Double, upper As Double, label As String, fill As String, outline As String)
+                Me.Lower = lower
+                Me.Upper = upper
+                Me.Label = label
+                Me.Fill = fill
+                Me.Outline = outline
+            End Sub
+
+            Friend Function Contains(elevation As Double) As Boolean
+                Return elevation >= Lower AndAlso (elevation < Upper OrElse (Upper = 1 AndAlso elevation = 1))
+            End Function
+        End Structure
 
         Private Shared Function ClipElevation(points As SpatialPoint(), level As Double, above As Boolean) As SpatialPoint()
             If points.Length = 0 Then Return points
@@ -309,7 +406,8 @@ Namespace ExcelOps
             Return If(centered OrElse _chart.Count <= 1, (index + 0.5) / Math.Max(1, _chart.Count), index / (_chart.Count - 1.0))
         End Function
 
-        Private Shared Sub AddFace(scene As Projection, faces As List(Of ProjectedFace), vertices As SpatialPoint(), fill As String, stroke As String)
+        Private Shared Sub AddFace(scene As Projection, faces As List(Of ProjectedFace), vertices As SpatialPoint(), fill As String, stroke As String,
+                                   Optional shadeBack As Boolean = False)
             Dim points = vertices.Select(AddressOf scene.Project).ToArray()
             Dim area = 0.0
             For index = 0 To points.Length - 1
@@ -317,6 +415,7 @@ Namespace ExcelOps
                 area += points(index).X * nextPoint.Y - nextPoint.X * points(index).Y
             Next
             If Math.Abs(area) < 0.02 Then Return
+            If shadeBack AndAlso area > 0 Then fill = OpenXmlExcelDataOperations.ApplyChartTint(fill, -0.55)
             Dim data = "M" & String.Join(" L", points.Select(Function(point) N(point.X) & " " & N(point.Y))) & " Z"
             faces.Add(New ProjectedFace With {.Data = data, .Fill = fill, .Stroke = stroke, .Depth = points.Average(Function(point) point.Z)})
         End Sub
@@ -349,14 +448,16 @@ Namespace ExcelOps
             Private ReadOnly _sinY As Double
             Private ReadOnly _cosY As Double
             Private ReadOnly _camera As Double
-            Private ReadOnly _scale As Double
+            Private ReadOnly _scaleX As Double
+            Private ReadOnly _scaleY As Double
             Private ReadOnly _left As Double
             Private ReadOnly _top As Double
 
-            Friend Sub New(bounds As Bounds, view As XElement, topDown As Boolean, horizontal As Boolean)
+            Friend Sub New(bounds As Bounds, view As XElement, topDown As Boolean, horizontal As Boolean, depthRatio As Double)
+                Dim heightPercent = Math.Max(0.3, Math.Min(5, IntValue(view, "hPercent", 100) / 100.0))
                 _width = bounds.Width
-                _height = bounds.Height * Math.Max(0.3, Math.Min(5, IntValue(view, "hPercent", 100) / 100.0))
-                _depth = Math.Min(_width, bounds.Height) * Math.Max(0.1, Math.Min(5, IntValue(view, "depthPercent", 100) / 100.0)) * 0.44
+                _height = bounds.Height * heightPercent
+                _depth = Math.Min(_width, bounds.Height) * Math.Max(0.1, Math.Min(5, IntValue(view, "depthPercent", 100) / 100.0)) * depthRatio
                 Dim pitch = If(topDown, 90, IntValue(view, "rotX", 15)) * Math.PI / 180
                 Dim yaw = -If(topDown, 0, IntValue(view, "rotY", If(horizontal, 25, 20))) * Math.PI / 180
                 _sinX = Math.Sin(pitch)
@@ -378,14 +479,16 @@ Namespace ExcelOps
                 Dim minY = corners.Min(Function(point) point.Y)
                 Dim spanX = Math.Max(0.01, corners.Max(Function(point) point.X) - minX)
                 Dim spanY = Math.Max(0.01, corners.Max(Function(point) point.Y) - minY)
-                _scale = Math.Min(bounds.Width / spanX, bounds.Height / spanY)
-                _left = bounds.Left + (bounds.Width - spanX * _scale) / 2 - minX * _scale
-                _top = bounds.Top + (bounds.Height - spanY * _scale) / 2 - minY * _scale
+                Dim fittedHeight = bounds.Height * If(topDown, 1, Math.Min(1, heightPercent))
+                _scaleX = bounds.Width / spanX
+                _scaleY = fittedHeight / spanY
+                _left = bounds.Left - minX * _scaleX
+                _top = bounds.Bottom - fittedHeight - minY * _scaleY
             End Sub
 
             Friend Function Project(point As SpatialPoint) As SpatialPoint
                 Dim rotated = Rotate(point)
-                Return New SpatialPoint(_left + rotated.X * _scale, _top + rotated.Y * _scale, rotated.Z)
+                Return New SpatialPoint(_left + rotated.X * _scaleX, _top + rotated.Y * _scaleY, rotated.Z)
             End Function
 
             Private Function Rotate(point As SpatialPoint) As SpatialPoint
