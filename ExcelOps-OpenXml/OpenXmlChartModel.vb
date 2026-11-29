@@ -1,0 +1,233 @@
+﻿Imports System.Globalization
+Imports System.IO
+Imports System.Xml.Linq
+
+Namespace ExcelOps
+
+    Friend NotInheritable Class OpenXmlChartModel
+        Friend Shared ReadOnly ChartNamespace As XNamespace = "http://schemas.openxmlformats.org/drawingml/2006/chart"
+        Friend Shared ReadOnly Art As XNamespace = "http://schemas.openxmlformats.org/drawingml/2006/main"
+        Private Shared ReadOnly ThemeSlots As String() = {"lt1", "dk1", "lt2", "dk2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"}
+
+        Friend ReadOnly ReadReference As Func(Of String, String())
+        Friend ReadOnly ChartSpace As XElement
+        Friend ReadOnly Chart As XElement
+        Friend ReadOnly Plot As XElement
+        Friend ReadOnly Palette As String()
+        Friend ReadOnly Groups As Group()
+        Friend ReadOnly Axes As XElement()
+        Friend ReadOnly Title As String
+        Friend ReadOnly Categories As String()()
+        Friend ReadOnly Count As Integer
+
+        Friend Sub New(chartSpace As XElement, palette As String(), readReference As Func(Of String, String()))
+            Me.ReadReference = readReference
+            Me.ChartSpace = chartSpace
+            Me.Palette = palette
+            Chart = Child(chartSpace, "chart")
+            Plot = Child(Chart, "plotArea")
+            If Plot Is Nothing Then Throw New InvalidDataException("The chart has no plot area.")
+            Title = ReadText(Child(Chart, "title"), readReference)
+            Groups = Plot.Elements().Where(Function(node) node.Name.Namespace = ChartNamespace AndAlso node.Name.LocalName.EndsWith("Chart", StringComparison.Ordinal)).
+                Select(Function(node) New Group(node, readReference)).ToArray()
+            If Groups.Length = 0 Then Throw New NotSupportedException("The plot area contains no recognized chart group.")
+            If Groups.Any(Function(g) g.Kind = "pieChart" OrElse g.Kind = "doughnutChart") AndAlso Groups.Length <> 1 Then
+                Throw New NotSupportedException("A pie or doughnut group cannot be combined with other groups.")
+            End If
+            If Groups.Any(Function(g) g.Horizontal) AndAlso Groups.Any(Function(g) Not g.Horizontal) Then
+                Throw New NotSupportedException("Mixed horizontal and vertical chart groups are not supported.")
+            End If
+            Axes = Plot.Elements().Where(Function(node) node.Name.Namespace = ChartNamespace AndAlso node.Name.LocalName.EndsWith("Ax", StringComparison.Ordinal)).ToArray()
+            If Axes.Any(Function(axis) axis.Name.LocalName <> "catAx" AndAlso axis.Name.LocalName <> "valAx") Then
+                Throw New NotSupportedException("Only category and value axes are supported.")
+            End If
+            If Axes.Any(Function(axis) Child(Child(axis, "scaling"), "logBase") IsNot Nothing) Then
+                Throw New NotSupportedException("Logarithmic axes are not supported.")
+            End If
+            Dim series = Groups.SelectMany(Function(g) g.Series).ToArray()
+            Count = series.Max(Function(s) Math.Max(s.Values.Length, If(s.Categories.Length = 0, 0, s.Categories(0).Length)))
+            Categories = series.OrderByDescending(Function(s) s.Categories.Length).
+                ThenByDescending(Function(s) If(s.Categories.Length = 0, 0, s.Categories(0).Length)).First().Categories
+        End Sub
+
+        Friend NotInheritable Class Group
+            Friend ReadOnly Xml As XElement
+            Friend ReadOnly Kind As String
+            Friend ReadOnly Grouping As String
+            Friend ReadOnly Horizontal As Boolean
+            Friend ReadOnly Series As SeriesData()
+            Friend ReadOnly AxisIds As String()
+
+            Friend Sub New(xml As XElement, readReference As Func(Of String, String()))
+                Me.Xml = xml
+                Kind = xml.Name.LocalName
+                Select Case Kind
+                    Case "barChart", "lineChart", "areaChart", "pieChart", "doughnutChart"
+                    Case Else
+                        Throw New NotSupportedException($"Chart type '{Kind}' is not supported by the SVG renderer.")
+                End Select
+                Grouping = Value(xml, "grouping", If(Kind = "barChart", "clustered", "standard"))
+                Select Case Grouping
+                    Case "standard", "clustered", "stacked", "percentStacked"
+                    Case Else
+                        Throw New NotSupportedException($"Chart grouping '{Grouping}' is not supported.")
+                End Select
+                Horizontal = Kind = "barChart" AndAlso Value(xml, "barDir", "col") = "bar"
+                AxisIds = xml.Elements(ChartNamespace + "axId").Select(Function(id) CStr(id.Attribute("val"))).ToArray()
+                Series = xml.Elements(ChartNamespace + "ser").Select(Function(node, index) New SeriesData(node, index, readReference)).ToArray()
+                If Series.Length = 0 Then Throw New NotSupportedException("The chart group contains no series.")
+                If Kind = "pieChart" AndAlso Series.Length <> 1 Then Throw New NotSupportedException("A pie chart must contain one series.")
+            End Sub
+
+            Friend ReadOnly Property Stacked As Boolean
+                Get
+                    Return Grouping = "stacked" OrElse Grouping = "percentStacked"
+                End Get
+            End Property
+        End Class
+
+        Friend NotInheritable Class SeriesData
+            Friend ReadOnly Xml As XElement
+            Friend ReadOnly Name As String
+            Friend ReadOnly Values As Double?()
+            Friend ReadOnly Categories As String()()
+            Friend ReadOnly PointStyles As Dictionary(Of Integer, XElement)
+
+            Friend Sub New(xml As XElement, order As Integer, readReference As Func(Of String, String()))
+                Me.Xml = xml
+                Name = ReadText(Child(xml, "tx"), readReference)
+                If String.IsNullOrEmpty(Name) Then Name = $"Series {order + 1}"
+                Values = ReadData(Child(xml, "val"), readReference).Select(Function(text) Number(text)).ToArray()
+                Dim cat = Child(xml, "cat")
+                Dim multiLevel = Child(cat, "multiLvlStrRef")
+                If multiLevel Is Nothing Then
+                    Dim categories = ReadData(cat, readReference)
+                    Me.Categories = If(categories.Length = 0, Array.Empty(Of String())(), {categories})
+                Else
+                    Dim cache = Child(multiLevel, "multiLvlStrCache")
+                    If cache Is Nothing Then Throw New NotSupportedException("Multi-level categories require a saved chart cache.")
+                    Dim count = ReadPointCount(cache)
+                    Me.Categories = cache.Elements(ChartNamespace + "lvl").Select(Function(level) ReadPoints(level, count)).ToArray()
+                End If
+                PointStyles = xml.Elements(ChartNamespace + "dPt").ToDictionary(Function(point) IntValue(point, "idx", -1))
+            End Sub
+
+            Friend Function ValueAt(index As Integer) As Double?
+                Return If(index < Values.Length, Values(index), Nothing)
+            End Function
+        End Class
+
+        Private Shared Function ReadData(data As XElement, readReference As Func(Of String, String())) As String()
+            If data Is Nothing Then Return Array.Empty(Of String)()
+            For Each tag In {"num", "str"}
+                Dim literal = Child(data, tag & "Lit")
+                If literal IsNot Nothing Then Return ReadPoints(literal, ReadPointCount(literal))
+                Dim reference = Child(data, tag & "Ref")
+                If reference IsNot Nothing Then
+                    Dim cache = Child(reference, tag & "Cache")
+                    If cache IsNot Nothing Then Return ReadPoints(cache, ReadPointCount(cache))
+                    Dim formula = Child(reference, "f")?.Value
+                    If Not String.IsNullOrEmpty(formula) Then Return readReference(formula)
+                End If
+            Next
+            Return Array.Empty(Of String)()
+        End Function
+
+        Private Shared Function ReadPointCount(cache As XElement) As Integer
+            Dim count = IntValue(cache, "ptCount", -1)
+            If count < 0 Then count = cache.Elements(ChartNamespace + "pt").Count()
+            ' An Excel worksheet cannot supply more points in one contiguous range.
+            If count > 1048576 Then Throw New InvalidDataException("The chart point count exceeds the worksheet row limit.")
+            Return count
+        End Function
+
+        Private Shared Function ReadPoints(parent As XElement, count As Integer) As String()
+            Dim points(count - 1) As String
+            For Each point In parent.Elements(ChartNamespace + "pt")
+                Dim index = CType(point.Attribute("idx"), Integer?)
+                If Not index.HasValue OrElse index.Value < 0 OrElse index.Value >= count Then
+                    Throw New InvalidDataException("The chart cache contains an invalid point index.")
+                End If
+                points(index.Value) = Child(point, "v")?.Value
+            Next
+            Return points
+        End Function
+
+        Friend Shared Function ReadText(node As XElement, readReference As Func(Of String, String())) As String
+            If node Is Nothing Then Return Nothing
+            Dim paragraphs = node.Descendants(Art + "p").Select(Function(p) String.Concat(p.Descendants(Art + "t").Select(Function(t) t.Value))).ToArray()
+            If paragraphs.Length > 0 Then Return String.Join(vbLf, paragraphs)
+            Dim literal = Child(node, "v")
+            If literal IsNot Nothing Then Return literal.Value
+            Return ReadData(If(Child(node, "tx"), node), readReference).FirstOrDefault()
+        End Function
+
+        Friend Function Axis(group As Group, kind As String) As XElement
+            Return Axes.FirstOrDefault(Function(a) a.Name.LocalName = kind AndAlso group.AxisIds.Contains(Value(a, "axId")))
+        End Function
+
+        Friend Function Accent(index As Integer) As String
+            Dim accentColor = Palette(4 + (index Mod 6))
+            Dim cycle = index \ 6
+            If cycle = 0 Then Return accentColor
+            Return OpenXmlExcelDataOperations.ApplyChartTint(accentColor, If(cycle Mod 2 = 1, 0.4, -0.25))
+        End Function
+
+        Friend Function Fill(shape As XElement, fallback As String) As String
+            If shape?.Element(Art + "noFill") IsNot Nothing Then Return "none"
+            Dim color = shape?.Element(Art + "solidFill")?.Elements().FirstOrDefault()
+            If color Is Nothing Then Return fallback
+            Dim rgb = CStr(color.Attribute("val"))
+            Select Case color.Name.LocalName
+                Case "schemeClr"
+                    Dim mapping = ChartSpace.Element(ChartNamespace + "clrMapOvr")
+                    rgb = If(CStr(mapping?.Attribute(rgb)), rgb)
+                    Select Case rgb
+                        Case "tx1" : rgb = "dk1"
+                        Case "bg1" : rgb = "lt1"
+                        Case "tx2" : rgb = "dk2"
+                        Case "bg2" : rgb = "lt2"
+                    End Select
+                    Dim index = Array.IndexOf(ThemeSlots, rgb)
+                    If index < 0 Then Return fallback
+                    rgb = Palette(index).Substring(1)
+                Case "sysClr"
+                    rgb = CStr(color.Attribute("lastClr"))
+                Case "srgbClr"
+                Case Else
+                    Return fallback
+            End Select
+            Dim encoded As Integer
+            If rgb Is Nothing OrElse rgb.Length <> 6 OrElse Not Integer.TryParse(rgb, NumberStyles.HexNumber, CultureInfo.InvariantCulture, encoded) Then Return fallback
+            Dim tint = Number(CStr(color.Element(Art + "tint")?.Attribute("val")))
+            Dim shade = Number(CStr(color.Element(Art + "shade")?.Attribute("val")))
+            Return OpenXmlExcelDataOperations.ApplyChartTint("#" & rgb, If(tint.HasValue, 1 - tint.Value / 100000, If(shade.HasValue, shade.Value / 100000 - 1, 0)))
+        End Function
+
+        Friend Shared Function Child(node As XElement, name As String) As XElement
+            Return node?.Element(ChartNamespace + name)
+        End Function
+
+        Friend Shared Function Value(node As XElement, name As String, Optional fallback As String = Nothing) As String
+            Return If(CStr(Child(node, name)?.Attribute("val")), fallback)
+        End Function
+
+        Friend Shared Function IntValue(node As XElement, name As String, fallback As Integer) As Integer
+            Dim value As Integer
+            Return If(Integer.TryParse(OpenXmlChartModel.Value(node, name), NumberStyles.Integer, CultureInfo.InvariantCulture, value), value, fallback)
+        End Function
+
+        Friend Shared Function Number(value As String) As Double?
+            Dim result As Double
+            If Double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, result) AndAlso
+                Not Double.IsNaN(result) AndAlso Not Double.IsInfinity(result) Then Return result
+            Return Nothing
+        End Function
+
+        Friend Shared Function Enabled(node As XElement, name As String) As Boolean
+            Dim flag = Child(node, name)
+            Return flag IsNot Nothing AndAlso Value(node, name, "1") <> "0" AndAlso Value(node, name) <> "false"
+        End Function
+    End Class
+
+End Namespace

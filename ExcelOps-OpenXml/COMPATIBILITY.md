@@ -243,3 +243,11 @@ When Open XML needs to calculate one of the four `FORECAST.ETS` functions, `TRAN
 | `=FORECAST.ETS(A13,B1:B12,A1:A12)`, `FORECAST.ETS.CONFINT`, `FORECAST.ETS.SEASONALITY`, and `FORECAST.ETS.STAT` | Use Excel for fresh calculation. The formulas operate on the supplied series. Matching Excel's smoothing, seasonality selection, and statistics is a calculation implementation task. [Excel forecasting functions](https://support.microsoft.com/en-us/excel/functions/forecasting-functions-reference) |
 
 The [RTD section](#real-time-data-rtd) covers the implemented Windows COM and application-provider paths. It includes setup, update behavior, and alternatives for remote servers and other platforms.
+
+## Chart rendering
+
+Select the Open XML SVG backend to export supported worksheet charts and chart sheets. The renderer uses saved chart caches before direct cell references. For example, editing a source value from 10 to 30 without updating the chart cache can still render 10. Open and save in Excel to refresh a stale cache. When there is no chart cache, a direct local A1 range can use the stored cell values instead.
+
+Automatic axes and plot layouts are approximated. For example, the same column chart can use a different major tick unit or rotate category labels differently. A saved major unit or explicit label rotation overrides the corresponding automatic choice. Modern ChartEx or 3-D charts raise an exception when requested as images. Use Excel to render those chart families.
+
+See the [chart export guide](chart-export.md) for the full coverage table, backend and format choices, and HTML examples.

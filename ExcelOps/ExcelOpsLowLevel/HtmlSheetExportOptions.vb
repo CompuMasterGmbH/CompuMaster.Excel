@@ -131,6 +131,14 @@ Namespace ExcelOps
         ''' <value>The CSS class name assigned to exported tables.</value>
         Public Property TableCssClassName As String = "xlTable"
 
+        ''' <summary>Gets or sets how chart images are included in the HTML output.</summary>
+        ''' <value>The default preserves the engine's existing HTML output.</value>
+        Public Property ChartOutputMode As HtmlChartOutputMode
+
+        ''' <summary>Gets or sets the chart format and backend for embedded or linked images.</summary>
+        ''' <value>Nothing uses the engine's default backend and format.</value>
+        Public Property ChartRendering As ChartExportOptions
+
         ''' <summary>Gets or sets whether the export may calculate missing formula results.</summary>
         ''' <value>The calculation policy. The default uses only cached values.</value>
         ''' <remarks>Use <see cref="FormulaCalculationMode.UseCachedValueOnly"/> or <see cref="FormulaCalculationMode.CalculateIfMissing"/>.</remarks>
