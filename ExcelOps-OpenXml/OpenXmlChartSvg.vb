@@ -121,12 +121,14 @@ Namespace ExcelOps
             DrawLegend()
             DrawGradientDefinitions()
             DrawPatternDefinitions()
+            DrawPictureDefinitions()
             _writer.WriteEndElement()
         End Sub
 
         Private Function GetPlotBounds(ByRef categoryAngle As Double) As Bounds
             Dim left = 8.0
-            Dim right = _width - 20
+            Dim circular2d = _chart.Groups(0).Kind = "pieChart" OrElse _chart.Groups(0).Kind = "doughnutChart"
+            Dim right = _width - If(circular2d, 8, 20)
             Dim title = Child(_chart.Chart, "title")
             Dim overlay = If(Child(title, "overlay") Is Nothing, title IsNot Nothing AndAlso Child(title, "tx") Is Nothing, Enabled(title, "overlay"))
             Dim top = If(String.IsNullOrEmpty(_titleText) OrElse overlay, 10,
@@ -152,7 +154,7 @@ Namespace ExcelOps
                 For Each band In _cartesianBands.GroupBy(Function(item) _chart.Axis(item.Group, "valAx"))
                     Dim axis = band.Key
                     Dim scale = New AxisScale(axis, band.ToArray(), If(horizontal, right - left, bottom - top),
-                                              If(horizontal, HorizontalValueTickSpacing, VerticalValueTickSpacing), AutoValueAxisFit.Category)
+                                              If(horizontal, HorizontalValueTickSpacing, VerticalValueTickSpacing), AutoValueAxisFit.Category, horizontal)
                     ReserveValueAxisMargins(axis, scale, horizontal, left, right, top, bottom)
                 Next
                 If Not Enabled(categoryAxis, "delete") AndAlso Value(categoryAxis, "tickLblPos") <> "none" AndAlso _chart.Count > 0 Then

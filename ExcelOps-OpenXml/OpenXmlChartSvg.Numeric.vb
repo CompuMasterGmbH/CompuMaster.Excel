@@ -12,7 +12,8 @@ Namespace ExcelOps
                 Select(Function(index) If(series.Values(index).HasValue, NumericX(series, index), Nothing)))
             Dim yValues = group.Series.SelectMany(Function(series) series.Values.
                 Select(Function(value, index) If(NumericX(series, index).HasValue, value, Nothing)))
-            Return (xAxis, New AxisScale(xAxis, xValues, width),
+            Return (xAxis, New AxisScale(xAxis, xValues, width,
+                                        automaticFit:=AutoValueAxisFit.Numeric, horizontalFit:=True),
                     yAxis, New AxisScale(yAxis, yValues, height, tickSpacing:=VerticalValueTickSpacing, automaticFit:=AutoValueAxisFit.Numeric))
         End Function
 
@@ -43,8 +44,7 @@ Namespace ExcelOps
                     If Not x.HasValue OrElse Not y.HasValue OrElse Not axes.XScale.Contains(x.Value) OrElse Not axes.YScale.Contains(y.Value) Then Continue For
                     Dim label = DataLabel(group, series, index, y.Value, Nothing, FormatNumber(x.Value, AxisFormat(axes.XAxis, axes.XScale)),
                                           If(index < series.Sizes.Length, series.Sizes(index), Nothing))
-                    Me.Label(ValuePosition(x.Value, axes.XScale, True), ValuePosition(y.Value, axes.YScale, False) - 6,
-                             label.Text, "middle", label.Size, label.Color)
+                    If label.Text.Length > 0 Then DrawPointDataLabel(label, ValuePosition(x.Value, axes.XScale, True), ValuePosition(y.Value, axes.YScale, False))
                 Next
             Next
         End Sub

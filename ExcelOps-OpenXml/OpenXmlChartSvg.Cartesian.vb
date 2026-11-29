@@ -14,7 +14,8 @@ Namespace ExcelOps
             Dim categoryReversed = Value(Child(primaryCategory, "scaling"), "orientation") = "maxMin"
             Dim dimension = If(horizontal, _plot.Width, _plot.Height)
             Dim tickSpacing = If(horizontal, HorizontalValueTickSpacing, VerticalValueTickSpacing)
-            Dim valueScales = axisGroups.Select(Function(group) New AxisScale(group.Key, group.ToArray(), dimension, tickSpacing, AutoValueAxisFit.Category)).ToArray()
+            Dim valueScales = axisGroups.Select(Function(group) New AxisScale(group.Key, group.ToArray(), dimension, tickSpacing,
+                                                                             AutoValueAxisFit.Category, horizontal)).ToArray()
             Dim onTicks = Not bands.Any(Function(band) band.Group.Kind = "barChart") AndAlso
                 Value(axisGroups(0).Key, "crossBetween", "midCat") = "midCat"
             For axisIndex = 0 To axisGroups.Length - 1
@@ -290,6 +291,7 @@ Namespace ExcelOps
         Private Sub DrawMarker(marker As XElement, symbol As String, x As Double, y As Double, fallback As String)
             Dim radius = Math.Max(1, Math.Min(72, IntValue(marker, "size", 5))) / 1.5
             Dim style = Child(marker, "spPr")
+            If symbol = "picture" AndAlso DrawPictureMarker(style, x, y, radius) Then Return
             Dim fill = Paint(style, fallback)
             Dim stroke = Paint(style?.Element(Art + "ln"), fallback)
             Select Case symbol
@@ -408,13 +410,14 @@ Namespace ExcelOps
             Friend ReadOnly Percent As Boolean
 
             Friend Sub New(axis As XElement, bands As CartesianGroup(), dimension As Double, Optional tickSpacing As Double = 43,
-                           Optional automaticFit As AutoValueAxisFit = AutoValueAxisFit.None)
+                           Optional automaticFit As AutoValueAxisFit = AutoValueAxisFit.None, Optional horizontalFit As Boolean = False)
                 Me.New(axis, bands.SelectMany(Function(band) band.Upper).SelectMany(Function(series) series),
-                       dimension, bands.All(Function(band) band.Group.Grouping = "percentStacked"), tickSpacing, automaticFit)
+                       dimension, bands.All(Function(band) band.Group.Grouping = "percentStacked"), tickSpacing, automaticFit, horizontalFit)
             End Sub
 
             Friend Sub New(axis As XElement, values As IEnumerable(Of Double?), dimension As Double, Optional normalized As Boolean = False,
-                           Optional tickSpacing As Double = 43, Optional automaticFit As AutoValueAxisFit = AutoValueAxisFit.None)
+                           Optional tickSpacing As Double = 43, Optional automaticFit As AutoValueAxisFit = AutoValueAxisFit.None,
+                           Optional horizontalFit As Boolean = False)
                 Dim scaling = Child(axis, "scaling")
                 _logBase = Number(Value(scaling, "logBase")).GetValueOrDefault()
                 If Child(scaling, "logBase") IsNot Nothing AndAlso (_logBase < 2 OrElse _logBase > 1000) Then
@@ -443,9 +446,9 @@ Namespace ExcelOps
                 If _logBase = 0 AndAlso Not Percent Then
                     If automaticFit <> AutoValueAxisFit.None AndAlso Not Double.IsInfinity(minimum) AndAlso
                        Not explicitMin.HasValue AndAlso Not explicitMax.HasValue AndAlso Not explicitUnit.HasValue Then
-                        Dim automaticSpacing = If(tickSpacing = VerticalValueTickSpacing, AutomaticVerticalTickSpacing, tickSpacing)
+                        Dim automaticSpacing = If(horizontalFit, HorizontalValueTickSpacing, AutomaticVerticalTickSpacing)
                         Dim automaticTarget = Math.Max(2, Math.Min(10, Math.Floor(dimension / automaticSpacing)))
-                        Dim fit = FitLinearAxis(minimum, maximum, automaticTarget, automaticFit)
+                        Dim fit = FitLinearAxis(minimum, maximum, automaticTarget, automaticFit, horizontalFit)
                         minimum = fit.Minimum
                         maximum = fit.Maximum
                         automaticUnit = fit.Unit
@@ -548,25 +551,39 @@ Namespace ExcelOps
             End Function
 
             Private Shared Function FitLinearAxis(minimum As Double, maximum As Double, target As Double,
-                                                   layout As AutoValueAxisFit) As (Minimum As Double, Maximum As Double, Unit As Double)
+                                                   layout As AutoValueAxisFit, horizontal As Boolean) As (Minimum As Double, Maximum As Double, Unit As Double)
                 If minimum = 0 AndAlso maximum = 0 Then Return (0, 1, If(target >= 8, 0.1, 0.2))
                 If maximum <= 0 Then
-                    Dim mirrored = FitLinearAxis(-maximum, -minimum, target, layout)
+                    Dim mirrored = FitLinearAxis(-maximum, -minimum, target, layout, horizontal)
                     Return (-mirrored.Maximum, -mirrored.Minimum, mirrored.Unit)
                 End If
                 Dim spread = maximum - minimum
                 Dim headroom = If(spread > 0, spread, maximum) * 0.05
                 If minimum < 0 Then
-                    Return (minimum - headroom, maximum + headroom, NiceUnit(spread / target, False))
+                    Dim lowerBound = minimum - headroom
+                    Dim upperBound = maximum + headroom
+                    Return (lowerBound, upperBound, FitMajorUnit(spread, lowerBound, upperBound, target, horizontal))
                 End If
                 ' Excel resets the nearer bound to zero for broad positive ranges.
                 Dim tight = spread > 0 AndAlso spread <= maximum / 6
                 Dim lower = 0.0
                 If tight Then
                     lower = minimum - spread * If(layout = AutoValueAxisFit.Numeric, 0.05, 0.5)
-                    target = Math.Max(9, target)
+                    If Not horizontal OrElse layout = AutoValueAxisFit.Category Then target = Math.Max(9, target)
                 End If
-                Return (lower, maximum + headroom, NiceUnit((maximum - lower) / target, False))
+                Dim upper = maximum + headroom
+                Return (lower, upper, FitMajorUnit(maximum - lower, lower, upper, target, horizontal AndAlso Not tight))
+            End Function
+
+            Private Shared Function FitMajorUnit(spread As Double, lower As Double, upper As Double, target As Double,
+                                                 horizontal As Boolean) As Double
+                If horizontal AndAlso target < 10 Then
+                    ' An extra interval can fit if rounding both padded bounds leaves enough room.
+                    Dim candidate = NiceUnit(spread / (target + 1), False)
+                    Dim intervals = Math.Ceiling(upper / candidate) - Math.Floor(lower / candidate)
+                    If intervals <= target + 1 Then Return candidate
+                End If
+                Return NiceUnit(spread / target, False)
             End Function
 
             Private Shared Function NiceUnit(value As Double, Optional allowTwoAndHalf As Boolean = True) As Double

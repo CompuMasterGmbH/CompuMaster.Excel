@@ -118,6 +118,16 @@ Partial Public Class OpenXmlExcelOpsTest
         Next
     End Sub
 
+    <Test>
+    Public Sub OpenXmlChartExport_ReservesHeadroomOnAnAutomaticNumericXAxis()
+        Using workbook = ChartExportWorkbook("trend-label-scatter")
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+            Dim labels = svg.Elements(SvgNs + "text").Where(Function(node) CStr(node.Attribute("text-anchor")) = "middle" AndAlso
+                Integer.TryParse(node.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, Nothing)).Select(Function(node) node.Value)
+            Assert.That(labels, [Is].EqualTo({"0", "2", "4", "6", "8", "10", "12", "14"}))
+        End Using
+    End Sub
+
     <TestCase("auto-fit-column-tight", "9,9.5,10,10.5,11,11.5,12,12.5")>
     <TestCase("auto-fit-scatter-tight", "9.5,10,10.5,11,11.5,12,12.5")>
     <TestCase("auto-fit-line-negative", "-12.5,-12,-11.5,-11,-10.5,-10,-9.5,-9")>
@@ -316,6 +326,45 @@ Partial Public Class OpenXmlExcelOpsTest
             Dim title = svg.Elements(SvgNs + "text").Single(Function(item) item.Value = "First" AndAlso CStr(item.Attribute("font-size")) = "24")
             Assert.That(CStr(title.Attribute("font-weight")), [Is].EqualTo("bold"))
             Assert.That(CStr(title.Attribute("fill")), [Is].EqualTo("#000000"))
+        End Using
+    End Sub
+
+    <TestCase("pie-data-label", 51.667, 202.267, True)>
+    <TestCase("line-data-label", 50.917, 200.967, False)>
+    <TestCase("scatter-data-label", 50.917, 200.967, False)>
+    Public Sub OpenXmlChartExport_UsesSavedDataLabelPositionAndPieLeader(kind As String, x As Double, y As Double, hasLeader As Boolean)
+        Using workbook = ChartExportWorkbook(kind)
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+            Dim label = svg.Elements(SvgNs + "text").Single(Function(item) item.Value = "Pinned")
+            Assert.That(CDbl(label.Attribute("x")), [Is].EqualTo(x).Within(0.001))
+            Assert.That(CDbl(label.Attribute("y")), [Is].EqualTo(y).Within(0.001))
+            Assert.That(CStr(label.Attribute("text-anchor")), [Is].EqualTo("start"))
+            Dim leaders = svg.Elements(SvgNs + "path").Where(Function(path) CStr(path.Attribute("stroke")) = "#286496")
+            Assert.That(leaders.Count(), [Is].EqualTo(If(hasLeader, 1, 0)))
+        End Using
+    End Sub
+
+    <TestCase("scatter-picture", True)>
+    <TestCase("scatter-linked-picture", False)>
+    Public Sub OpenXmlChartExport_UsesOnlyEmbeddedPictureMarkers(kind As String, embedded As Boolean)
+        Using workbook = ChartExportWorkbook(kind)
+            Dim result = workbook.ExportWorksheetCharts("Data").Single()
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(result.ToArray()))
+            Dim xlink As XNamespace = "http://www.w3.org/1999/xlink"
+            If embedded Then
+                Dim picture = svg.Descendants(SvgNs + "image").Single()
+                Assert.That(CStr(picture.Attribute(xlink + "href")), Does.StartWith("data:image/png;base64,"))
+                Assert.That(svg.Descendants(SvgNs + "use").Select(Function(node) CStr(node.Attribute(xlink + "href"))),
+                            [Is].EqualTo(Enumerable.Repeat("#" & CStr(picture.Attribute("id")), 3)))
+                Dim options As New ChartExportOptions With {.Format = "png", .RasterEncoder = New SkiaChartRasterEncoder()}
+                Using stream = workbook.ExportWorksheetCharts("Data", options).Single().OpenRead(), bitmap = SkiaSharp.SKBitmap.Decode(stream)
+                    Assert.That(bitmap.Pixels.Count(Function(pixel) pixel.Red > 180 AndAlso pixel.Green < 65 AndAlso pixel.Blue > 80 AndAlso pixel.Blue < 185),
+                                [Is].GreaterThan(50))
+                End Using
+            Else
+                Assert.That(svg.Descendants(SvgNs + "image"), [Is].Empty)
+                Assert.That(svg.Descendants(SvgNs + "circle").Count(), [Is].EqualTo(3))
+            End If
         End Using
     End Sub
 
@@ -703,6 +752,43 @@ Partial Public Class OpenXmlExcelOpsTest
                     If horizontal Then axes = FixtureAxes(1, 2, "b", "l")
                 End If
                 primary = $"<c:{tag}>{opening}{series}<c:axId val='1'/><c:axId val='2'/></c:{tag}>"
+            Case "scatter-picture", "scatter-linked-picture"
+                Dim relationship As String
+                If group = "scatter-picture" Then
+                    Dim picture = chart.AddImagePart(ImagePartType.Png)
+                    Using bitmap As New SkiaSharp.SKBitmap(16, 12)
+                        bitmap.Erase(New SkiaSharp.SKColor(237, 18, 141))
+                        Using payload = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100), data As New MemoryStream(payload.ToArray())
+                            picture.FeedData(data)
+                        End Using
+                    End Using
+                    relationship = $"r:embed='{chart.GetIdOfPart(picture)}'"
+                Else
+                    relationship = "r:link='externalPicture'"
+                End If
+                Dim marker = $"<c:marker><c:symbol val='picture'/><c:size val='12'/><c:spPr><a:blipFill><a:blip xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships' {relationship}/>" &
+                    "<a:stretch><a:fillRect/></a:stretch></a:blipFill></c:spPr></c:marker>"
+                Dim series = $"<c:ser><c:idx val='0'/><c:order val='0'/>{marker}<c:xVal>{NumericFixturePoints({1, 2, 10})}</c:xVal><c:yVal>{NumericFixturePoints({4, 8, 5})}</c:yVal></c:ser>"
+                primary = $"<c:scatterChart><c:scatterStyle val='marker'/>{series}<c:axId val='1'/><c:axId val='2'/></c:scatterChart>"
+                axes = "<c:valAx><c:axId val='1'/><c:scaling/><c:axPos val='b'/><c:crossAx val='2'/></c:valAx>" &
+                       "<c:valAx><c:axId val='2'/><c:scaling/><c:axPos val='l'/><c:crossAx val='1'/></c:valAx>"
+            Case "pie-data-label", "line-data-label", "scatter-data-label"
+                Dim label = "<c:dLbl><c:idx val='0'/><c:layout><c:manualLayout><c:xMode val='edge'/><c:yMode val='edge'/>" &
+                    "<c:x val='0.1'/><c:y val='0.6'/></c:manualLayout></c:layout>" &
+                    "<c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Pinned</a:t></a:r></a:p></c:rich></c:tx><c:dLblPos val='bestFit'/></c:dLbl>"
+                Dim labels = $"<c:dLbls>{label}<c:dLblPos val='outEnd'/><c:showLeaderLines val='1'/>" &
+                    "<c:leaderLines><c:spPr><a:ln w='19050'><a:solidFill><a:srgbClr val='286496'/></a:solidFill></a:ln></c:spPr></c:leaderLines></c:dLbls>"
+                If group = "pie-data-label" Then
+                    primary = $"<c:pieChart>{first}{labels}</c:pieChart>"
+                    axes = ""
+                ElseIf group = "line-data-label" Then
+                    primary = $"<c:lineChart>{first}{labels}<c:axId val='1'/><c:axId val='2'/></c:lineChart>"
+                Else
+                    Dim series = $"<c:ser><c:idx val='0'/><c:order val='0'/><c:xVal>{NumericFixturePoints({1, 2, 10})}</c:xVal><c:yVal>{NumericFixturePoints({4, 8, 5})}</c:yVal></c:ser>"
+                    primary = $"<c:scatterChart><c:scatterStyle val='marker'/>{series}{labels}<c:axId val='1'/><c:axId val='2'/></c:scatterChart>"
+                    axes = "<c:valAx><c:axId val='1'/><c:scaling/><c:axPos val='b'/><c:crossAx val='2'/></c:valAx>" &
+                           "<c:valAx><c:axId val='2'/><c:scaling/><c:axPos val='l'/><c:crossAx val='1'/></c:valAx>"
+                End If
             Case "manual-inner-lengths", "manual-inner-edges", "manual-centered", "manual-offset", "manual-outer-lengths",
                  "manual-outer-default", "manual-invalid"
                 Dim relative = group = "manual-centered" OrElse group = "manual-offset"

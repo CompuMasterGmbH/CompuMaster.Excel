@@ -10,6 +10,7 @@ Namespace ExcelOps
         Private Shared ReadOnly ThemeSlots As String() = {"lt1", "dk1", "lt2", "dk2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"}
 
         Friend ReadOnly ReadReference As Func(Of String, String())
+        Friend ReadOnly ReadPicture As Func(Of String, String)
         Friend ReadOnly ChartSpace As XElement
         Friend ReadOnly Chart As XElement
         Friend ReadOnly Plot As XElement
@@ -20,8 +21,9 @@ Namespace ExcelOps
         Friend ReadOnly Categories As String()()
         Friend ReadOnly Count As Integer
 
-        Friend Sub New(chartSpace As XElement, palette As String(), readReference As Func(Of String, String()))
+        Friend Sub New(chartSpace As XElement, palette As String(), readReference As Func(Of String, String()), readPicture As Func(Of String, String))
             Me.ReadReference = readReference
+            Me.ReadPicture = readPicture
             Me.ChartSpace = chartSpace
             Me.Palette = palette
             Chart = Child(chartSpace, "chart")

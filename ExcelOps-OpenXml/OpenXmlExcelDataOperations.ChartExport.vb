@@ -98,7 +98,8 @@ Namespace ExcelOps
                     Dim svg As Byte()
                     Dim title As String
                     If classicPart IsNot Nothing Then
-                        Dim model = New OpenXmlChartModel(chartSpace, palette, Function(formula) ReadChartReference(formula, referenceSheet))
+                        Dim model = New OpenXmlChartModel(chartSpace, palette, Function(formula) ReadChartReference(formula, referenceSheet),
+                                                          Function(id) ReadEmbeddedChartPicture(classicPart, id))
                         svg = OpenXmlChartSvg.Render(model, name, rectangle.Width, rectangle.Height, If(font, "Calibri"), date1904)
                         title = model.Title
                     Else
@@ -115,6 +116,24 @@ Namespace ExcelOps
                 End Try
             Next
             Return result
+        End Function
+
+        Private Shared Function ReadEmbeddedChartPicture(chart As ChartPart, id As String) As String
+            Dim part As OpenXmlPart = Nothing
+            If Not chart.TryGetPartById(id, part) Then Return Nothing
+            Dim picture = TryCast(part, ImagePart)
+            If picture Is Nothing Then Return Nothing
+            Dim mediaType = picture.ContentType.ToLowerInvariant()
+            Select Case mediaType
+                Case "image/png", "image/jpeg", "image/gif", "image/webp"
+                    Using source = picture.GetStream(FileMode.Open, FileAccess.Read), output As New MemoryStream()
+                        source.CopyTo(output)
+                        If output.Length = 0 Then Return Nothing
+                        Return "data:" & mediaType & ";base64," & Convert.ToBase64String(output.GetBuffer(), 0, CInt(output.Length))
+                    End Using
+                Case Else
+                    Return Nothing
+            End Select
         End Function
 
         Friend Shared Function ApplyChartTint(color As String, tint As Double) As String
