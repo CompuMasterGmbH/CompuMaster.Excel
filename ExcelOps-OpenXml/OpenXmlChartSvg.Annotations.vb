@@ -60,7 +60,7 @@ Namespace ExcelOps
         Private Sub DrawTrendlines(series As SeriesData, samples As List(Of ChartSample), project As Func(Of Double, Double, (X As Double, Y As Double)))
             For Each trend In series.Xml.Elements(ChartNamespace + "trendline")
                 Dim kind = Value(trend, "trendlineType", "linear")
-                If kind <> "linear" AndAlso kind <> "exp" AndAlso kind <> "log" AndAlso kind <> "poly" AndAlso kind <> "power" AndAlso kind <> "movingAvg" Then Continue For
+                If kind <> "movingAvg" AndAlso Not IsRegressionTrend(kind) Then Continue For
                 Dim points As IEnumerable(Of (X As Double, Y As Double))
                 Dim fit As TrendRegression = Nothing
                 If kind = "movingAvg" Then
@@ -85,6 +85,10 @@ Namespace ExcelOps
                 If fit IsNot Nothing Then QueueTrendlineLabel(trend, kind, fit, samples)
             Next
         End Sub
+
+        Private Shared Function IsRegressionTrend(kind As String) As Boolean
+            Return kind = "linear" OrElse kind = "exp" OrElse kind = "log" OrElse kind = "poly" OrElse kind = "power"
+        End Function
 
         Private Shared Iterator Function MovingAverage(samples As List(Of ChartSample), period As Integer) As IEnumerable(Of (X As Double, Y As Double))
             Dim total = 0.0

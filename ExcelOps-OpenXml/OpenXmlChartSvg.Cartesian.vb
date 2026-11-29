@@ -409,6 +409,12 @@ Namespace ExcelOps
             Private ReadOnly _logBase As Double
             Friend ReadOnly Percent As Boolean
 
+            Friend ReadOnly Property MajorUnit As Double
+                Get
+                    Return _unit
+                End Get
+            End Property
+
             Friend Sub New(axis As XElement, bands As CartesianGroup(), dimension As Double, Optional tickSpacing As Double = 43,
                            Optional automaticFit As AutoValueAxisFit = AutoValueAxisFit.None, Optional horizontalFit As Boolean = False)
                 Me.New(axis, bands.SelectMany(Function(band) band.Upper).SelectMany(Function(series) series),
@@ -417,7 +423,7 @@ Namespace ExcelOps
 
             Friend Sub New(axis As XElement, values As IEnumerable(Of Double?), dimension As Double, Optional normalized As Boolean = False,
                            Optional tickSpacing As Double = 43, Optional automaticFit As AutoValueAxisFit = AutoValueAxisFit.None,
-                           Optional horizontalFit As Boolean = False)
+                           Optional horizontalFit As Boolean = False, Optional preferredMajorUnit As Double? = Nothing)
                 Dim scaling = Child(axis, "scaling")
                 _logBase = Number(Value(scaling, "logBase")).GetValueOrDefault()
                 If Child(scaling, "logBase") IsNot Nothing AndAlso (_logBase < 2 OrElse _logBase > 1000) Then
@@ -480,7 +486,8 @@ Namespace ExcelOps
                         maximum = minimum + Math.Max(1, Math.Abs(minimum) * 0.2)
                     End If
                 End If
-                _unit = If(_logBase > 0, 1, If(explicitUnit, If(automaticUnit, NiceUnit((maximum - minimum) / target))))
+                If preferredMajorUnit.HasValue AndAlso (maximum - minimum) / preferredMajorUnit.Value > 10 Then preferredMajorUnit = Nothing
+                _unit = If(_logBase > 0, 1, If(explicitUnit, If(preferredMajorUnit, If(automaticUnit, NiceUnit((maximum - minimum) / target)))))
                 If _unit <= 0 OrElse Double.IsInfinity(_unit) OrElse Double.IsNaN(_unit) Then Throw New NotSupportedException("The value axis scale exceeds the SVG renderer's numeric range.")
                 _minimum = If(explicitMin.HasValue OrElse Percent, minimum, Math.Floor(minimum / _unit) * _unit)
                 _maximum = If(explicitMax.HasValue OrElse Percent, maximum, Math.Ceiling(maximum / _unit) * _unit)

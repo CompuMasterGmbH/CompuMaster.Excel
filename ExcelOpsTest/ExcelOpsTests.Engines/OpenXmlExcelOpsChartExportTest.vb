@@ -118,13 +118,18 @@ Partial Public Class OpenXmlExcelOpsTest
         Next
     End Sub
 
-    <Test>
-    Public Sub OpenXmlChartExport_ReservesHeadroomOnAnAutomaticNumericXAxis()
-        Using workbook = ChartExportWorkbook("trend-label-scatter")
+    <TestCase("trend-label-scatter", 14, 2, 16)>
+    <TestCase("trend-label-scatter-forecast", 20, 5, 20)>
+    Public Sub OpenXmlChartExport_ReservesHeadroomForScatterDataAndForecasts(kind As String, maximumX As Integer, majorX As Integer, maximumY As Integer)
+        Using workbook = ChartExportWorkbook(kind)
             Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
-            Dim labels = svg.Elements(SvgNs + "text").Where(Function(node) CStr(node.Attribute("text-anchor")) = "middle" AndAlso
-                Integer.TryParse(node.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, Nothing)).Select(Function(node) node.Value)
-            Assert.That(labels, [Is].EqualTo({"0", "2", "4", "6", "8", "10", "12", "14"}))
+            Dim numeric = svg.Elements(SvgNs + "text").Where(Function(node)
+                Return Integer.TryParse(node.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, Nothing)
+            End Function).ToArray()
+            Dim xLabels = numeric.Where(Function(node) CStr(node.Attribute("text-anchor")) = "middle").Select(Function(node) node.Value)
+            Dim yLabels = numeric.Where(Function(node) CStr(node.Attribute("text-anchor")) = "end").Select(Function(node) node.Value)
+            Assert.That(xLabels, [Is].EqualTo(Enumerable.Range(0, maximumX \ majorX + 1).Select(Function(index) (index * majorX).ToString(CultureInfo.InvariantCulture))))
+            Assert.That(yLabels, [Is].EqualTo(Enumerable.Range(0, maximumY \ 2 + 1).Select(Function(index) (index * 2).ToString(CultureInfo.InvariantCulture))))
         End Using
     End Sub
 
@@ -850,17 +855,19 @@ Partial Public Class OpenXmlExcelOpsTest
             Case "line", "area"
                 primary = $"<c:{group}Chart><c:grouping val='standard'/>{first}{second}<c:axId val='1'/><c:axId val='2'/></c:{group}Chart>"
             Case "trend-label-linear", "trend-label-log", "trend-label-exp", "trend-label-poly", "trend-label-power",
-                 "trend-label-fixed", "trend-label-scatter"
+                 "trend-label-fixed", "trend-label-scatter", "trend-label-scatter-forecast"
                 legend = ""
                 Dim labelType = group.Substring("trend-label-".Length)
-                Dim trendType = If(labelType = "fixed" OrElse labelType = "scatter", "linear", labelType)
+                Dim scatter = labelType.StartsWith("scatter", StringComparison.Ordinal)
+                Dim trendType = If(labelType = "fixed" OrElse scatter, "linear", labelType)
                 Dim parameters = If(labelType = "fixed", "<c:intercept val='0'/>", If(labelType = "poly", "<c:order val='2'/>", ""))
+                If labelType = "scatter-forecast" Then parameters &= "<c:forward val='6'/>"
                 Dim layout = If(labelType = "linear", "<c:layout><c:manualLayout><c:xMode val='edge'/><c:yMode val='edge'/><c:x val='0.3'/><c:y val='0.2'/></c:manualLayout></c:layout>", "")
                 Dim format = If(labelType = "linear", "0.0000", "General")
                 Dim trend = $"<c:trendline><c:trendlineType val='{trendType}'/>{parameters}<c:dispRSqr val='1'/><c:dispEq val='1'/>" &
                     $"<c:trendlineLbl>{layout}<c:numFmt formatCode='{format}' sourceLinked='0'/></c:trendlineLbl></c:trendline>"
                 Dim values = {3, 6, 5, 9, 12, 13}
-                If labelType = "scatter" Then
+                If scatter Then
                     Dim series = $"<c:ser><c:idx val='0'/><c:order val='0'/>{trend}<c:xVal>{NumericFixturePoints({1, 3, 4, 7, 10, 12})}</c:xVal><c:yVal>{NumericFixturePoints(values)}</c:yVal></c:ser>"
                     primary = $"<c:scatterChart><c:scatterStyle val='marker'/>{series}<c:axId val='1'/><c:axId val='2'/></c:scatterChart>"
                     axes = "<c:valAx><c:axId val='1'/><c:scaling/><c:axPos val='b'/><c:crossAx val='2'/></c:valAx>" &

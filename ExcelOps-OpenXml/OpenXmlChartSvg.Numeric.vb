@@ -12,9 +12,59 @@ Namespace ExcelOps
                 Select(Function(index) If(series.Values(index).HasValue, NumericX(series, index), Nothing)))
             Dim yValues = group.Series.SelectMany(Function(series) series.Values.
                 Select(Function(value, index) If(NumericX(series, index).HasValue, value, Nothing)))
+            Dim forecast = NumericTrendExtent(group, xAxis, yAxis)
+            Dim valueMajorUnit As Double? = Nothing
+            If forecast.Count > 0 Then
+                ' Forecasts can broaden the value scale while Excel keeps the observed data's major unit.
+                valueMajorUnit = New AxisScale(yAxis, yValues, height, tickSpacing:=VerticalValueTickSpacing,
+                                               automaticFit:=AutoValueAxisFit.Numeric).MajorUnit
+                xValues = xValues.Concat(forecast.Select(Function(point) CType(point.X, Double?)))
+                Dim observed = yValues.Where(Function(value) value.HasValue).Select(Function(value) value.Value).ToArray()
+                Dim allY = observed.Concat(forecast.Select(Function(point) point.Y)).ToArray()
+                Dim observedMin = observed.Min()
+                Dim observedMax = observed.Max()
+                Dim lower = allY.Min()
+                Dim upper = allY.Max()
+                ' Include the fitted extrema in the value range and retain breathing room beyond them.
+                If lower >= 0 AndAlso upper > observedMax AndAlso upper - lower > upper / 6 Then
+                    allY = allY.Concat({0.0}).ToArray()
+                ElseIf upper <= 0 AndAlso lower < observedMin AndAlso upper - lower > -lower / 6 Then
+                    allY = allY.Concat({0.0}).ToArray()
+                End If
+                yValues = allY.Select(Function(value) CType(value, Double?))
+            End If
             Return (xAxis, New AxisScale(xAxis, xValues, width,
                                         automaticFit:=AutoValueAxisFit.Numeric, horizontalFit:=True),
-                    yAxis, New AxisScale(yAxis, yValues, height, tickSpacing:=VerticalValueTickSpacing, automaticFit:=AutoValueAxisFit.Numeric))
+                    yAxis, New AxisScale(yAxis, yValues, height, tickSpacing:=VerticalValueTickSpacing,
+                                        automaticFit:=AutoValueAxisFit.Numeric, preferredMajorUnit:=valueMajorUnit))
+        End Function
+
+        Private Shared Function NumericTrendExtent(group As Group, xAxis As XElement, yAxis As XElement) As List(Of (X As Double, Y As Double))
+            Dim result As New List(Of (X As Double, Y As Double))
+            Dim positiveX = Child(Child(xAxis, "scaling"), "logBase") IsNot Nothing
+            Dim positiveY = Child(Child(yAxis, "scaling"), "logBase") IsNot Nothing
+            For Each series In group.Series
+                If Child(series.Xml, "trendline") Is Nothing Then Continue For
+                Dim samples As New List(Of ChartSample)
+                For index = 0 To series.Values.Length - 1
+                    Dim x = NumericX(series, index)
+                    Dim y = series.Values(index)
+                    If Not x.HasValue OrElse Not y.HasValue OrElse (positiveX AndAlso x.Value <= 0) OrElse (positiveY AndAlso y.Value <= 0) Then Continue For
+                    samples.Add(New ChartSample(index, x.Value, y.Value, 0))
+                Next
+                For Each trend In series.Xml.Elements(ChartNamespace + "trendline")
+                    Dim kind = Value(trend, "trendlineType", "linear")
+                    If Not IsRegressionTrend(kind) Then Continue For
+                    Dim fit = FitRegression(samples, trend, kind)
+                    If fit Is Nothing Then Continue For
+                    For Each point In RegressionCurve(fit, trend, kind)
+                        If Double.IsNaN(point.X) OrElse Double.IsInfinity(point.X) OrElse Double.IsNaN(point.Y) OrElse Double.IsInfinity(point.Y) Then Continue For
+                        If (positiveX AndAlso point.X <= 0) OrElse (positiveY AndAlso point.Y <= 0) Then Continue For
+                        result.Add(point)
+                    Next
+                Next
+            Next
+            Return result
         End Function
 
         Private Shared Function NumericX(series As SeriesData, index As Integer) As Double?
