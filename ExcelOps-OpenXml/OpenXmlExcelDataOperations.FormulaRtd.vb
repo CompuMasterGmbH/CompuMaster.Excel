@@ -6,7 +6,6 @@ Namespace ExcelOps
 
     Partial Public Class OpenXmlExcelDataOperations
         Private _nativeRtd As OpenXmlNativeRtdClient
-        Private _nativeRtdCalculationPending As Integer
 
         Private Function ReadNativeRtd(progId As String, topics As String()) As ExcelFormulaValue
             If _nativeRtd Is Nothing Then _nativeRtd = New OpenXmlNativeRtdClient(AddressOf QueueNativeRtdCalculation)
@@ -14,26 +13,20 @@ Namespace ExcelOps
         End Function
 
         Private Sub QueueNativeRtdCalculation(source As OpenXmlNativeRtdClient)
-            If Interlocked.Exchange(_nativeRtdCalculationPending, 1) <> 0 Then Return
+            If Not source.TryQueueCalculation() Then Return
             ThreadPool.QueueUserWorkItem(
                 Sub(state)
-                    SyncLock WorkbookSaveLock
-                        Interlocked.Exchange(_nativeRtdCalculationPending, 0)
-                        If IsClosed OrElse source IsNot _nativeRtd OrElse Not UsesAutomaticValueCalculation() Then Return
-                        Try
+                    Try
+                        SyncLock WorkbookSaveLock
+                            source.BeginQueuedCalculation()
+                            If IsClosed OrElse source IsNot _nativeRtd OrElse Not UsesAutomaticValueCalculation() Then Return
                             Dim calculation As New FormulaCalculation(Me)
                             calculation.RecalculateAfterEdit()
-                        Catch ex As Exception
-                            Trace.TraceError("Open XML automatic RTD calculation failed: {0}", ex)
-                        End Try
-                    End SyncLock
+                        End SyncLock
+                    Catch ex As Exception
+                        Trace.TraceError("Open XML automatic RTD calculation failed: {0}", ex)
+                    End Try
                 End Sub)
-        End Sub
-
-        Private Sub CloseNativeRtd()
-            Dim client = _nativeRtd
-            _nativeRtd = Nothing
-            client?.Dispose()
         End Sub
 
         Private NotInheritable Partial Class FormulaCalculation

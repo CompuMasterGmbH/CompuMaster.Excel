@@ -133,7 +133,10 @@ Namespace ExcelOps
 
         ''' <summary>Gets or sets the clock used for date and time formulas.</summary>
         ''' <value>A provider of local wall-clock time, or Nothing to use the system clock.</value>
-        ''' <remarks>The Open XML engine samples the initiating workbook's clock once per calculation pass that uses it.</remarks>
+        ''' <remarks>
+        ''' The Open XML engine samples the initiating workbook's clock once per calculation pass that uses it.
+        ''' The clock must return synchronously without calling or waiting for workbook or formula session operations.
+        ''' </remarks>
         Public Property FormulaLocalClock As Func(Of DateTime)
 
         ''' <summary>Gets or sets the session used for application-registered formula functions.</summary>

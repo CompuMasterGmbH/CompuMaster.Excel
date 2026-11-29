@@ -26,7 +26,7 @@ Namespace ExcelOps
         ''' <exception cref="FormulaComplexityNotSupportedException">Immediate calculation cannot evaluate the formula.</exception>
         Public Sub WriteDynamicArrayFormula(sheetName As String, rowIndex As Integer, columnIndex As Integer, formula As String,
                                             immediatelyCalculateCellValue As Boolean)
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                 ValidateCoordinates(rowIndex, columnIndex)
                 Dim expression = If(formula, String.Empty).Trim()
                 If expression.StartsWith("=", StringComparison.Ordinal) Then expression = expression.Substring(1).Trim()
@@ -71,7 +71,7 @@ Namespace ExcelOps
                 ElseIf existingSpill IsNot Nothing Then
                     ClearSpillChildResults(GetSheetData(part).Descendants(Of Cell)(), {existingSpill})
                 End If
-            End SyncLock
+            End Using
         End Sub
 
         Private Shared Function NormalizeDynamicArrayFormula(expression As String) As String

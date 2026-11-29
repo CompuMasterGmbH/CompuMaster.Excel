@@ -19,25 +19,25 @@ Namespace ExcelOps
         ''' <remarks>Supports SVG from the Open XML renderer for supported chart types.</remarks>
         Public Overrides Function ExportWorksheetCharts(worksheetName As String, Optional options As ChartExportOptions = Nothing) As IReadOnlyList(Of RenderedChart)
             ValidateOpenXmlChartExport(options)
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                 Dim sheet = GetWorksheetPart(worksheetName)
                 Return RenderOpenXmlCharts(sheet.DrawingsPart, New ChartGrid(sheet), worksheetName).
                     Select(Function(item) item.Image).ToArray()
-            End SyncLock
+            End Using
         End Function
 
         ''' <inheritdoc/>
         ''' <remarks>Supports SVG from the Open XML renderer for supported chart types.</remarks>
         Public Overrides Function ExportChartSheet(chartSheetName As String, Optional options As ChartExportOptions = Nothing) As RenderedChart
             ValidateOpenXmlChartExport(options)
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                 Dim sheet = FindSheet(chartSheetName)
                 Dim part = TryCast(WorkbookPart.GetPartById(sheet.Id.Value), ChartsheetPart)
                 If part Is Nothing Then Throw New ArgumentException("The selected sheet is not a chart sheet.", NameOf(chartSheetName))
                 Dim charts = RenderOpenXmlCharts(part.DrawingsPart, Nothing, chartSheetName)
                 If charts.Count <> 1 Then Throw New NotSupportedException("A chart sheet must contain exactly one chart to be exported.")
                 Return charts(0).Image
-            End SyncLock
+            End Using
         End Function
 
         Private Shared Sub ValidateOpenXmlChartExport(options As ChartExportOptions)

@@ -1,4 +1,5 @@
-﻿Imports System.Globalization
+﻿Imports System.Threading
+Imports System.Globalization
 Imports System.IO
 Imports System.Text
 Imports System.Text.RegularExpressions
@@ -141,6 +142,59 @@ Partial Public Class OpenXmlExcelOpsTest
             Assert.That(workbook.ExportWorkbookToHtml(options).ToString(), Does.Not.Contain("<img"))
         End Using
     End Sub
+
+    <TestCase(False)>
+    <TestCase(True)>
+    Public Sub OpenXmlChartExport_UsesOneSnapshotWhileAnHtmlHookRuns(emptySheetHook As Boolean)
+        Dim timeout = TimeSpan.FromSeconds(10)
+        Using workbook = ChartExportWorkbook("clustered", withoutCache:=True),
+              hookEntered As New ManualResetEventSlim(), releaseHook As New ManualResetEventSlim()
+            workbook.AddSheet("Empty")
+            Dim options As New CoordinatedChartHtmlOptions With {
+                .ChartOutputMode = HtmlChartOutputMode.Embed, .RunOnEmptySheet = emptySheetHook,
+                .OnRender = Sub()
+                                hookEntered.Set()
+                                If Not releaseHook.Wait(timeout) Then Throw New TimeoutException("The export hook was not released.")
+                            End Sub
+            }
+            Dim exporter = Task.Run(Function() workbook.ExportWorkbookToHtml(options).ToString())
+            Try
+                Assert.That(hookEntered.Wait(timeout), [Is].True)
+                Dim edit = Task.Run(
+                    Sub()
+                        workbook.WriteCellValue("Data", 1, 1, 99)
+                        Assert.That(workbook.ExportWorksheetCharts("Data").Count, [Is].EqualTo(1))
+                        workbook.HideSheet("Data")
+                    End Sub)
+                Assert.That(edit.Wait(timeout), [Is].True, "Application HTML hooks must run outside the workbook monitor.")
+                edit.GetAwaiter().GetResult()
+            Finally
+                releaseHook.Set()
+            End Try
+            Assert.That(exporter.Wait(timeout), [Is].True)
+            Dim html = exporter.GetAwaiter().GetResult()
+            Assert.That(html, Does.Contain("data:image/svg+xml;base64,"))
+            Assert.That(html, Does.Not.Contain(">99</td>"))
+            Assert.That(workbook.IsHiddenSheet("Data"), [Is].True)
+        End Using
+    End Sub
+
+    Private NotInheritable Class CoordinatedChartHtmlOptions
+        Inherits HtmlWorkbookExportOptions
+
+        Friend OnRender As Action
+        Friend RunOnEmptySheet As Boolean
+
+        Public Overrides Function EffectiveHtmlDocumentHeaderAndBody() As String
+            If Not RunOnEmptySheet Then OnRender()
+            Return MyBase.EffectiveHtmlDocumentHeaderAndBody()
+        End Function
+
+        Public Overrides Function EffectiveHtmlForEmptySheet() As String
+            If RunOnEmptySheet Then OnRender()
+            Return MyBase.EffectiveHtmlForEmptySheet()
+        End Function
+    End Class
 
     <Test>
     Public Async Function OpenXmlChartExport_HtmlFilesUseRelativeLinks() As Task

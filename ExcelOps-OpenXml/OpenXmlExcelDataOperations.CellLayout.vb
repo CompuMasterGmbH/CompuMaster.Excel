@@ -9,14 +9,16 @@ Namespace ExcelOps
         ''' <inheritdoc/>
         ''' <remarks>Clears values, formulas and cell formatting on supported worksheets. A merge or formula group must be wholly inside the range.</remarks>
         Public Overrides Sub ClearCells(overrideSheetName As String, rangeFirstCell As ExcelCell, rangeLastCell As ExcelCell)
-            If rangeFirstCell Is Nothing Then Throw New ArgumentNullException(NameOf(rangeFirstCell))
-            If rangeLastCell Is Nothing Then Throw New ArgumentNullException(NameOf(rangeLastCell))
-            If Not String.Equals(rangeFirstCell.SheetName, rangeLastCell.SheetName, StringComparison.OrdinalIgnoreCase) Then
-                Throw New ArgumentException("The range addresses must belong to the same worksheet.", NameOf(rangeLastCell))
-            End If
-            Dim sheetName = If(String.IsNullOrEmpty(overrideSheetName), rangeFirstCell.SheetName, overrideSheetName)
-            Dim range = CellRectangle(sheetName, rangeFirstCell.RowIndex, rangeFirstCell.ColumnIndex, rangeLastCell.RowIndex, rangeLastCell.ColumnIndex)
-            ClearCellRectangle(sheetName, range)
+            Using LockWorkbookOperation()
+                If rangeFirstCell Is Nothing Then Throw New ArgumentNullException(NameOf(rangeFirstCell))
+                If rangeLastCell Is Nothing Then Throw New ArgumentNullException(NameOf(rangeLastCell))
+                If Not String.Equals(rangeFirstCell.SheetName, rangeLastCell.SheetName, StringComparison.OrdinalIgnoreCase) Then
+                    Throw New ArgumentException("The range addresses must belong to the same worksheet.", NameOf(rangeLastCell))
+                End If
+                Dim sheetName = If(String.IsNullOrEmpty(overrideSheetName), rangeFirstCell.SheetName, overrideSheetName)
+                Dim range = CellRectangle(sheetName, rangeFirstCell.RowIndex, rangeFirstCell.ColumnIndex, rangeLastCell.RowIndex, rangeLastCell.ColumnIndex)
+                ClearCellRectangle(sheetName, range)
+            End Using
         End Sub
 
         ''' <inheritdoc/>
@@ -26,7 +28,7 @@ Namespace ExcelOps
         End Sub
 
         Private Sub ClearCellRectangle(sheetName As String, range As ExcelRange)
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                 Dim part = GetWorksheetPart(sheetName)
                 ValidateCellLayoutEdit(part, range, "Clearing cells")
                 CheckFormulaGroups(part, sheetName, range, allowEntireGroup:=True)
@@ -67,7 +69,7 @@ Namespace ExcelOps
                     ClearInheritedCellStyles(part, range, rows, columns)
                 End If
                 FinishCellLayoutEdit(part)
-            End SyncLock
+            End Using
         End Sub
 
         ''' <inheritdoc/>
@@ -75,7 +77,7 @@ Namespace ExcelOps
         Public Overrides Sub MergeCells(sheetName As String, fromRowIndex As Integer, fromColumnIndex As Integer, toRowIndex As Integer, toColumnIndex As Integer)
             Dim range = CellRectangle(sheetName, fromRowIndex, fromColumnIndex, toRowIndex, toColumnIndex)
             If range.AddressStart.Address = range.AddressEnd.Address Then Return
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                 Dim part = GetWorksheetPart(sheetName)
                 ValidateCellLayoutEdit(part, range, "Merging cells")
                 CheckFormulaGroups(part, sheetName, range, allowEntireGroup:=False)
@@ -108,13 +110,13 @@ Namespace ExcelOps
                 UpdateMergeCount(merges)
                 UpdateDimension(part.Worksheet, sheetName, range.AddressEnd.RowIndex, range.AddressEnd.ColumnIndex)
                 FinishCellLayoutEdit(part)
-            End SyncLock
+            End Using
         End Sub
 
         ''' <inheritdoc/>
         Public Overrides Sub UnMergeCells(sheetName As String, rowIndex As Integer, columnIndex As Integer)
             ValidateCoordinates(rowIndex, columnIndex)
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                 Dim part = GetWorksheetPart(sheetName)
                 Dim merges = part.Worksheet.GetFirstChild(Of MergeCollection)()
                 Dim merged = merges?.Elements(Of MergeCell)().FirstOrDefault(
@@ -124,7 +126,7 @@ Namespace ExcelOps
                 merged.Remove()
                 UpdateMergeCount(merges)
                 _changedSheets.Add(part)
-            End SyncLock
+            End Using
         End Sub
 
         Private Sub ValidateCellLayoutEdit(part As WorksheetPart, range As ExcelRange, operation As String)

@@ -46,12 +46,7 @@ Namespace ExcelOps
         ''' <example>Pass <c>CultureInfo.GetCultureInfo("de-DE")</c> to evaluate <c>TRUE&amp;1.5</c> as <c>WAHR1,5</c>.</example>
         Public Sub New(file As String, mode As OpenMode, options As ExcelDataOperationsOptions, formulaEvaluationCulture As CultureInfo)
             Me.New(options, formulaEvaluationCulture)
-            Try
-                ExecuteOpenModeActions(If(String.IsNullOrEmpty(file), Nothing, Path.GetFullPath(file)), mode, LoadOptions)
-            Catch
-                Close()
-                Throw
-            End Try
+            InitializeWorkbook(Sub() ExecuteOpenModeActions(If(String.IsNullOrEmpty(file), Nothing, Path.GetFullPath(file)), mode, LoadOptions))
         End Sub
 
         ''' <summary>Opens an Open XML workbook or template from bytes.</summary>
@@ -65,12 +60,7 @@ Namespace ExcelOps
         ''' <param name="formulaEvaluationCulture">The workbook's evaluation culture, or <see langword="Nothing"/> to resolve it as described in <see cref="ExcelDataOperationsOptions.FormulaEvaluationCulture"/>.</param>
         Public Sub New(data As Byte(), options As ExcelDataOperationsOptions, formulaEvaluationCulture As CultureInfo)
             Me.New(options, formulaEvaluationCulture)
-            Try
-                LoadAndInitializeWorkbookFile(data, LoadOptions)
-            Catch
-                Close()
-                Throw
-            End Try
+            InitializeWorkbook(Sub() LoadAndInitializeWorkbookFile(data, LoadOptions))
         End Sub
 
         ''' <summary>Opens an Open XML workbook or template from a stream.</summary>
@@ -84,10 +74,18 @@ Namespace ExcelOps
         ''' <param name="formulaEvaluationCulture">The workbook's evaluation culture, or <see langword="Nothing"/> to resolve it as described in <see cref="ExcelDataOperationsOptions.FormulaEvaluationCulture"/>.</param>
         Public Sub New(data As Stream, options As ExcelDataOperationsOptions, formulaEvaluationCulture As CultureInfo)
             Me.New(options, formulaEvaluationCulture)
+            If data Is Nothing Then Throw New ArgumentNullException(NameOf(data))
+            Dim snapshot As New MemoryStream()
             Try
-                LoadAndInitializeWorkbookFile(data, LoadOptions)
+                ' Reading a caller-supplied stream can invoke application code.
+                data.CopyTo(snapshot)
+                InitializeWorkbook(
+                    Sub()
+                        OpenSnapshot(snapshot)
+                        PostLoadOrCreateWorkbook(LoadOptions)
+                    End Sub)
             Catch
-                Close()
+                snapshot.Dispose()
                 Throw
             End Try
         End Sub
@@ -112,6 +110,13 @@ Namespace ExcelOps
         Public Overrides ReadOnly Property EngineName As String
             Get
                 Return "Open XML SDK"
+            End Get
+        End Property
+
+        ''' <inheritdoc/>
+        Protected Overrides ReadOnly Property SerializeWorkbookOperations As Boolean
+            Get
+                Return True
             End Get
         End Property
 
@@ -230,7 +235,7 @@ Namespace ExcelOps
 
         Private ReadOnly Property WorkbookPart As WorkbookPart
             Get
-                If IsClosed Then Throw New InvalidOperationException("No workbook is open.")
+                If _document Is Nothing Then Throw New InvalidOperationException("No workbook is open.")
                 Return _document.WorkbookPart
             End Get
         End Property
@@ -246,42 +251,95 @@ Namespace ExcelOps
         ''' <inheritdoc/>
         Public Overrides ReadOnly Property IsClosed As Boolean
             Get
-                Return _document Is Nothing
+                Using LockWorkbookOperation()
+                    Return _document Is Nothing
+                End Using
             End Get
         End Property
 
+        Private Sub InitializeWorkbook(initialize As Action)
+            Dim retired As OpenXmlNativeRtdClient = Nothing
+            Try
+                Using LockWorkbookOperation()
+                    Try
+                        initialize()
+                    Catch
+                        CloseWorkbookCore(retired)
+                        Throw
+                    End Try
+                End Using
+            Finally
+                retired?.Dispose()
+            End Try
+        End Sub
+
         ''' <inheritdoc/>
         Public Overrides Sub Close()
-            SyncLock WorkbookSaveLock
+            Dim retired As OpenXmlNativeRtdClient = Nothing
+            Try
+                Using LockWorkbookOperation()
+                    CloseWorkbookCore(retired)
+                End Using
+            Finally
+                retired?.Dispose()
+            End Try
+        End Sub
+
+        ''' <inheritdoc/>
+        Protected Overrides Sub ReloadFromFileCore()
+            Dim retired As OpenXmlNativeRtdClient = Nothing
+            Dim failedReload As OpenXmlNativeRtdClient = Nothing
+            Try
+                Using LockWorkbookOperation()
+                    Dim inputPath = FilePath
+                    If String.IsNullOrEmpty(inputPath) Then Throw New ArgumentNullException(NameOf(inputPath))
+                    CloseWorkbookCore(retired)
+                    Try
+                        LoadAndInitializeWorkbookFile(inputPath, LoadOptions)
+                    Catch
+                        CloseWorkbookCore(failedReload)
+                        Throw
+                    End Try
+                End Using
+            Finally
                 Try
-                    _document?.Dispose()
+                    failedReload?.Dispose()
                 Finally
-                    If _formulaWorkbookName IsNot Nothing Then _formulaSession.DetachWorkbook(_formulaWorkbookName, Me)
-                    _formulaWorkbookName = Nothing
-                    _document = Nothing
-                    CloseNativeRtd()
-                    _source?.Dispose()
-                    _source = Nothing
-                    _changedSheets.Clear()
-                    _changedChartSheets.Clear()
-                    _changedTables.Clear()
-                    _changedCharts.Clear()
-                    _changedExtendedCharts.Clear()
-                    _changedDrawings.Clear()
-                    _formulaDependencies.Clear()
-                    _pendingCellEdits.Clear()
-                    _completeDependencyRevision = Nothing
-                    _formulaRanges.Clear()
-                    _authoredDynamicMetadata = Nothing
-                    _editedStyles = Nothing
-                    _workbookChanged = False
-                    _calculationChainInvalid = False
-                    _recalculateOnOpen = False
-                    _automaticCalculation = Nothing
-                    _openedFromFile = False
-                    _vbaProjectRemoved = False
+                    retired?.Dispose()
                 End Try
-            End SyncLock
+            End Try
+        End Sub
+
+        Private Sub CloseWorkbookCore(ByRef retired As OpenXmlNativeRtdClient)
+            retired = _nativeRtd
+            _nativeRtd = Nothing
+            Try
+                _document?.Dispose()
+            Finally
+                If _formulaWorkbookName IsNot Nothing Then _formulaSession.DetachWorkbook(_formulaWorkbookName, Me)
+                _formulaWorkbookName = Nothing
+                _document = Nothing
+                _source?.Dispose()
+                _source = Nothing
+                _changedSheets.Clear()
+                _changedChartSheets.Clear()
+                _changedTables.Clear()
+                _changedCharts.Clear()
+                _changedExtendedCharts.Clear()
+                _changedDrawings.Clear()
+                _formulaDependencies.Clear()
+                _pendingCellEdits.Clear()
+                _completeDependencyRevision = Nothing
+                _formulaRanges.Clear()
+                _authoredDynamicMetadata = Nothing
+                _editedStyles = Nothing
+                _workbookChanged = False
+                _calculationChainInvalid = False
+                _recalculateOnOpen = False
+                _automaticCalculation = Nothing
+                _openedFromFile = False
+                _vbaProjectRemoved = False
+            End Try
         End Sub
 
         ''' <inheritdoc/>
@@ -298,26 +356,28 @@ Namespace ExcelOps
         ''' <remarks>Controls the workbook calculation mode. Set CalculateOnCellEdit to opt in to in-process automatic calculation after value writes.</remarks>
         Public Overrides Property AutoCalculationEnabledWorkbookSetting As Boolean
             Get
-                Return If(_automaticCalculation, Not IsClosed AndAlso If(WorkbookPart.Workbook.CalculationProperties?.CalculationMode?.Value, CalculateModeValues.Auto) <> CalculateModeValues.Manual)
+                Using LockWorkbookOperation()
+                    Return If(_automaticCalculation, Not IsClosed AndAlso If(WorkbookPart.Workbook.CalculationProperties?.CalculationMode?.Value, CalculateModeValues.Auto) <> CalculateModeValues.Manual)
+                End Using
             End Get
             Set(value As Boolean)
-                SyncLock WorkbookSaveLock
+                Using LockWorkbookOperation()
                     ' The base constructor calls this setter before a package is open.
                     If IsClosed Then Return
                     If AutoCalculationEnabledWorkbookSetting <> value Then _completeDependencyRevision = Nothing
                     Dim originalMode = If(WorkbookPart.Workbook.CalculationProperties?.CalculationMode?.Value, CalculateModeValues.Auto)
                     _automaticCalculation = If(value = (originalMode <> CalculateModeValues.Manual), CType(Nothing, Boolean?), value)
-                End SyncLock
+                End Using
             End Set
         End Property
 
         ''' <summary>Requests a full recalculation when the saved workbook is opened in Excel.</summary>
         ''' <remarks>The request sets automatic workbook calculation and the full-calculation-on-load flag in subsequent saves. Use a save cache option to clear existing cached formula results.</remarks>
         Public Sub RequestRecalculationOnOpen()
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                 If IsClosed Then Throw New InvalidOperationException("No workbook is open.")
                 _recalculateOnOpen = True
-            End SyncLock
+            End Using
         End Sub
 
         ''' <inheritdoc/>
@@ -417,7 +477,7 @@ Namespace ExcelOps
         ''' <remarks>Includes unsaved changes, VBA and cached formula results. Use SaveAs to give the clone a file path.</remarks>
         ''' <exception cref="InvalidOperationException">The workbook is closed.</exception>
         Public Function Clone() As OpenXmlExcelDataOperations
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                 Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite,
                     Nothing, disableInitialCalculation:=True, disableAutoCalculation:=Nothing, disableCalculationEngine:=CalculationModuleDisabled) With {
                         .FormulaEvaluationCulture = LoadOptions.FormulaEvaluationCulture, .FormulaLocalClock = LoadOptions.FormulaLocalClock,
@@ -438,7 +498,7 @@ Namespace ExcelOps
                     snapshot.Dispose()
                     Throw
                 End Try
-            End SyncLock
+            End Using
         End Function
 
         Private Function CloneObject() As Object Implements ICloneable.Clone
@@ -582,18 +642,18 @@ Namespace ExcelOps
         ''' <inheritdoc/>
         Public Overrides ReadOnly Property HasVbaProject As Boolean
             Get
-                SyncLock WorkbookSaveLock
+                Using LockWorkbookOperation()
                     Return WorkbookPart.VbaProjectPart IsNot Nothing AndAlso Not _vbaProjectRemoved
-                End SyncLock
+                End Using
             End Get
         End Property
 
         ''' <inheritdoc/>
         ''' <remarks>The project is removed from the package on the next save.</remarks>
         Public Overrides Sub RemoveVbaProject()
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                 If HasVbaProject Then _vbaProjectRemoved = True
-            End SyncLock
+            End Using
         End Sub
 
     End Class

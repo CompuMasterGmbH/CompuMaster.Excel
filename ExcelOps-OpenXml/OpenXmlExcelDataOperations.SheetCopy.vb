@@ -11,16 +11,26 @@ Namespace ExcelOps
     Partial Public Class OpenXmlExcelDataOperations
 
         ''' <inheritdoc/>
-        Protected Overrides Function TransferSheetsCore(sheetNames As IReadOnlyList(Of String), targetWorkbook As ExcelDataOperationsBase,
-                                                        targetSheetIndex As Integer, move As Boolean,
-                                                        formulaMode As CopyWorksheetFormulaMode) As IReadOnlyList(Of String)
+        Protected Overrides Function ExecuteSheetTransferOperation(Of T)(targetWorkbook As ExcelDataOperationsBase,
+                                                                          move As Boolean, operation As Func(Of T)) As T
             Dim destination = TryCast(targetWorkbook, OpenXmlExcelDataOperations)
             If destination Is Nothing Then Throw UnsupportedOperation("Transferring sheets between different engines")
             SyncLock WorkbookSessionLock
-                Dim books = If(move AndAlso WorkbookSession IsNot Nothing AndAlso WorkbookSession Is destination.WorkbookSession,
-                               WorkbookSession.Snapshot(), {Me, destination})
-                Return WithLockedWorkbooks(books, Function() TransferSheetsCore(sheetNames, destination, targetSheetIndex, move, formulaMode, books))
+                Return WithLockedWorkbooks(WorkbooksForTransfer(destination, move), operation)
             End SyncLock
+        End Function
+
+        Private Function WorkbooksForTransfer(destination As OpenXmlExcelDataOperations, move As Boolean) As OpenXmlExcelDataOperations()
+            Return If(move AndAlso WorkbookSession IsNot Nothing AndAlso WorkbookSession Is destination.WorkbookSession,
+                      WorkbookSession.Snapshot(), {Me, destination})
+        End Function
+
+        ''' <inheritdoc/>
+        Protected Overrides Function TransferSheetsCore(sheetNames As IReadOnlyList(Of String), targetWorkbook As ExcelDataOperationsBase,
+                                                        targetSheetIndex As Integer, move As Boolean,
+                                                        formulaMode As CopyWorksheetFormulaMode) As IReadOnlyList(Of String)
+            Dim destination = DirectCast(targetWorkbook, OpenXmlExcelDataOperations)
+            Return TransferSheetsCore(sheetNames, destination, targetSheetIndex, move, formulaMode, WorkbooksForTransfer(destination, move))
         End Function
 
         Private Overloads Function TransferSheetsCore(sheetNames As IReadOnlyList(Of String), destination As OpenXmlExcelDataOperations,
@@ -426,9 +436,8 @@ Namespace ExcelOps
             Return book
         End Function
 
-        Private Sub InstallTransferSnapshot(snapshot As MemoryStream, document As SpreadsheetDocument)
-            _document.Dispose()
-            _source.Dispose()
+        Private Function InstallTransferSnapshot(snapshot As MemoryStream, document As SpreadsheetDocument) As (Source As MemoryStream, Document As SpreadsheetDocument)
+            Dim retired = (_source, _document)
             _source = snapshot
             _document = document
             _changedSheets.Clear()
@@ -443,7 +452,8 @@ Namespace ExcelOps
             _editedStyles = Nothing
             _calculationChainInvalid = False
             RecalculationRequired = True
-        End Sub
+            Return retired
+        End Function
 
     End Class
 

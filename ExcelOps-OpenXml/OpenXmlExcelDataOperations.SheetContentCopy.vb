@@ -19,6 +19,7 @@ Namespace ExcelOps
             If destination Is Nothing Then Throw UnsupportedOperation("Copying worksheet content between different engines")
             If destination Is Me Then Throw New ArgumentException("The destination must be a different workbook.", NameOf(targetWorkbook))
             ValidateNewWorksheetName(targetSheetName, NameOf(targetSheetName))
+            WorkbookApplicationCallback.ThrowIfActive()
             SyncLock WorkbookSessionLock
                 Return WithLockedWorkbooks({Me, destination},
                     Function()

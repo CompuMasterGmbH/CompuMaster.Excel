@@ -9,7 +9,7 @@ Namespace ExcelOps
         ''' <remarks>Inserts an empty worksheet and selects it in the first workbook view.</remarks>
         Public Overrides Sub AddSheet(sheetName As String, beforeSheetName As String)
             ValidateNewWorksheetName(sheetName, NameOf(sheetName))
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                 ValidateSheetLifecycle()
                 Dim sheets = WorkbookSheets()
                 If sheets.Any(Function(sheet) String.Equals(sheet.Name.Value, sheetName, StringComparison.OrdinalIgnoreCase)) Then
@@ -30,13 +30,13 @@ Namespace ExcelOps
                     changes.Apply()
                 End Using
                 SelectSheet(sheetName)
-            End SyncLock
+            End Using
         End Sub
 
         ''' <inheritdoc/>
         ''' <remarks>Rewrites supported references to the removed sheet. The remaining workbook must satisfy the Open XML sheet transfer limitations.</remarks>
         Public Overrides Sub RemoveSheet(sheetName As String)
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                 ValidateSheetLifecycle()
                 Dim sheet = FindSheet(sheetName)
                 ValidateMoveWorkbook()
@@ -61,7 +61,7 @@ Namespace ExcelOps
                         SetTabSelected(remaining, 0UI, remaining Is selected)
                     Next
                 End If
-            End SyncLock
+            End Using
         End Sub
 
         Private Sub ValidateSheetLifecycle()
