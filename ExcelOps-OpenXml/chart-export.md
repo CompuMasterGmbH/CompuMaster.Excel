@@ -112,7 +112,17 @@ Built-in and custom value-axis display units apply to tick labels. For example, 
 
 A doughnut chart can share its saved plot rectangle with a scatter group that uses hidden value axes. For example, the scatter series can draw a needle over a doughnut gauge using fixed X and Y bounds. Other combinations of circular and numeric chart groups remain unsupported.
 
-Open XML uses saved chart data when available. For example, a series with a saved `numCache` renders the values in that cache even after a source cell is edited. For a classic chart, a missing cache can read a direct single-row or single-column local A1 reference from the workbook. Formula cells require saved or available cell results. Linked workbooks, dynamic source expressions and valid uncached multi-level references require Excel to refresh the chart data and save the file first. If an uncached multi-level category reference is saved as `#REF!`, the renderer keeps the values and leaves the category labels blank, as Excel does.
+Open XML uses saved chart data by default. For example, a series with a saved `numCache` renders the values in that cache after a source cell is edited. A missing classic cache can read a direct single-row or single-column A1 reference within the workbook.
+
+To render from the open workbook after an edit, recalculate its formulas and select `UseCurrentWorksheetValues`. The same option applies to SVG, raster encoding and HTML. It leaves the saved chart data intact.
+
+```csharp
+workbook.RecalculateAll();
+var rendering = new ChartExportOptions { UseCurrentWorksheetValues = true };
+var charts = workbook.ExportWorksheetCharts("Results", rendering);
+```
+
+Classic linked data supports local A1 references. ChartEx dimensions additionally support local ranges resolved through static names. Literal points remain available in either mode. Missing calculated cell values raise `MissingCalculatedCellValueException`. External links, dynamic references and classic multi-level categories cannot be refreshed by this option. For those sources, update and save the chart caches in Excel and use the default export.
 
 The SVG layout uses a saved chart title or the single series name when the workbook explicitly enables an automatic chart title. It honors the title's overlay setting and saved basic title typography. The common Excel style 2 uses a bold title with the workbook's dark theme text color. [Microsoft chart title behavior](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/a87b8094-484e-49fd-bdf7-ae3ed95e9572)
 

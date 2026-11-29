@@ -102,6 +102,7 @@ Namespace ExcelOps
                         Using reader = XmlReader.Create(New StringReader(If(classicPart?.ChartSpace?.OuterXml, extendedPart?.ChartSpace?.OuterXml)), ChartXmlSettings())
                             chartSpace = XElement.Load(reader)
                         End Using
+                        If If(options?.UseCurrentWorksheetValues, False) Then IgnoreSavedChartReferences(chartSpace, classicPart IsNot Nothing)
                         If palette Is Nothing Then palette = GetThemePalette()
                         Dim referenceSheet = If(grid Is Nothing, Nothing, sheetName)
                         Dim svg As Byte()
@@ -145,6 +146,29 @@ Namespace ExcelOps
                     Return Nothing
             End Select
         End Function
+        Private Shared Sub IgnoreSavedChartReferences(chartSpace As XElement, classic As Boolean)
+            ' Apply the preference only to linked data in the detached rendering model.
+            If classic Then
+                Dim chart = OpenXmlChartModel.ChartNamespace
+                If chartSpace.Descendants(chart + "multiLvlStrRef").Any() Then
+                    Throw New NotSupportedException("Reading current worksheet values for classic multi-level chart categories is not supported.")
+                End If
+                For Each reference In chartSpace.Descendants().Where(
+                    Function(item) (item.Name = chart + "numRef" OrElse item.Name = chart + "strRef") AndAlso
+                        Not String.IsNullOrWhiteSpace(item.Element(chart + "f")?.Value))
+                    For Each cache In reference.Elements().Where(Function(item) item.Name = chart + "numCache" OrElse item.Name = chart + "strCache")
+                        cache.AddAnnotation(OpenXmlChartModel.PreferLinkedValues.Instance)
+                    Next
+                Next
+            Else
+                Dim chart = OpenXmlExtendedChart.ChartExNamespace
+                For Each dimension In chartSpace.Descendants().Where(
+                    Function(item) (item.Name = chart + "numDim" OrElse item.Name = chart + "strDim") AndAlso
+                        Not String.IsNullOrWhiteSpace(item.Element(chart + "f")?.Value))
+                    dimension.Elements(chart + "level").Remove()
+                Next
+            End If
+        End Sub
 
         Friend Shared Function ApplyChartTint(color As String, tint As Double) As String
             Return ApplyTint(color, Math.Min(1, Math.Max(-1, tint)))

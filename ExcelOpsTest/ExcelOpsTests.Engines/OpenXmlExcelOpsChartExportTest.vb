@@ -660,6 +660,48 @@ Partial Public Class OpenXmlExcelOpsTest
     End Sub
 
     <Test>
+    Public Sub OpenXmlChartExport_UsesEditedAndRecalculatedWorksheetValuesOnRequest()
+        Using workbook = ChartExportWorkbook("clustered", linkedCache:=True)
+            Dim options As New ChartExportOptions With {.UseCurrentWorksheetValues = True}
+            Dim saved = workbook.ExportWorksheetCharts("Data").Single().ToArray()
+            workbook.WriteCellValue("Data", 3, 0, 40)
+            workbook.WriteCellFormula("Data", 0, 0, "A4*2", immediatelyCalculateCellValue:=False)
+            workbook.WriteCellValue("Data", 0, 1, "Updated label")
+            Assert.Throws(Of MissingCalculatedCellValueException)(Sub() workbook.ExportWorksheetCharts("Data", options))
+            workbook.RecalculateAll()
+            Assert.That(workbook.LookupCellValue(Of Double)("Data", 0, 0, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(80))
+
+            Dim current = workbook.ExportWorksheetCharts("Data", options).Single().ToArray()
+            Dim savedSvg = XElement.Parse(Encoding.UTF8.GetString(saved))
+            Dim currentSvg = XElement.Parse(Encoding.UTF8.GetString(current))
+            Assert.That(currentSvg.Descendants(SvgNs + "text").Select(Function(item) item.Value), Does.Contain("Updated label"))
+            Dim savedBars = ChartBarHeights(savedSvg)
+            Dim currentBars = ChartBarHeights(currentSvg)
+            Assert.That(savedBars(0), [Is].LessThan(savedBars(2)))
+            Assert.That(currentBars(0), [Is].GreaterThan(currentBars(2)))
+            Assert.That(workbook.ExportWorksheetCharts("Data").Single().ToArray(), [Is].EqualTo(saved))
+
+            Dim sheetSvg = Encoding.UTF8.GetString(workbook.ExportChartSheet("Chart tab", options).ToArray())
+            Assert.That(sheetSvg, Does.Contain("Updated label"))
+            Dim htmlOptions As New HtmlSheetExportOptions With {.ChartOutputMode = HtmlChartOutputMode.Embed, .ChartRendering = options}
+            Assert.That(workbook.ExportSheetToHtml("Data", htmlOptions).ToString(), Does.Contain(Convert.ToBase64String(current)))
+
+            options.Format = "png"
+            options.RasterEncoder = New SkiaChartRasterEncoder()
+            Dim png = workbook.ExportWorksheetCharts("Data", options).Single()
+            Assert.That(png.MediaType, [Is].EqualTo("image/png"))
+            Using bitmap = SkiaSharp.SKBitmap.Decode(png.ToArray())
+                Assert.That((bitmap.Width, bitmap.Height), [Is].EqualTo((480, 320)))
+            End Using
+        End Using
+    End Sub
+
+    Private Shared Function ChartBarHeights(svg As XElement) As Double()
+        Return svg.Descendants(SvgNs + "g").Single(Function(node) node.Attribute("clip-path") IsNot Nothing).
+            Elements(SvgNs + "rect").Select(Function(mark) CDbl(mark.Attribute("height"))).ToArray()
+    End Function
+
+    <Test>
     Public Sub OpenXmlChartExport_HtmlOptInRendersWorksheetAndChartSheet()
         Using workbook = ChartExportWorkbook("clustered")
             Dim image = workbook.ExportChartSheet("Chart tab")
@@ -858,7 +900,8 @@ Partial Public Class OpenXmlExcelOpsTest
                                                 Optional heightPixels As Integer = 320,
                                                 Optional collapsedCompanion As Boolean = False,
                                                 Optional defaultRowsHidden As Boolean = False,
-                                                Optional groupedDrawing As Boolean = False) As OpenXmlExcelDataOperations
+                                                Optional groupedDrawing As Boolean = False,
+                                                Optional linkedCache As Boolean = False) As OpenXmlExcelDataOperations
         Using output As New MemoryStream()
             Using document = SpreadsheetDocument.Create(output, SpreadsheetDocumentType.Workbook)
                 Dim book = document.AddWorkbookPart()
@@ -881,6 +924,14 @@ Partial Public Class OpenXmlExcelOpsTest
                     New Row(ValueCell("A1", 5)) With {.RowIndex = 1UI},
                     New Row(ValueCell("A2", -2)) With {.RowIndex = 2UI},
                     New Row(ValueCell("A3", 9)) With {.RowIndex = 3UI, .Hidden = collapsedCompanion})
+
+                If linkedCache Then
+                    For index = 0 To 2
+                        data.Elements(Of Row)().ElementAt(index).Append(New Cell(
+                            New InlineString(New Text({"North & West", "Center", "South"}(index)))) With {
+                                .CellReference = "B" & (index + 1).ToString(CultureInfo.InvariantCulture), .DataType = CellValues.InlineString})
+                    Next
+                End If
                 area.Worksheet = New Worksheet(data, New Drawing() With {.Id = area.GetIdOfPart(areaDrawing)})
                 If defaultRowsHidden Then area.Worksheet.PrependChild(New SheetFormatProperties With {.DefaultRowHeight = 15, .ZeroHeight = True})
                 tab.Chartsheet = New Chartsheet(New Drawing() With {.Id = tab.GetIdOfPart(tabDrawing)})
@@ -888,16 +939,17 @@ Partial Public Class OpenXmlExcelOpsTest
                     New Sheet() With {.Name = "Data", .Id = book.GetIdOfPart(area), .SheetId = 1UI},
                     New Sheet() With {.Name = "Chart tab", .Id = book.GetIdOfPart(tab), .SheetId = 2UI}))
                 AddChartFixturePart(areaDrawing, group, (widthPixels * 9525L).ToString(CultureInfo.InvariantCulture),
-                                    (heightPixels * 9525L).ToString(CultureInfo.InvariantCulture), withoutCache, anchorKind, collapsedCompanion, groupedDrawing)
-                AddChartFixturePart(tabDrawing, group, "5486400", "3657600", withoutCache, "absoluteAnchor")
+                                    (heightPixels * 9525L).ToString(CultureInfo.InvariantCulture), withoutCache, anchorKind, collapsedCompanion, groupedDrawing, linkedCache)
+                AddChartFixturePart(tabDrawing, group, "5486400", "3657600", withoutCache, "absoluteAnchor", linkedCache:=linkedCache)
             End Using
-            Return New OpenXmlExcelDataOperations(output.ToArray(), New ExcelDataOperationsOptions(WriteProtectionMode.ReadOnly) With {.DisableInitialCalculation = True})
+            Return New OpenXmlExcelDataOperations(output.ToArray(), New ExcelDataOperationsOptions(WriteProtectionMode.ReadOnly) With {
+                                                  .DisableInitialCalculation = True, .DisableCalculationEngine = Not linkedCache})
         End Using
     End Function
 
     Private Shared Sub AddChartFixturePart(drawing As DrawingsPart, group As String, width As String, height As String,
                                            withoutCache As Boolean, anchorKind As String, Optional collapsedCompanion As Boolean = False,
-                                           Optional groupedDrawing As Boolean = False)
+                                           Optional groupedDrawing As Boolean = False, Optional linkedCache As Boolean = False)
         Dim chart = drawing.AddNewPart(Of ChartPart)()
         Dim chartRelation = drawing.GetIdOfPart(chart)
         Dim extent = $"<xdr:ext cx='{width}' cy='{height}'/>"
@@ -938,7 +990,7 @@ Partial Public Class OpenXmlExcelOpsTest
         Dim primary As String
         Dim secondary As String = Nothing
         Dim axes = FixtureAxes(1, 2, If(group = "bar", "b", "l"), If(group = "bar", "l", "b"))
-        Dim first = FixtureSeries("First", 0, {5, -2, 9}, withoutCache)
+        Dim first = FixtureSeries("First", 0, {5, -2, 9}, withoutCache, linkedCache)
         Dim second = FixtureSeries("Second", 1, {3, -3, 20})
         Dim plotLayout = ""
         Dim chartStyle = ""
@@ -1277,10 +1329,15 @@ Partial Public Class OpenXmlExcelOpsTest
             $"<xdr:grpSpPr><a:xfrm>{transform}</a:xfrm></xdr:grpSpPr>{children}</xdr:grpSp>"
     End Function
 
-    Private Shared Function FixtureSeries(name As String, index As Integer, values As Integer(), Optional withoutCache As Boolean = False) As String
+    Private Shared Function FixtureSeries(name As String, index As Integer, values As Integer(), Optional withoutCache As Boolean = False,
+                                          Optional linkedCache As Boolean = False) As String
         Dim seriesValues = If(withoutCache, "<c:numRef><c:f>Data!$A$1:$A$3</c:f></c:numRef>", NumericFixturePoints(values))
         Dim categories = "<c:strLit><c:ptCount val='3'/><c:pt idx='0'><c:v>North &amp; West</c:v></c:pt>" &
             "<c:pt idx='1'><c:v>Center</c:v></c:pt><c:pt idx='2'><c:v>South</c:v></c:pt></c:strLit>"
+        If linkedCache Then
+            seriesValues = "<c:numRef><c:f>Data!$A$1:$A$3</c:f>" & seriesValues.Replace("numLit", "numCache") & "</c:numRef>"
+            categories = "<c:strRef><c:f>Data!$B$1:$B$3</c:f>" & categories.Replace("strLit", "strCache") & "</c:strRef>"
+        End If
         Return $"<c:ser><c:idx val='{index}'/><c:order val='{index}'/><c:tx><c:v>{name}</c:v></c:tx><c:cat>{categories}</c:cat><c:val>{seriesValues}</c:val></c:ser>"
     End Function
 

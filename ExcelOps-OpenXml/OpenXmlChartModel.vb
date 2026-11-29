@@ -7,6 +7,11 @@ Namespace ExcelOps
     Friend NotInheritable Class OpenXmlChartModel
         Friend Shared ReadOnly ChartNamespace As XNamespace = "http://schemas.openxmlformats.org/drawingml/2006/chart"
         Friend Shared ReadOnly Art As XNamespace = "http://schemas.openxmlformats.org/drawingml/2006/main"
+        Friend NotInheritable Class PreferLinkedValues
+            Friend Shared ReadOnly Instance As New PreferLinkedValues()
+            Private Sub New()
+            End Sub
+        End Class
         Private Shared ReadOnly ThemeSlots As String() = {"lt1", "dk1", "lt2", "dk2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"}
 
         Friend ReadOnly ReadReference As Func(Of String, String())
@@ -193,7 +198,9 @@ Namespace ExcelOps
                 Dim reference = Child(data, tag & "Ref")
                 If reference IsNot Nothing Then
                     Dim cache = Child(reference, tag & "Cache")
-                    If cache IsNot Nothing Then Return ReadPoints(cache, ReadPointCount(cache))
+                    If cache IsNot Nothing AndAlso cache.Annotation(Of PreferLinkedValues)() Is Nothing Then
+                        Return ReadPoints(cache, ReadPointCount(cache))
+                    End If
                     Dim formula = Child(reference, "f")?.Value
                     If Not String.IsNullOrEmpty(formula) Then Return readReference(formula)
                 End If
