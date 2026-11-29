@@ -103,6 +103,7 @@ Namespace ExcelOps
             Dim transformX As Func(Of Double, Double) = Function(x) If(logX, Math.Log(x), x)
             Dim xMin = transformX(left)
             Dim xSpan = transformX(right) - xMin
+            If xSpan <= 0 OrElse Double.IsInfinity(xSpan) Then Return
             Dim xData = points.Select(Function(sample) (transformX(sample.X) - xMin) / xSpan).ToArray()
             Dim yData = points.Select(Function(sample) If(logY, Math.Log(sample.Y), sample.Y)).ToArray()
             Dim degree = If(kind = "poly", Math.Max(2, Math.Min(6, IntValue(trend, "order", 2))), 1)
