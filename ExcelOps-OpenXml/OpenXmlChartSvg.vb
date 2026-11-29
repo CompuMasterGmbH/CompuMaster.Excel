@@ -30,6 +30,7 @@ Namespace ExcelOps
         Private ReadOnly _dateScale As DateCategoryScale
         Private Const AxisFontSize As Double = 40.0 / 3
         Private Const VerticalValueTickSpacing As Double = 32
+        Private Const AutomaticVerticalTickSpacing As Double = 25
         Private Const HorizontalValueTickSpacing As Double = 60
         Private Const LegendRowHeight As Double = 23.0
 
@@ -118,6 +119,7 @@ Namespace ExcelOps
             DrawTitle()
             DrawLegend()
             DrawGradientDefinitions()
+            DrawPatternDefinitions()
             _writer.WriteEndElement()
         End Sub
 
@@ -149,7 +151,7 @@ Namespace ExcelOps
                 For Each band In _cartesianBands.GroupBy(Function(item) _chart.Axis(item.Group, "valAx"))
                     Dim axis = band.Key
                     Dim scale = New AxisScale(axis, band.ToArray(), If(horizontal, right - left, bottom - top),
-                                              If(horizontal, HorizontalValueTickSpacing, VerticalValueTickSpacing))
+                                              If(horizontal, HorizontalValueTickSpacing, VerticalValueTickSpacing), AutoValueAxisFit.Category)
                     ReserveValueAxisMargins(axis, scale, horizontal, left, right, top, bottom)
                 Next
                 If Not Enabled(categoryAxis, "delete") AndAlso Value(categoryAxis, "tickLblPos") <> "none" AndAlso _chart.Count > 0 Then

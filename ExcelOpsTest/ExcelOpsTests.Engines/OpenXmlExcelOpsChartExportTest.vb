@@ -118,6 +118,19 @@ Partial Public Class OpenXmlExcelOpsTest
         Next
     End Sub
 
+    <TestCase("auto-fit-column-tight", "9,9.5,10,10.5,11,11.5,12,12.5")>
+    <TestCase("auto-fit-scatter-tight", "9.5,10,10.5,11,11.5,12,12.5")>
+    <TestCase("auto-fit-line-negative", "-12.5,-12,-11.5,-11,-10.5,-10,-9.5,-9")>
+    <TestCase("auto-fit-column-broad", "0,5,10,15,20,25,30,35,40,45")>
+    <TestCase("auto-fit-column-mixed", "-6,-4,-2,0,2,4,6,8,10,12")>
+    Public Sub OpenXmlChartExport_FitsAutomaticLinearBoundsToTheData(kind As String, expected As String)
+        Using workbook = ChartExportWorkbook(kind)
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+            Dim ticks = svg.Elements(SvgNs + "text").Where(Function(node) CStr(node.Attribute("text-anchor")) = "end").Select(Function(node) node.Value)
+            Assert.That(ticks, [Is].EqualTo(expected.Split(","c)))
+        End Using
+    End Sub
+
     <Test>
     Public Sub OpenXmlChartExport_UsesAnExplicitValueAxisCrossing()
         Using workbook = ChartExportWorkbook("crossing")
@@ -335,6 +348,48 @@ Partial Public Class OpenXmlExcelOpsTest
             Dim stops = gradient.Elements(SvgNs + "stop").ToArray()
             Assert.That(stops.Select(Function(node) CStr(node.Attribute("stop-color"))), [Is].EqualTo({"#F00020", "#2070E0"}))
             Assert.That(stops.Select(Function(node) CStr(node.Attribute("stop-opacity"))), [Is].EqualTo({"1", "0.5"}))
+        End Using
+    End Sub
+
+    <TestCase("column-pattern-pct50", 8, 32)>
+    <TestCase("column-pattern-smGrid", 4, 7)>
+    <TestCase("column-pattern-dnDiag", 8, 8)>
+    <TestCase("column-pattern-horzBrick", 8, 22)>
+    Public Sub OpenXmlChartExport_UsesDrawingMlPatternColorsAndTiles(kind As String, tileWidth As Integer, coveredPixels As Integer)
+        Using workbook = ChartExportWorkbook(kind)
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+            Dim pattern = svg.Descendants(SvgNs + "pattern").Single()
+            Assert.That(CInt(pattern.Attribute("width")), [Is].EqualTo(tileWidth))
+            Assert.That(CStr(pattern.Attribute("patternUnits")), [Is].EqualTo("userSpaceOnUse"))
+            Assert.That(CStr(pattern.Element(SvgNs + "rect").Attribute("fill")), [Is].EqualTo("#0000FF"))
+            Dim foreground = pattern.Element(SvgNs + "path")
+            Assert.That(CStr(foreground.Attribute("fill")), [Is].EqualTo("#FF0000"))
+            Assert.That(CStr(foreground.Attribute("d")).Count(Function(symbol) symbol = "M"c), [Is].EqualTo(coveredPixels))
+            Assert.That(svg.Descendants(SvgNs + "rect").Any(Function(rect) CStr(rect.Attribute("fill")) = $"url(#{CStr(pattern.Attribute("id"))})"), [Is].True)
+        End Using
+    End Sub
+
+    <TestCase("column-gradient-rect")>
+    <TestCase("column-gradient-circle")>
+    Public Sub OpenXmlChartExport_PathGradientsKeepTheFocalColorInRasterOutput(kind As String)
+        Using workbook = ChartExportWorkbook(kind)
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+            Dim paint = svg.Descendants().Single(Function(node) CStr(node.Attribute("id")) = "chart-gradient-1")
+            If kind = "column-gradient-rect" Then
+                Assert.That(paint.Name, [Is].EqualTo(SvgNs + "pattern"))
+                Assert.That(paint.Elements(SvgNs + "path").Count(), [Is].EqualTo(4))
+            Else
+                Assert.That(paint.Name, [Is].EqualTo(SvgNs + "radialGradient"))
+                Assert.That(CStr(paint.Attribute("cx")), [Is].EqualTo("0.5"))
+            End If
+            Dim bar = svg.Descendants(SvgNs + "rect").First(Function(node) CStr(node.Attribute("fill")) = "url(#chart-gradient-1)")
+            Dim x = CInt(CDbl(bar.Attribute("x")) + CDbl(bar.Attribute("width")) / 2)
+            Dim y = CInt(CDbl(bar.Attribute("y")) + CDbl(bar.Attribute("height")) / 2)
+            Dim options As New ChartExportOptions With {.Format = "png", .RasterEncoder = New SkiaChartRasterEncoder()}
+            Using stream = workbook.ExportWorksheetCharts("Data", options).Single().OpenRead(), bitmap = SkiaSharp.SKBitmap.Decode(stream)
+                Dim center = bitmap.GetPixel(x, y)
+                Assert.That(center.Red, [Is].GreaterThan(CInt(center.Blue) + 30))
+            End Using
         End Using
     End Sub
 
@@ -598,20 +653,28 @@ Partial Public Class OpenXmlExcelOpsTest
                     legend = "<c:legend><c:legendPos val='r'/><c:layout><c:manualLayout><c:xMode val='edge'/><c:yMode val='edge'/>" &
                         "<c:x val='0.75'/><c:y val='0.57'/></c:manualLayout></c:layout><c:overlay val='1'/></c:legend>"
                 End If
-            Case "auto-scale-line", "auto-scale-column", "auto-scale-bar", "auto-scale-scatter"
+            Case "auto-scale-line", "auto-scale-column", "auto-scale-bar", "auto-scale-scatter",
+                 "auto-fit-column-tight", "auto-fit-scatter-tight", "auto-fit-line-negative", "auto-fit-column-broad", "auto-fit-column-mixed"
                 legend = ""
-                Dim values = {3, 6, 5, 9, 12, 13}
-                Dim numbers = NumericFixturePoints({1, 2, 3, 4, 5, 6})
+                Dim values As Integer()
+                Select Case group
+                    Case "auto-fit-column-tight", "auto-fit-scatter-tight" : values = {10, 11, 12}
+                    Case "auto-fit-line-negative" : values = {-10, -11, -12}
+                    Case "auto-fit-column-broad" : values = {20, 30, 40}
+                    Case "auto-fit-column-mixed" : values = {-5, 5, 10}
+                    Case Else : values = {3, 6, 5, 9, 12, 13}
+                End Select
+                Dim numbers = NumericFixturePoints(Enumerable.Range(1, values.Length).ToArray())
                 Dim series = Regex.Replace(FixtureSeries("Example", 0, values), "<c:cat>.*?</c:cat>", $"<c:cat>{numbers}</c:cat>")
                 Dim opening As String
                 Dim tag As String
-                If group = "auto-scale-scatter" Then
+                If group = "auto-scale-scatter" OrElse group = "auto-fit-scatter-tight" Then
                     tag = "scatterChart"
                     opening = "<c:scatterStyle val='marker'/>"
                     series = $"<c:ser><c:idx val='0'/><c:order val='0'/><c:xVal>{numbers}</c:xVal><c:yVal>{NumericFixturePoints(values)}</c:yVal></c:ser>"
                     axes = "<c:valAx><c:axId val='1'/><c:scaling/><c:axPos val='b'/><c:crossAx val='2'/></c:valAx>" &
                            "<c:valAx><c:axId val='2'/><c:scaling/><c:axPos val='l'/><c:crossAx val='1'/></c:valAx>"
-                ElseIf group = "auto-scale-line" Then
+                ElseIf group = "auto-scale-line" OrElse group = "auto-fit-line-negative" Then
                     tag = "lineChart"
                     opening = ""
                 Else
@@ -690,10 +753,23 @@ Partial Public Class OpenXmlExcelOpsTest
                 series = series.Replace("<c:cat>", annotation & "<c:cat>")
                 axes = FixtureAxes(1, 2, "l", "b", 10)
                 primary = $"<c:lineChart><c:grouping val='standard'/>{series}<c:axId val='1'/><c:axId val='2'/></c:lineChart>"
-            Case "column-gradient"
-                Dim gradient = "<c:spPr><a:gradFill><a:gsLst><a:gs pos='0'><a:srgbClr val='F00020'/></a:gs>" &
-                    "<a:gs pos='100000'><a:srgbClr val='2070E0'><a:alpha val='50000'/></a:srgbClr></a:gs></a:gsLst><a:lin ang='5400000'/></a:gradFill></c:spPr>"
-                first = first.Replace("<c:cat>", gradient & "<c:cat>")
+            Case "column-gradient", "column-gradient-rect", "column-gradient-circle",
+                 "column-pattern-pct50", "column-pattern-smGrid", "column-pattern-dnDiag", "column-pattern-horzBrick"
+                Dim style As String
+                If group.StartsWith("column-pattern-", StringComparison.Ordinal) Then
+                    Dim preset = group.Substring("column-pattern-".Length)
+                    style = $"<a:pattFill prst='{preset}'><a:fgClr><a:srgbClr val='FF0000'/></a:fgClr><a:bgClr><a:srgbClr val='0000FF'/></a:bgClr></a:pattFill>"
+                Else
+                    Dim geometry = "<a:lin ang='5400000'/>"
+                    If group <> "column-gradient" Then
+                        first = FixtureSeries("First", 0, {10, 11, 12})
+                        Dim path = If(group.EndsWith("-rect", StringComparison.Ordinal), "rect", "circle")
+                        geometry = $"<a:path path='{path}'><a:fillToRect l='50000' t='50000' r='50000' b='50000'/></a:path>"
+                    End If
+                    style = "<a:gradFill><a:gsLst><a:gs pos='0'><a:srgbClr val='F00020'/></a:gs>" &
+                        "<a:gs pos='100000'><a:srgbClr val='2070E0'><a:alpha val='50000'/></a:srgbClr></a:gs></a:gsLst>" & geometry & "</a:gradFill>"
+                End If
+                first = first.Replace("<c:cat>", "<c:spPr>" & style & "</c:spPr><c:cat>")
                 primary = $"<c:barChart><c:barDir val='col'/><c:grouping val='clustered'/>{first}<c:axId val='1'/><c:axId val='2'/></c:barChart>"
             Case "column-3d", "bar-3d", "cylinder-3d", "pyramid-3d"
                 Dim direction = If(group = "bar-3d", "bar", "col")

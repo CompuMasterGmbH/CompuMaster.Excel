@@ -14,7 +14,7 @@ Namespace ExcelOps
             Dim categoryReversed = Value(Child(primaryCategory, "scaling"), "orientation") = "maxMin"
             Dim dimension = If(horizontal, _plot.Width, _plot.Height)
             Dim tickSpacing = If(horizontal, HorizontalValueTickSpacing, VerticalValueTickSpacing)
-            Dim valueScales = axisGroups.Select(Function(group) New AxisScale(group.Key, group.ToArray(), dimension, tickSpacing)).ToArray()
+            Dim valueScales = axisGroups.Select(Function(group) New AxisScale(group.Key, group.ToArray(), dimension, tickSpacing, AutoValueAxisFit.Category)).ToArray()
             Dim onTicks = Not bands.Any(Function(band) band.Group.Kind = "barChart") AndAlso
                 Value(axisGroups(0).Key, "crossBetween", "midCat") = "midCat"
             For axisIndex = 0 To axisGroups.Length - 1
@@ -183,6 +183,13 @@ Namespace ExcelOps
                     Dim origin = ValuePosition(band.Lower(i)(index), scale, horizontal)
                     Dim peak = ValuePosition(band.Upper(i)(index).Value, scale, horizontal)
                     Dim fill = PointColor(series, index, If(Enabled(band.Group.Xml, "varyColors"), _chart.Accent(index), color))
+                    If fill.StartsWith("url(#chart-gradient-", StringComparison.Ordinal) Then
+                        ' Excel fits the gradient to the bar within the visible value range.
+                        Dim near = If(horizontal, _plot.Left, _plot.Top)
+                        Dim far = If(horizontal, _plot.Right, _plot.Bottom)
+                        origin = Math.Max(near, Math.Min(far, origin))
+                        peak = Math.Max(near, Math.Min(far, peak))
+                    End If
                     If horizontal Then
                         Rect(Math.Min(origin, peak), category - extent / 2, Math.Abs(origin - peak), extent, fill, stroke, strokeWidth)
                     Else
@@ -386,6 +393,12 @@ Namespace ExcelOps
             End Sub
         End Class
 
+        Private Enum AutoValueAxisFit
+            None
+            Category
+            Numeric
+        End Enum
+
         Private NotInheritable Class AxisScale
             Private ReadOnly _minimum As Double
             Private ReadOnly _maximum As Double
@@ -394,13 +407,14 @@ Namespace ExcelOps
             Private ReadOnly _logBase As Double
             Friend ReadOnly Percent As Boolean
 
-            Friend Sub New(axis As XElement, bands As CartesianGroup(), dimension As Double, Optional tickSpacing As Double = 43)
+            Friend Sub New(axis As XElement, bands As CartesianGroup(), dimension As Double, Optional tickSpacing As Double = 43,
+                           Optional automaticFit As AutoValueAxisFit = AutoValueAxisFit.None)
                 Me.New(axis, bands.SelectMany(Function(band) band.Upper).SelectMany(Function(series) series),
-                       dimension, bands.All(Function(band) band.Group.Grouping = "percentStacked"), tickSpacing)
+                       dimension, bands.All(Function(band) band.Group.Grouping = "percentStacked"), tickSpacing, automaticFit)
             End Sub
 
             Friend Sub New(axis As XElement, values As IEnumerable(Of Double?), dimension As Double, Optional normalized As Boolean = False,
-                           Optional tickSpacing As Double = 43)
+                           Optional tickSpacing As Double = 43, Optional automaticFit As AutoValueAxisFit = AutoValueAxisFit.None)
                 Dim scaling = Child(axis, "scaling")
                 _logBase = Number(Value(scaling, "logBase")).GetValueOrDefault()
                 If Child(scaling, "logBase") IsNot Nothing AndAlso (_logBase < 2 OrElse _logBase > 1000) Then
@@ -408,8 +422,8 @@ Namespace ExcelOps
                 End If
                 If _logBase > 0 AndAlso normalized Then Throw New NotSupportedException("A percentage-stacked chart cannot use a logarithmic value axis.")
                 _reversed = Value(scaling, "orientation") = "maxMin"
-                Dim minimum = If(_logBase = 0, 0.0, Double.PositiveInfinity)
-                Dim maximum = If(_logBase = 0, 0.0, Double.NegativeInfinity)
+                Dim minimum = Double.PositiveInfinity
+                Dim maximum = Double.NegativeInfinity
                 For Each point In values
                     If Not point.HasValue OrElse Not CanPlot(point.Value) Then Continue For
                     Dim transformed = ToAxisUnits(point.Value)
@@ -423,6 +437,23 @@ Namespace ExcelOps
                 End If
                 Dim explicitMin = ReadBound(scaling, "min")
                 Dim explicitMax = ReadBound(scaling, "max")
+                Dim explicitUnit = Number(Value(axis, "majorUnit"))
+                Dim target = Math.Max(2, Math.Min(10, Math.Floor(dimension / tickSpacing)))
+                Dim automaticUnit As Double? = Nothing
+                If _logBase = 0 AndAlso Not Percent Then
+                    If automaticFit <> AutoValueAxisFit.None AndAlso Not Double.IsInfinity(minimum) AndAlso
+                       Not explicitMin.HasValue AndAlso Not explicitMax.HasValue AndAlso Not explicitUnit.HasValue Then
+                        Dim automaticSpacing = If(tickSpacing = VerticalValueTickSpacing, AutomaticVerticalTickSpacing, tickSpacing)
+                        Dim automaticTarget = Math.Max(2, Math.Min(10, Math.Floor(dimension / automaticSpacing)))
+                        Dim fit = FitLinearAxis(minimum, maximum, automaticTarget, automaticFit)
+                        minimum = fit.Minimum
+                        maximum = fit.Maximum
+                        automaticUnit = fit.Unit
+                    Else
+                        minimum = Math.Min(0, minimum)
+                        maximum = Math.Max(0, maximum)
+                    End If
+                End If
                 If _logBase > 0 Then
                     If Double.IsPositiveInfinity(minimum) Then minimum = If(explicitMax, 1) - 1
                     If Double.IsNegativeInfinity(maximum) Then maximum = If(explicitMin, minimum) + 1
@@ -446,8 +477,7 @@ Namespace ExcelOps
                         maximum = minimum + Math.Max(1, Math.Abs(minimum) * 0.2)
                     End If
                 End If
-                Dim target = Math.Max(2, Math.Min(10, Math.Floor(dimension / tickSpacing)))
-                _unit = If(_logBase > 0, 1, If(Number(Value(axis, "majorUnit")), NiceUnit((maximum - minimum) / target)))
+                _unit = If(_logBase > 0, 1, If(explicitUnit, If(automaticUnit, NiceUnit((maximum - minimum) / target))))
                 If _unit <= 0 OrElse Double.IsInfinity(_unit) OrElse Double.IsNaN(_unit) Then Throw New NotSupportedException("The value axis scale exceeds the SVG renderer's numeric range.")
                 _minimum = If(explicitMin.HasValue OrElse Percent, minimum, Math.Floor(minimum / _unit) * _unit)
                 _maximum = If(explicitMax.HasValue OrElse Percent, maximum, Math.Ceiling(maximum / _unit) * _unit)
@@ -517,11 +547,33 @@ Namespace ExcelOps
                 Next
             End Function
 
-            Private Shared Function NiceUnit(value As Double) As Double
+            Private Shared Function FitLinearAxis(minimum As Double, maximum As Double, target As Double,
+                                                   layout As AutoValueAxisFit) As (Minimum As Double, Maximum As Double, Unit As Double)
+                If minimum = 0 AndAlso maximum = 0 Then Return (0, 1, If(target >= 8, 0.1, 0.2))
+                If maximum <= 0 Then
+                    Dim mirrored = FitLinearAxis(-maximum, -minimum, target, layout)
+                    Return (-mirrored.Maximum, -mirrored.Minimum, mirrored.Unit)
+                End If
+                Dim spread = maximum - minimum
+                Dim headroom = If(spread > 0, spread, maximum) * 0.05
+                If minimum < 0 Then
+                    Return (minimum - headroom, maximum + headroom, NiceUnit(spread / target, False))
+                End If
+                ' Excel resets the nearer bound to zero for broad positive ranges.
+                Dim tight = spread > 0 AndAlso spread <= maximum / 6
+                Dim lower = 0.0
+                If tight Then
+                    lower = minimum - spread * If(layout = AutoValueAxisFit.Numeric, 0.05, 0.5)
+                    target = Math.Max(9, target)
+                End If
+                Return (lower, maximum + headroom, NiceUnit((maximum - lower) / target, False))
+            End Function
+
+            Private Shared Function NiceUnit(value As Double, Optional allowTwoAndHalf As Boolean = True) As Double
                 Dim power = Math.Pow(10, Math.Floor(Math.Log10(value)))
                 If power = 0 Then Return value
                 Dim factor = value / power
-                Return If(factor <= 1, 1, If(factor <= 2, 2, If(factor <= 2.5, 2.5, If(factor <= 5, 5, 10)))) * power
+                Return If(factor <= 1, 1, If(factor <= 2, 2, If(allowTwoAndHalf AndAlso factor <= 2.5, 2.5, If(factor <= 5, 5, 10)))) * power
             End Function
         End Class
     End Class

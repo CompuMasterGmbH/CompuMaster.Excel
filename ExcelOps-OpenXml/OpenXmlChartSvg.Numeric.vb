@@ -13,7 +13,7 @@ Namespace ExcelOps
             Dim yValues = group.Series.SelectMany(Function(series) series.Values.
                 Select(Function(value, index) If(NumericX(series, index).HasValue, value, Nothing)))
             Return (xAxis, New AxisScale(xAxis, xValues, width),
-                    yAxis, New AxisScale(yAxis, yValues, height, tickSpacing:=VerticalValueTickSpacing))
+                    yAxis, New AxisScale(yAxis, yValues, height, tickSpacing:=VerticalValueTickSpacing, automaticFit:=AutoValueAxisFit.Numeric))
         End Function
 
         Private Shared Function NumericX(series As SeriesData, index As Integer) As Double?
