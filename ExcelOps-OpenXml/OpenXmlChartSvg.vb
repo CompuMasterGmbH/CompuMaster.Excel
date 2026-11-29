@@ -86,9 +86,9 @@ Namespace ExcelOps
             _writer.WriteString(If(String.IsNullOrEmpty(_chart.Title), name, _chart.Title))
             _writer.WriteEndElement()
             Dim frame = Child(_chart.ChartSpace, "spPr")
-            Rect(0, 0, _width, _height, _chart.Fill(frame, _chart.Palette(0)), _chart.Fill(frame?.Element(Art + "ln"), "#D9D9D9"), 1)
+            Rect(0, 0, _width, _height, Paint(frame, _chart.Palette(0)), Paint(frame?.Element(Art + "ln"), "#D9D9D9"), 1)
             Dim plotStyle = Child(_chart.Plot, "spPr")
-            Rect(_plot.Left, _plot.Top, _plot.Width, _plot.Height, _chart.Fill(plotStyle, "none"), _chart.Fill(plotStyle?.Element(Art + "ln"), "none"), 1)
+            Rect(_plot.Left, _plot.Top, _plot.Width, _plot.Height, Paint(plotStyle, "none"), Paint(plotStyle?.Element(Art + "ln"), "none"), 1)
 
             If _chart.Groups(0).IsSpatial Then
                 DrawSpatial()
@@ -109,6 +109,7 @@ Namespace ExcelOps
                 Label(_width / 2, 4 + size, _titleText, "middle", size, TextColor(titleElement, "#595959"))
             End If
             DrawLegend()
+            DrawGradientDefinitions()
             _writer.WriteEndElement()
         End Sub
 
@@ -286,7 +287,7 @@ Namespace ExcelOps
         Private Function SeriesColor(group As Group, series As SeriesData, index As Integer) As String
             Dim style = Child(series.Xml, "spPr")
             If UsesLineColor(group, series) Then style = style?.Element(Art + "ln")
-            Return _chart.Fill(style, _chart.Accent(index))
+            Return If(group.IsSpatial, _chart.Fill(style, _chart.Accent(index)), Paint(style, _chart.Accent(index)))
         End Function
 
         Private Shared Function UsesLineColor(group As Group, series As SeriesData) As Boolean
@@ -298,7 +299,8 @@ Namespace ExcelOps
         Private Function PointColor(series As SeriesData, index As Integer, fallback As String) As String
             Dim point As XElement = Nothing
             series.PointStyles.TryGetValue(index, point)
-            Return _chart.Fill(Child(point, "spPr"), fallback)
+            Dim style = Child(point, "spPr")
+            Return If(_chart.Groups(0).IsSpatial, _chart.Fill(style, fallback), Paint(style, fallback))
         End Function
 
         Private Function TextColor(element As XElement, fallback As String) As String

@@ -35,6 +35,7 @@ Namespace ExcelOps
                     Case "stockChart"
                         DrawStock(band.Group, scale, seriesOffset, categoryReversed, onTicks)
                 End Select
+                If band.Group.Kind <> "stockChart" Then DrawCartesianAnnotations(band, scale, horizontal, categoryReversed, onTicks)
                 seriesOffset += band.Group.Series.Length
             Next
             _writer.WriteEndElement()
@@ -171,7 +172,7 @@ Namespace ExcelOps
                 Dim series = band.Group.Series(i)
                 Dim color = SeriesColor(band.Group, series, seriesOffset + i)
                 Dim strokeStyle = Child(series.Xml, "spPr")?.Element(Art + "ln")
-                Dim stroke = _chart.Fill(strokeStyle, "none")
+                Dim stroke = Paint(strokeStyle, "none")
                 Dim strokeWidth = If(Number(CStr(strokeStyle?.Attribute("w"))), 9525) / 9525
                 For index = 0 To _chart.Count - 1
                     If Not band.Upper(i)(index).HasValue OrElse Not scale.CanPlot(band.Upper(i)(index).Value) Then Continue For
@@ -280,8 +281,8 @@ Namespace ExcelOps
         Private Sub DrawMarker(marker As XElement, symbol As String, x As Double, y As Double, fallback As String)
             Dim radius = Math.Max(1, Math.Min(72, IntValue(marker, "size", 5))) / 1.5
             Dim style = Child(marker, "spPr")
-            Dim fill = _chart.Fill(style, fallback)
-            Dim stroke = _chart.Fill(style?.Element(Art + "ln"), fallback)
+            Dim fill = Paint(style, fallback)
+            Dim stroke = Paint(style?.Element(Art + "ln"), fallback)
             Select Case symbol
                 Case "square"
                     Rect(x - radius, y - radius, radius * 2, radius * 2, fill, stroke, 1)
