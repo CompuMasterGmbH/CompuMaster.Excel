@@ -1,5 +1,6 @@
 ﻿Imports CompuMaster.Excel.ExcelOps
 Imports NUnit.Framework
+Imports CompuMaster.Excel.Testing
 Imports NUnit.Framework.Legacy
 
 Namespace ExcelOpsTests.Engines
@@ -20,6 +21,28 @@ Namespace ExcelOpsTests.Engines
         Protected Overrides Function _CreateInstanceUninitialized() As ExcelOps.SpireXlsDataOperations
             Return New ExcelOps.SpireXlsDataOperations(ExcelDataOperationsBase.OpenMode.Uninitialized)
         End Function
+
+        <Test>
+        Public Sub SpirePdf_ExportsWorkbookAndWorksheet()
+            Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
+            Dim workbook = CreateInstance(Nothing, ExcelDataOperationsBase.OpenMode.CreateFile, options)
+            Try
+                SpirePdfPrintingCases.VerifyPdfExports(workbook, workbook.Workbook)
+            Finally
+                workbook.Close()
+            End Try
+        End Sub
+
+        <Test, Explicit("Requires the Microsoft Print to PDF virtual printer. Produces files only.")>
+        Public Sub SpirePrint_PrintsWorkbookAndWorksheetToFiles()
+            Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
+            Dim workbook = CreateInstance(Nothing, ExcelDataOperationsBase.OpenMode.CreateFile, options)
+            Try
+                SpirePdfPrintingCases.VerifyVirtualPrinting(workbook, workbook.Workbook)
+            Finally
+                workbook.Close()
+            End Try
+        End Sub
 
         <Test> Public Overrides Sub CopySheetContent()
             ClassicAssert.Throws(Of NotSupportedException)(Sub() MyBase.CopySheetContent())

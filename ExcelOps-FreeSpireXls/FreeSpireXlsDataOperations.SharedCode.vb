@@ -9,6 +9,7 @@ Imports System.ComponentModel
 Imports System.Data
 Imports System.Drawing
 Imports System.IO
+Imports System.Runtime.InteropServices
 Imports Spire
 Imports Spire.Xls
 Imports Spire.Xls.Charts
@@ -1001,6 +1002,148 @@ Namespace ExcelOps
                 Me.Workbook.Worksheets.Item(sheetName).Columns(columnIndex).ColumnWidth = minimumWidth
             End If
         End Sub
+
+        ''' <inheritdoc/>
+        ''' <remarks>Uses the Spire XLS PDF renderer and the edition's conversion limits.</remarks>
+        Public Overrides Sub ExportWorkbookToPdf(filePath As String, Optional fromPageIndex As Integer? = Nothing,
+                                                 Optional toPageIndex As Integer? = Nothing, Optional ignorePrintAreas As Boolean = False)
+            ExportSpirePdf(Nothing, filePath, fromPageIndex, toPageIndex, ignorePrintAreas)
+        End Sub
+
+        ''' <inheritdoc/>
+        ''' <remarks>Supports worksheets for single-sheet PDF export.</remarks>
+        Public Overrides Sub ExportSheetToPdf(sheetName As String, filePath As String, Optional fromPageIndex As Integer? = Nothing,
+                                              Optional toPageIndex As Integer? = Nothing, Optional ignorePrintAreas As Boolean = False)
+            ExportSpirePdf(FindSpirePrintWorksheet(sheetName), filePath, fromPageIndex, toPageIndex, ignorePrintAreas)
+        End Sub
+
+        ''' <inheritdoc/>
+        ''' <remarks>Prints the Spire-rendered document through a Windows printer driver.</remarks>
+        Public Overrides Sub PrintWorkbook(Optional printerName As String = Nothing, Optional copies As Integer = 1,
+                                           Optional fromPageIndex As Integer? = Nothing, Optional toPageIndex As Integer? = Nothing,
+                                           Optional ignorePrintAreas As Boolean = False, Optional printToFilePath As String = Nothing)
+            PrintSpirePdf(Nothing, printerName, copies, fromPageIndex, toPageIndex, ignorePrintAreas, printToFilePath)
+        End Sub
+
+        ''' <inheritdoc/>
+        ''' <remarks>Supports worksheets and uses the Spire PDF renderer and a Windows printer driver.</remarks>
+        Public Overrides Sub PrintSheet(sheetName As String, Optional printerName As String = Nothing, Optional copies As Integer = 1,
+                                        Optional fromPageIndex As Integer? = Nothing, Optional toPageIndex As Integer? = Nothing,
+                                        Optional ignorePrintAreas As Boolean = False, Optional printToFilePath As String = Nothing)
+            PrintSpirePdf(FindSpirePrintWorksheet(sheetName), printerName, copies, fromPageIndex, toPageIndex, ignorePrintAreas, printToFilePath)
+        End Sub
+
+        Private Function FindSpirePrintWorksheet(sheetName As String) As Worksheet
+            If String.IsNullOrWhiteSpace(sheetName) Then Throw New ArgumentException("Specify a worksheet name.", NameOf(sheetName))
+            For Each sheet As Worksheet In Workbook.Worksheets
+                If String.Equals(sheet.Name, sheetName, StringComparison.OrdinalIgnoreCase) Then Return sheet
+            Next
+            If ChartSheetNames().Any(Function(name) String.Equals(name, sheetName, StringComparison.OrdinalIgnoreCase)) Then
+                Throw New NotSupportedException(EngineName & " does not export or print an individual chart sheet through this operation.")
+            End If
+            Throw New ArgumentException("Worksheet not found: " & sheetName, NameOf(sheetName))
+        End Function
+
+        Private Sub ExportSpirePdf(worksheet As Worksheet, filePath As String, fromPageIndex As Integer?, toPageIndex As Integer?, ignorePrintAreas As Boolean)
+            If String.IsNullOrWhiteSpace(filePath) Then Throw New ArgumentException("Specify an output file path.", NameOf(filePath))
+            Dim destination = Path.GetFullPath(filePath)
+            ValidateSpirePrintPages(fromPageIndex, toPageIndex)
+            Using output As New MemoryStream()
+                RenderSpirePdf(output, worksheet, ignorePrintAreas)
+                If fromPageIndex.HasValue OrElse toPageIndex.HasValue Then
+                    Using document As New Spire.Pdf.PdfDocument(output), selection As New Spire.Pdf.PdfDocument()
+                        Dim pages = ResolveSpirePrintPages(document.Pages.Count, fromPageIndex, toPageIndex)
+                        selection.InsertPageRange(document, pages.First, pages.Last)
+                        selection.SaveToFile(destination, Spire.Pdf.FileFormat.PDF)
+                    End Using
+                Else
+                    Using destinationStream = File.Create(destination)
+                        output.CopyTo(destinationStream)
+                    End Using
+                End If
+            End Using
+        End Sub
+
+        Private Sub PrintSpirePdf(worksheet As Worksheet, printerName As String, copies As Integer,
+                                  fromPageIndex As Integer?, toPageIndex As Integer?, ignorePrintAreas As Boolean, printToFilePath As String)
+            If Not RuntimeInformation.IsOSPlatform(OSPlatform.Windows) Then
+                Throw New PlatformNotSupportedException(EngineName & " requires a Windows printer driver for printing.")
+            End If
+            If copies < 1 OrElse copies > Short.MaxValue Then Throw New ArgumentOutOfRangeException(NameOf(copies))
+            If printerName IsNot Nothing AndAlso String.IsNullOrWhiteSpace(printerName) Then
+                Throw New ArgumentException("Specify a printer name or omit it to use the default printer.", NameOf(printerName))
+            End If
+            If printToFilePath IsNot Nothing AndAlso String.IsNullOrWhiteSpace(printToFilePath) Then
+                Throw New ArgumentException("Specify an output file path.", NameOf(printToFilePath))
+            End If
+            ValidateSpirePrintPages(fromPageIndex, toPageIndex)
+            Using output As New MemoryStream()
+                RenderSpirePdf(output, worksheet, ignorePrintAreas)
+                Using document As New Spire.Pdf.PdfDocument(output)
+                    Dim settings = document.PrintSettings
+                    settings.PrintController = New System.Drawing.Printing.StandardPrintController()
+                    settings.Copies = CShort(copies)
+                    If printerName IsNot Nothing Then
+                        Dim printer As New System.Drawing.Printing.PrinterSettings With {.PrinterName = printerName}
+                        If Not printer.IsValid Then Throw New ArgumentException("Printer not found: " & printerName, NameOf(printerName))
+                        settings.PrinterName = printerName
+                    End If
+                    If fromPageIndex.HasValue OrElse toPageIndex.HasValue Then
+                        Dim pages = ResolveSpirePrintPages(document.Pages.Count, fromPageIndex, toPageIndex)
+                        settings.SelectSomePages(Enumerable.Range(pages.First + 1, pages.Last - pages.First + 1).ToArray())
+                    End If
+                    If printToFilePath IsNot Nothing Then settings.PrintToFile(Path.GetFullPath(printToFilePath))
+                    document.Print()
+                End Using
+            End Using
+        End Sub
+
+        Private Sub RenderSpirePdf(output As Stream, worksheet As Worksheet, ignorePrintAreas As Boolean)
+            SyncLock WorkbookSaveLock
+                Dim activeSheetIndex = Workbook.ActiveSheetIndex
+                Dim selectedTab = Workbook.SelectedTab
+                Dim changedAreas As New List(Of (Setting As PageSetup, Area As String))
+                If ignorePrintAreas Then
+                    Dim worksheets = If(worksheet Is Nothing, Workbook.Worksheets.Cast(Of Worksheet)(), {worksheet})
+                    For Each sheet In worksheets
+                        Dim setting = sheet.PageSetup
+                        If Not String.IsNullOrEmpty(setting.PrintArea) Then changedAreas.Add((setting, setting.PrintArea))
+                    Next
+                End If
+                Try
+                    For Each item In changedAreas
+                        item.Setting.PrintArea = String.Empty
+                    Next
+                    If worksheet Is Nothing Then
+                        Workbook.SaveToStream(output, FileFormat.PDF)
+                    Else
+                        worksheet.SaveToPdfStream(output)
+                    End If
+                Finally
+                    For Each item In changedAreas
+                        item.Setting.PrintArea = item.Area
+                    Next
+                    If Workbook.SelectedTab <> selectedTab Then Workbook.SelectedTab = selectedTab
+                    If Workbook.ActiveSheetIndex <> activeSheetIndex Then Workbook.ActiveSheetIndex = activeSheetIndex
+                End Try
+            End SyncLock
+            output.Position = 0
+        End Sub
+
+        Private Shared Sub ValidateSpirePrintPages(fromPageIndex As Integer?, toPageIndex As Integer?)
+            If fromPageIndex.GetValueOrDefault() < 0 Then Throw New ArgumentOutOfRangeException(NameOf(fromPageIndex))
+            If toPageIndex.GetValueOrDefault() < 0 Then Throw New ArgumentOutOfRangeException(NameOf(toPageIndex))
+            If fromPageIndex.HasValue AndAlso toPageIndex.HasValue AndAlso fromPageIndex.Value > toPageIndex.Value Then
+                Throw New ArgumentException("The last page must follow or equal the first page.", NameOf(toPageIndex))
+            End If
+        End Sub
+
+        Private Shared Function ResolveSpirePrintPages(pageCount As Integer, fromPageIndex As Integer?, toPageIndex As Integer?) As (First As Integer, Last As Integer)
+            Dim first = fromPageIndex.GetValueOrDefault()
+            If first >= pageCount Then Throw New ArgumentOutOfRangeException(NameOf(fromPageIndex), "The first page is outside the rendered document.")
+            Dim last = Math.Min(toPageIndex.GetValueOrDefault(pageCount - 1), pageCount - 1)
+            Return (first, last)
+        End Function
 
         ''' <inheritdoc/>
         Public Overrides Function ExportChartSheetImage(chartSheetName As String) As Image
