@@ -75,7 +75,22 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
-    Private Shared Function ExtendedChartWorkbook(kind As String, savedCache As Boolean) As OpenXmlExcelDataOperations
+    <Test>
+    Public Sub OpenXmlChartExport_ExtendedChartsUseCurrentValuesForCachedReferencesOnRequest()
+        Using workbook = ExtendedChartWorkbook("sunburst", savedCache:=True, linkedCache:=True)
+            workbook.WriteCellValue("Data", 0, 1, "A changed leaf")
+            workbook.WriteCellValue("Data", 0, 2, 12)
+            Dim options As New ChartExportOptions With {.UseCurrentWorksheetValues = True}
+            Dim current = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data", options).Single().ToArray()))
+            Dim saved = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+            Assert.That(current.Elements(SvgNs + "text").Select(Function(item) item.Value), Does.Contain("A changed leaf"))
+            Assert.That(saved.Elements(SvgNs + "text").Select(Function(item) item.Value), Does.Not.Contain("A changed leaf"))
+            Assert.That(CStr(current.Elements(SvgNs + "path").First().Attribute("d")),
+                        [Is].Not.EqualTo(CStr(saved.Elements(SvgNs + "path").First().Attribute("d"))))
+        End Using
+    End Sub
+
+    Private Shared Function ExtendedChartWorkbook(kind As String, savedCache As Boolean, Optional linkedCache As Boolean = False) As OpenXmlExcelDataOperations
         Dim categorical = kind <> "clusteredColumn" AndAlso kind <> "paretoLine"
         Dim hierarchy = kind = "sunburst" OrElse kind = "treemap"
         Dim layout = If(kind = "paretoLine", "clusteredColumn", kind)
@@ -86,13 +101,14 @@ Partial Public Class OpenXmlExcelOpsTest
         Dim categoryReference = "_xlchart.v1.2"
         Dim numeric = New XElement(ChartExNs + "numDim", New XAttribute("type", If(hierarchy, "size", If(kind = "regionMap", "colorVal", "val"))))
         Dim text = New XElement(ChartExNs + "strDim", New XAttribute("type", "cat"))
+        If Not savedCache OrElse linkedCache Then
+            numeric.Add(New XElement(ChartExNs + "f", valueReference))
+            text.Add(New XElement(ChartExNs + "f", categoryReference))
+        End If
         If savedCache Then
             numeric.Add(ExtendedChartCache(values))
             text.Add(ExtendedChartCache(labels))
             If hierarchy Then text.Add(ExtendedChartCache(parents))
-        Else
-            numeric.Add(New XElement(ChartExNs + "f", valueReference))
-            text.Add(New XElement(ChartExNs + "f", categoryReference))
         End If
         Dim data = New XElement(ChartExNs + "data", New XAttribute("id", "0"), numeric)
         If categorical Then data.Add(text)
@@ -124,7 +140,7 @@ Partial Public Class OpenXmlExcelOpsTest
                 Next
                 worksheet.Worksheet = New Worksheet(rows, New Drawing() With {.Id = worksheet.GetIdOfPart(drawing)})
                 book.Workbook = New Workbook(New Sheets(New Sheet() With {.Name = "Data", .Id = book.GetIdOfPart(worksheet), .SheetId = 1UI}))
-                If Not savedCache Then
+                If Not savedCache OrElse linkedCache Then
                     book.Workbook.Append(New DefinedNames(New DefinedName("Data!$C$1:$C$4") With {.Name = valueReference, .Hidden = True},
                                                          New DefinedName("Data!$A$1:$B$4") With {.Name = categoryReference, .Hidden = True}))
                 End If

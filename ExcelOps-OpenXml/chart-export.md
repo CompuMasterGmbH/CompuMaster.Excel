@@ -102,7 +102,17 @@ For a filled map, set `ChartExportOptions.MapRegionSource` to an `IChartMapRegio
 
 Classic date axes use serial dates to place points at calendar intervals, including gaps between dates. They accept day, month and year tick units and workbook-specific date systems. The renderer approximates Excel's automatic date bounds and requires one valid date per plotted category. Logarithmic value axes use the saved base and skip nonpositive values. Percentage stacking requires a linear axis.
 
-Open XML uses saved chart data when available. For example, a series with a saved `numCache` renders the values in that cache even after a source cell is edited. For a classic chart, a missing cache can read a direct single-row or single-column local A1 reference from the workbook. Formula cells require saved or available cell results. Linked workbooks, dynamic source expressions and uncached multi-level categories require Excel to refresh the chart data and save the file first.
+Open XML uses saved chart data by default. For example, a series with a saved `numCache` renders the values in that cache after a source cell is edited. A missing classic cache can read a direct single-row or single-column A1 reference within the workbook.
+
+To render from the open workbook after an edit, recalculate its formulas and select `UseCurrentWorksheetValues`. The same option applies to SVG, raster encoding and HTML. It leaves the saved chart data intact.
+
+```csharp
+workbook.RecalculateAll();
+var rendering = new ChartExportOptions { UseCurrentWorksheetValues = true };
+var charts = workbook.ExportWorksheetCharts("Results", rendering);
+```
+
+Classic linked data supports local A1 references. ChartEx dimensions additionally support local ranges resolved through static names. Literal points remain available in either mode. Missing calculated cell values raise `MissingCalculatedCellValueException`. External links, dynamic references and classic multi-level categories cannot be refreshed by this option. For those sources, update and save the chart caches in Excel and use the default export.
 
 The SVG layout supports common titles, legends, axis bounds, crossings and value number formats, category rotations, multi-level category labels and basic solid DrawingML or workbook theme colors. It approximates automatic tick intervals and text measurements. Known gaps include Excel chart-style presets, arbitrary text formatting and manual positions, radial gradients and pattern fills, marker pictures, Excel's automatic bubble radius and shaded bubble effects, data-label collision handling and leader lines, trendline equation and R-squared labels, and chart drawing layers. For example, Excel may choose a different value-axis interval for the same range. Save explicit minimum, maximum and major unit values when the scale must remain fixed. A headless SVG is a portable representation of supported features. Exact visual equivalence with Excel has not been established.
 

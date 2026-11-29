@@ -86,6 +86,8 @@ Namespace ExcelOpsTests.Engines
                     Sub() workbook.ExportChartSheet(ChartViewSheet, New ChartExportOptions With {.Backend = ChartRenderBackend.OpenXmlSvg}))
                 Assert.Throws(Of NotSupportedException)(
                     Sub() workbook.ExportChartSheet(ChartViewSheet, New ChartExportOptions With {.Format = "svg"}))
+                Assert.Throws(Of NotSupportedException)(
+                    Sub() workbook.ExportChartSheet(ChartViewSheet, New ChartExportOptions With {.UseCurrentWorksheetValues = True}))
 
                 If formatAlias Is Nothing Then
                     sheet.Activate()

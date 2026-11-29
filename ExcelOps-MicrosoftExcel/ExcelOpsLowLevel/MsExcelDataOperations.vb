@@ -1710,6 +1710,9 @@ Namespace Global.CompuMaster.Excel.ExcelOps
             If options?.RasterEncoder IsNot Nothing OrElse options?.MapRegionSource IsNot Nothing Then
                 Throw New NotSupportedException("The native Excel renderer uses its installed filters and map data.")
             End If
+            If If(options?.UseCurrentWorksheetValues, False) Then
+                Throw New NotSupportedException("The native Excel renderer controls how it reads chart data. Recalculate the workbook before exporting.")
+            End If
             Dim format = If(options?.Format?.Trim(), "png").ToLowerInvariant()
             If format.StartsWith(".", StringComparison.Ordinal) Then format = format.Substring(1)
             Select Case format
