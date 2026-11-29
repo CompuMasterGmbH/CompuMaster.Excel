@@ -29,7 +29,7 @@ Namespace ExcelOps
                 Dim grid As New ChartGrid(worksheet)
                 Dim viewport = grid.Rectangle(options.FirstRowIndex, options.LastRowIndex.GetValueOrDefault(RowCount - 1),
                                               options.FirstColumnIndex, options.LastColumnIndex.GetValueOrDefault(ColumnCount - 1))
-                Dim charts = RenderOpenXmlCharts(worksheet.DrawingsPart, grid, worksheetName, viewport)
+                Dim charts = RenderOpenXmlCharts(worksheet.DrawingsPart, grid, worksheetName, options.ChartRendering, viewport)
                 If charts.Count = 0 Then
                     ExportWorksheetTableHtml(worksheetName, output, options, worksheet)
                     Return

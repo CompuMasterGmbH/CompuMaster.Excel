@@ -21,7 +21,7 @@ Namespace ExcelOps
             ValidateOpenXmlChartExport(options)
             SyncLock WorkbookSaveLock
                 Dim sheet = GetWorksheetPart(worksheetName)
-                Return RenderOpenXmlCharts(sheet.DrawingsPart, New ChartGrid(sheet), worksheetName).
+                Return RenderOpenXmlCharts(sheet.DrawingsPart, New ChartGrid(sheet), worksheetName, options).
                     Select(Function(item) item.Image).ToArray()
             End SyncLock
         End Function
@@ -34,7 +34,7 @@ Namespace ExcelOps
                 Dim sheet = FindSheet(chartSheetName)
                 Dim part = TryCast(WorkbookPart.GetPartById(sheet.Id.Value), ChartsheetPart)
                 If part Is Nothing Then Throw New ArgumentException("The selected sheet is not a chart sheet.", NameOf(chartSheetName))
-                Dim charts = RenderOpenXmlCharts(part.DrawingsPart, Nothing, chartSheetName)
+                Dim charts = RenderOpenXmlCharts(part.DrawingsPart, Nothing, chartSheetName, options)
                 If charts.Count <> 1 Then Throw New NotSupportedException("A chart sheet must contain exactly one chart to be exported.")
                 Return charts(0).Image
             End SyncLock
@@ -45,15 +45,19 @@ Namespace ExcelOps
             If options.Backend <> ChartRenderBackend.EngineDefault AndAlso options.Backend <> ChartRenderBackend.OpenXmlSvg Then
                 Throw New NotSupportedException($"The Open XML engine cannot use chart backend '{options.Backend}'.")
             End If
-            Dim format = options.Format?.Trim()
-            If format IsNot Nothing AndAlso Not String.Equals(format, "svg", StringComparison.OrdinalIgnoreCase) AndAlso
-                Not String.Equals(format, ".svg", StringComparison.OrdinalIgnoreCase) Then
-                Throw New NotSupportedException($"The Open XML SVG backend cannot render format '{options.Format}'.")
+            Dim format = ChartFormat(options)
+            If format <> "svg" AndAlso (options.RasterEncoder Is Nothing OrElse Not options.RasterEncoder.SupportsFormat(format)) Then
+                Throw New NotSupportedException($"The Open XML backend requires a compatible raster encoder for format '{options.Format}'.")
             End If
         End Sub
 
+        Private Shared Function ChartFormat(options As ChartExportOptions) As String
+            Dim format = If(options?.Format?.Trim(), "svg").ToLowerInvariant()
+            Return If(format.StartsWith(".", StringComparison.Ordinal), format.Substring(1), format)
+        End Function
+
         Private Function RenderOpenXmlCharts(drawing As DrawingsPart, grid As ChartGrid, sheetName As String,
-                                             Optional viewport As ChartRectangle? = Nothing) As List(Of (Image As RenderedChart, Anchor As ChartRectangle))
+                                             options As ChartExportOptions, Optional viewport As ChartRectangle? = Nothing) As List(Of (Image As RenderedChart, Anchor As ChartRectangle))
             Dim result As New List(Of (Image As RenderedChart, Anchor As ChartRectangle))
             If drawing Is Nothing Then Return result
             ' Use the live drawing tree so structural changes are visible before the workbook is saved.
@@ -61,36 +65,50 @@ Namespace ExcelOps
             Using reader = XmlReader.Create(New StringReader(drawing.WorksheetDrawing.OuterXml), ChartXmlSettings())
                 root = XElement.Load(reader)
             End Using
+            Dim format = ChartFormat(options)
             Dim palette As String() = Nothing
             Dim font = WorkbookPart.ThemePart?.Theme?.ThemeElements?.FontScheme?.MinorFont?.LatinFont?.Typeface?.Value
             Dim date1904 = If(WorkbookPart.Workbook.WorkbookProperties?.Date1904?.Value, False)
             For Each anchor In root.Elements()
                 Dim charts = anchor.Descendants().Where(Function(node) node.Name = OpenXmlChartModel.ChartNamespace + "chart" OrElse
-                    (node.Name.LocalName = "chart" AndAlso node.Name.NamespaceName.StartsWith("http://schemas.microsoft.com/office/drawing/", StringComparison.Ordinal))).ToArray()
+                    node.Name = OpenXmlExtendedChart.ChartExNamespace + "chart").ToArray()
                 If charts.Length = 0 Then Continue For
                 Dim properties = anchor.Descendants(DrawingNamespace + "cNvPr").FirstOrDefault()
                 Dim name = If(CStr(properties?.Attribute("name")), If(grid Is Nothing, sheetName, $"Chart {result.Count + 1}"))
                 Try
                     Dim rectangle = ReadChartAnchor(anchor, grid)
                     If viewport.HasValue AndAlso Not rectangle.Intersects(viewport.Value) Then Continue For
-                    If charts.Length <> 1 OrElse charts(0).Name.Namespace <> OpenXmlChartModel.ChartNamespace Then
-                        Throw New NotSupportedException("Extended charts and chart fallback alternatives are not supported.")
-                    End If
-                    Dim relationship = CStr(charts(0).Attribute(RelationshipNamespace + "id"))
+                    Dim extendedLinks = charts.Where(Function(item) item.Name.Namespace = OpenXmlExtendedChart.ChartExNamespace).ToArray()
+                    Dim selected = If(extendedLinks.Length > 0, extendedLinks, charts)
+                    If selected.Length <> 1 Then Throw New NotSupportedException("Multiple chart frames in the same drawing anchor are not supported.")
+                    Dim relationship = CStr(selected(0).Attribute(RelationshipNamespace + "id"))
                     Dim related As OpenXmlPart = Nothing
-                    If relationship Is Nothing OrElse Not drawing.TryGetPartById(relationship, related) OrElse Not TypeOf related Is ChartPart Then
+                    If relationship Is Nothing OrElse Not drawing.TryGetPartById(relationship, related) Then
                         Throw New InvalidDataException("The chart drawing has no valid chart relationship.")
                     End If
-                    Dim chart = DirectCast(related, ChartPart)
+                    Dim classicPart = TryCast(related, ChartPart)
+                    Dim extendedPart = TryCast(related, ExtendedChartPart)
+                    If classicPart Is Nothing AndAlso extendedPart Is Nothing Then Throw New InvalidDataException("The relationship target is not a chart part.")
                     Dim chartSpace As XElement
-                    Using reader = XmlReader.Create(New StringReader(chart.ChartSpace.OuterXml), ChartXmlSettings())
+                    Using reader = XmlReader.Create(New StringReader(If(classicPart?.ChartSpace?.OuterXml, extendedPart?.ChartSpace?.OuterXml)), ChartXmlSettings())
                         chartSpace = XElement.Load(reader)
                     End Using
                     If palette Is Nothing Then palette = GetThemePalette()
-                    Dim model = New OpenXmlChartModel(chartSpace, palette,
-                        Function(formula) ReadChartReference(formula, If(grid Is Nothing, Nothing, sheetName)))
-                    Dim svg = OpenXmlChartSvg.Render(model, name, rectangle.Width, rectangle.Height, If(font, "Calibri"), date1904)
-                    Dim image As New RenderedChart(svg, "image/svg+xml", "svg", If(String.IsNullOrEmpty(model.Title), name, model.Title))
+                    Dim referenceSheet = If(grid Is Nothing, Nothing, sheetName)
+                    Dim svg As Byte()
+                    Dim title As String
+                    If classicPart IsNot Nothing Then
+                        Dim model = New OpenXmlChartModel(chartSpace, palette, Function(formula) ReadChartReference(formula, referenceSheet))
+                        svg = OpenXmlChartSvg.Render(model, name, rectangle.Width, rectangle.Height, If(font, "Calibri"), date1904)
+                        title = model.Title
+                    Else
+                        Dim model = New OpenXmlExtendedChart(chartSpace, Function(formula, levelRows) ReadExtendedChartReference(formula, referenceSheet, levelRows),
+                                                             options?.MapRegionSource)
+                        svg = model.Render(name, rectangle.Width, rectangle.Height, If(font, "Calibri"), palette)
+                        title = model.Title
+                    End If
+                    Dim image As New RenderedChart(svg, "image/svg+xml", "svg", If(String.IsNullOrEmpty(title), name, title))
+                    If format <> "svg" Then image = options.RasterEncoder.Encode(image, format, rectangle.Width, rectangle.Height)
                     result.Add((image, rectangle))
                 Catch ex As NotSupportedException
                     Throw New NotSupportedException($"Unable to render chart '{name}' on sheet '{sheetName}': {ex.Message}", ex)
@@ -193,6 +211,27 @@ Namespace ExcelOps
         End Function
 
         Private Function ReadChartReference(formula As String, defaultSheet As String) As String()
+            Return ReadChartReferenceLevels(formula, defaultSheet, False, False).Single()
+        End Function
+
+        Private Function ReadExtendedChartReference(formula As String, defaultSheet As String, rowsAreLevels As Boolean) As String()()
+            Dim current = formula.Trim().TrimStart("="c)
+            Dim names = WorkbookPart.Workbook.DefinedNames
+            Dim visited As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+            While Not ChartCellReference.IsMatch(current) AndAlso names IsNot Nothing
+                If Not visited.Add(current) Then Throw New NotSupportedException("The chart data reference contains a circular defined name.")
+                Dim localId As UInteger? = Nothing
+                If defaultSheet IsNot Nothing Then localId = CUInt(WorkbookSheets().IndexOf(FindSheet(defaultSheet)))
+                Dim definitions = names.Elements(Of DefinedName)().Where(Function(item) String.Equals(item.Name?.Value, current, StringComparison.OrdinalIgnoreCase))
+                Dim definition = If(definitions.FirstOrDefault(Function(item) localId.HasValue AndAlso item.LocalSheetId IsNot Nothing AndAlso item.LocalSheetId.Value = localId.Value),
+                                    definitions.FirstOrDefault(Function(item) item.LocalSheetId Is Nothing))
+                If definition Is Nothing Then Exit While
+                current = definition.Text.Trim().TrimStart("="c)
+            End While
+            Return ReadChartReferenceLevels(current, defaultSheet, True, rowsAreLevels)
+        End Function
+
+        Private Function ReadChartReferenceLevels(formula As String, defaultSheet As String, allowRectangle As Boolean, rowsAreLevels As Boolean) As String()()
             Dim reference = ChartCellReference.Match(formula.Trim())
             If Not reference.Success Then Throw New NotSupportedException($"Chart data reference '{formula}' requires a saved chart cache.")
             Dim sheet = If(reference.Groups("sheet").Success, reference.Groups("sheet").Value, defaultSheet)
@@ -201,19 +240,31 @@ Namespace ExcelOps
             If sheet.StartsWith("[", StringComparison.Ordinal) Then Throw New NotSupportedException("External chart references require a saved chart cache.")
             Dim first = ChartCellCoordinates(reference.Groups("first").Value)
             Dim last = If(reference.Groups("last").Success, ChartCellCoordinates(reference.Groups("last").Value), first)
-            If first.Row > last.Row OrElse first.Column > last.Column OrElse (first.Row <> last.Row AndAlso first.Column <> last.Column) Then
+            If first.Row > last.Row OrElse first.Column > last.Column Then Throw New NotSupportedException($"Chart data reference '{formula}' is reversed.")
+            Dim rows = last.Row - first.Row + 1
+            Dim columns = last.Column - first.Column + 1
+            If rows > 1 AndAlso columns > 1 AndAlso Not allowRectangle Then
                 Throw New NotSupportedException($"Chart data reference '{formula}' must be a single row or column.")
             End If
-            Dim points As New List(Of String)
-            For row = first.Row To last.Row
-                For column = first.Column To last.Column
+            ' Chart data uses at most the row count of an XLSX worksheet.
+            If CLng(rows) * columns > RowCount Then Throw New NotSupportedException("The chart data range exceeds the worksheet row limit.")
+            rowsAreLevels = rows > 1 AndAlso columns > 1 AndAlso rowsAreLevels OrElse rows = 1
+            Dim levelCount = If(rowsAreLevels, rows, columns)
+            Dim pointCount = If(rowsAreLevels, columns, rows)
+            Dim levels(levelCount - 1)() As String
+            For level = 0 To levelCount - 1
+                Dim points(pointCount - 1) As String
+                For point = 0 To pointCount - 1
+                    Dim row = first.Row + If(rowsAreLevels, level, point)
+                    Dim column = first.Column + If(rowsAreLevels, point, level)
                     Dim cell = GetCell(sheet, row, column)
                     Dim value = ReadCellValue(sheet, row, column, cell)
                     If TypeOf value Is DateTime Then value = DirectCast(value, DateTime).ToOADate()
-                    points.Add(If(value Is Nothing, Nothing, Convert.ToString(value, CultureInfo.InvariantCulture)))
+                    points(point) = If(value Is Nothing, Nothing, Convert.ToString(value, CultureInfo.InvariantCulture))
                 Next
+                levels(level) = points
             Next
-            Return points.ToArray()
+            Return levels
         End Function
 
         Private Shared Function ChartCellCoordinates(address As String) As (Row As Integer, Column As Integer)

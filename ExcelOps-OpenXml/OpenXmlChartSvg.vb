@@ -24,6 +24,7 @@ Namespace ExcelOps
         Private ReadOnly _categoryLabelAngle As Double
         Private ReadOnly _titleText As String
         Private ReadOnly _cartesianBands As CartesianGroup()
+        Private ReadOnly _dateScale As DateCategoryScale
         Private Const AxisFontSize As Double = 40.0 / 3
         Private Const LegendRowHeight As Double = 23.0
 
@@ -45,10 +46,14 @@ Namespace ExcelOps
             _height = height
             _font = font
             _date1904 = date1904
+            Dim dateAxis = chart.CategoryAxis(chart.Groups(0))
+            If dateAxis?.Name = ChartNamespace + "dateAx" Then
+                _dateScale = New DateCategoryScale(dateAxis, chart.Categories.FirstOrDefault(), chart.Count, date1904)
+            End If
             _legend = Child(chart.Chart, "legend")
             _legendPosition = Value(_legend, "legendPos", "r")
             _legendItems = GetLegendItems()
-            If Not IsCircular AndAlso Not IsNumeric Then
+            If Not IsCircular AndAlso Not IsNumeric AndAlso Not IsRadar AndAlso Not _chart.Groups(0).IsSpatial Then
                 _cartesianBands = _chart.Groups.Select(Function(group) New CartesianGroup(group, _chart.Count)).ToArray()
             End If
             Dim titleSize = TextSize(Child(_chart.Chart, "title"), 24)
@@ -58,13 +63,19 @@ Namespace ExcelOps
 
         Private ReadOnly Property IsCircular As Boolean
             Get
-                Return _chart.Groups(0).Kind = "pieChart" OrElse _chart.Groups(0).Kind = "doughnutChart"
+                Return _chart.Groups(0).IsCircular
             End Get
         End Property
 
         Private ReadOnly Property IsNumeric As Boolean
             Get
                 Return _chart.Groups(0).HasNumericCoordinates
+            End Get
+        End Property
+
+        Private ReadOnly Property IsRadar As Boolean
+            Get
+                Return _chart.Groups(0).Kind = "radarChart"
             End Get
         End Property
 
@@ -79,8 +90,14 @@ Namespace ExcelOps
             Dim plotStyle = Child(_chart.Plot, "spPr")
             Rect(_plot.Left, _plot.Top, _plot.Width, _plot.Height, _chart.Fill(plotStyle, "none"), _chart.Fill(plotStyle?.Element(Art + "ln"), "none"), 1)
 
-            If IsCircular Then
+            If _chart.Groups(0).IsSpatial Then
+                DrawSpatial()
+            ElseIf _chart.Groups(0).Kind = "ofPieChart" Then
+                DrawSplitPie()
+            ElseIf IsCircular Then
                 DrawCircular()
+            ElseIf IsRadar Then
+                DrawRadar()
             ElseIf IsNumeric Then
                 DrawNumeric()
             Else
@@ -112,9 +129,9 @@ Namespace ExcelOps
                 Dim axes = NumericScales(_width, _height)
                 ReserveValueAxisMargins(axes.XAxis, axes.XScale, True, left, right, top, bottom)
                 ReserveValueAxisMargins(axes.YAxis, axes.YScale, False, left, right, top, bottom)
-            ElseIf Not IsCircular Then
+            ElseIf Not IsCircular AndAlso Not IsRadar AndAlso Not _chart.Groups(0).IsSpatial Then
                 Dim horizontal = _chart.Groups(0).Horizontal
-                Dim categoryAxis = _chart.Axis(_chart.Groups(0), "catAx")
+                Dim categoryAxis = _chart.CategoryAxis(_chart.Groups(0))
                 For Each band In _cartesianBands.GroupBy(Function(item) _chart.Axis(item.Group, "valAx"))
                     Dim axis = band.Key
                     Dim scale = New AxisScale(axis, band.ToArray(), If(horizontal, _width, _height))
@@ -259,6 +276,7 @@ Namespace ExcelOps
         End Function
 
         Private Function Category(index As Integer, Optional level As Integer = 0) As String
+            If _dateScale IsNot Nothing AndAlso level = 0 Then Return FormatNumber(_dateScale.Serial(index), DateAxisFormat())
             If level < _chart.Categories.Length AndAlso index < _chart.Categories(level).Length Then
                 Return If(_chart.Categories(level)(index), String.Empty)
             End If
@@ -272,7 +290,8 @@ Namespace ExcelOps
         End Function
 
         Private Shared Function UsesLineColor(group As Group, series As SeriesData) As Boolean
-            Return group.Kind = "lineChart" OrElse (group.Kind = "scatterChart" AndAlso ScatterLines(group) AndAlso
+            Return group.Kind = "lineChart" OrElse (group.Kind = "radarChart" AndAlso Value(group.Xml, "radarStyle") <> "filled") OrElse
+                   (group.Kind = "scatterChart" AndAlso ScatterLines(group) AndAlso
                    Child(series.Xml, "spPr")?.Element(Art + "ln")?.Element(Art + "noFill") Is Nothing)
         End Function
 

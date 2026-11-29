@@ -110,6 +110,72 @@ Partial Public Class OpenXmlExcelOpsTest
     End Sub
 
     <Test>
+    Public Sub OpenXmlChartExport_AxisCoordinatesRespectDateGapsAndLogarithms()
+        For Each kind In {"dated-line", "log-line"}
+            Using workbook = ChartExportWorkbook(kind)
+                Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+                Dim marks = svg.Descendants(SvgNs + "g").Single(Function(node) node.Attribute("clip-path") IsNot Nothing).Elements(SvgNs + "circle").ToArray()
+                Assert.That(marks.Length, [Is].EqualTo(3))
+                If kind = "dated-line" Then
+                    Dim x = marks.Select(Function(mark) CDbl(mark.Attribute("cx"))).ToArray()
+                    Assert.That((x(2) - x(1)) / (x(1) - x(0)), [Is].EqualTo(8).Within(0.01))
+                    Assert.That(svg.Elements(SvgNs + "text").Select(Function(label) label.Value), Does.Contain("2024-01-01"))
+                Else
+                    Dim y = marks.Select(Function(mark) CDbl(mark.Attribute("cy"))).ToArray()
+                    Assert.That(y(0) - y(1), [Is].EqualTo(y(1) - y(2)).Within(0.002))
+                    Assert.That(svg.Elements(SvgNs + "text").Select(Function(label) label.Value), Does.Contain("100"))
+                End If
+            End Using
+        Next
+    End Sub
+
+    <TestCase("column-3d", 12)>
+    <TestCase("cylinder-3d", 36)>
+    <TestCase("pyramid-3d", 10)>
+    <TestCase("bar-3d", 12)>
+    <TestCase("line-3d", 2)>
+    <TestCase("area-3d", 6)>
+    <TestCase("pie-3d", 4)>
+    <TestCase("surface-3d", 2)>
+    <TestCase("surface-top", 4)>
+    Public Sub OpenXmlChartExport_ProjectsSpatialFaces(kind As String, minimumFaces As Integer)
+        Using workbook = ChartExportWorkbook(kind)
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+            Dim faces = svg.Descendants(SvgNs + "path").ToArray()
+            Assert.That(faces.Length, [Is].GreaterThanOrEqualTo(minimumFaces))
+            Assert.That(faces.All(Function(face) Not CStr(face.Attribute("d")).Contains("NaN") AndAlso Not CStr(face.Attribute("d")).Contains("Infinity")), [Is].True)
+            Assert.That(faces.Select(Function(face) CStr(face.Attribute("d"))).Distinct().Count(), [Is].GreaterThanOrEqualTo(minimumFaces))
+            If kind = "surface-top" Then Assert.That(faces.Select(Function(face) CStr(face.Attribute("fill"))).Distinct().Count(), [Is].GreaterThan(1))
+        End Using
+    End Sub
+
+    <TestCase("radar-standard", 0, 0)>
+    <TestCase("radar-marker", 6, 0)>
+    <TestCase("radar-filled", 0, 2)>
+    <TestCase("stock-hlc", 0, 0)>
+    <TestCase("stock-ohlc", 0, 3)>
+    <TestCase("split-pie", 0, 4)>
+    <TestCase("split-bar", 0, 2)>
+    Public Sub OpenXmlChartExport_RendersSpecializedClassicCharts(kind As String, markers As Integer, filledMarks As Integer)
+        Using workbook = ChartExportWorkbook(kind)
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+            Dim plot = If(svg.Descendants(SvgNs + "g").FirstOrDefault(Function(node) node.Attribute("clip-path") IsNot Nothing), svg)
+            If kind.StartsWith("radar", StringComparison.Ordinal) Then
+                Assert.That(plot.Elements(SvgNs + "path").Count(), [Is].GreaterThanOrEqualTo(3))
+                Assert.That(plot.Elements(SvgNs + "path").Count(Function(node) CStr(node.Attribute("fill")) <> "none"), [Is].EqualTo(filledMarks + markers))
+            ElseIf kind.StartsWith("stock", StringComparison.Ordinal) Then
+                Assert.That(plot.Elements(SvgNs + "line").Count(), [Is].GreaterThanOrEqualTo(3))
+                Assert.That(plot.Elements(SvgNs + "rect").Count(), [Is].EqualTo(filledMarks))
+            ElseIf kind = "split-pie" Then
+                Assert.That(plot.Elements(SvgNs + "path").Count(), [Is].EqualTo(filledMarks))
+            Else
+                Assert.That(plot.Elements(SvgNs + "path").Count(), [Is].EqualTo(2))
+                Assert.That(plot.Elements(SvgNs + "rect").Count(Function(node) CStr(node.Attribute("stroke")) = "#FFFFFF"), [Is].EqualTo(filledMarks))
+            End If
+        End Using
+    End Sub
+
+    <Test>
     Public Sub OpenXmlChartExport_UsesWorksheetCellsWhenNumericCacheIsMissing()
         Using workbook = ChartExportWorkbook("clustered", withoutCache:=True)
             Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
@@ -188,6 +254,27 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
+    <TestCase(".PNG", "image/png", "png")>
+    <TestCase("jpeg", "image/jpeg", "jpg")>
+    <TestCase("WEBP", "image/webp", "webp")>
+    Public Sub OpenXmlChartExport_OptionalRasterEncoderPreservesDimensions(format As String, mime As String, extension As String)
+        Using workbook = ChartExportWorkbook("clustered")
+            Dim rendering As New ChartExportOptions With {.Backend = ChartRenderBackend.OpenXmlSvg, .Format = format,
+                                                           .RasterEncoder = New SkiaChartRasterEncoder()}
+            Dim image = workbook.ExportWorksheetCharts("Data", rendering).Single()
+            Assert.That(image.MediaType, [Is].EqualTo(mime))
+            Assert.That(image.FileExtension, [Is].EqualTo(extension))
+            Using memory = image.OpenRead(), decoded = SkiaSharp.SKBitmap.Decode(memory)
+                Assert.That(decoded, [Is].Not.Null)
+                Assert.That(decoded.Width, [Is].EqualTo(480))
+                Assert.That(decoded.Height, [Is].EqualTo(320))
+                Assert.That(decoded.GetPixel(0, 0).Alpha, [Is].GreaterThan(0))
+            End Using
+            Dim html As New HtmlSheetExportOptions With {.ChartOutputMode = HtmlChartOutputMode.Embed, .ChartRendering = rendering}
+            Assert.That(workbook.ExportSheetToHtml("Data", html).ToString(), Does.Contain("data:" & mime & ";base64,"))
+        End Using
+    End Sub
+
     <Test>
     Public Sub OpenXmlChartExport_ExplicitlyRejectsUnsupportedRequests()
         Using workbook = ChartExportWorkbook("clustered")
@@ -197,12 +284,12 @@ Partial Public Class OpenXmlExcelOpsTest
             unsupported.Backend = ChartRenderBackend.NativeExcel
             Assert.That(Assert.Throws(Of NotSupportedException)(Sub() workbook.ExportChartSheet("Chart tab", unsupported)).Message, Does.Contain("NativeExcel"))
         End Using
-        Using workbook = ChartExportWorkbook("bar3DChart")
+        Using workbook = ChartExportWorkbook("futureChart")
             Dim options As New HtmlSheetExportOptions With {.ChartOutputMode = HtmlChartOutputMode.Files}
             Dim target = Path.Combine(_directory, "preserved.html")
             File.WriteAllText(target, "existing")
             Dim errorInfo = Assert.Throws(Of NotSupportedException)(Sub() workbook.ExportSheetToHtml("Data", target, options))
-            Assert.That(errorInfo.Message, Does.Contain("bar3DChart"))
+            Assert.That(errorInfo.Message, Does.Contain("futureChart"))
             Assert.That(File.ReadAllText(target), [Is].EqualTo("existing"))
             Assert.That(Directory.GetDirectories(_directory, "charts-*"), [Is].Empty)
         End Using
@@ -276,6 +363,34 @@ Partial Public Class OpenXmlExcelOpsTest
                 primary = $"<c:{tag}>{style}{series}{bubbleScale}<c:axId val='1'/><c:axId val='2'/></c:{tag}>"
                 axes = "<c:valAx><c:axId val='1'/><c:scaling><c:max val='12'/></c:scaling><c:axPos val='b'/><c:crossAx val='2'/></c:valAx>" &
                     "<c:valAx><c:axId val='2'/><c:scaling><c:max val='12'/></c:scaling><c:axPos val='l'/><c:crossAx val='1'/></c:valAx>"
+            Case "dated-line", "log-line"
+                Dim dataSeries = FixtureSeries("Trend", 0, {1, 10, 100})
+                If group = "dated-line" Then
+                    Dim categoryStart = dataSeries.IndexOf("<c:cat>", StringComparison.Ordinal)
+                    Dim categoryEnd = dataSeries.IndexOf("</c:cat>", StringComparison.Ordinal) + "</c:cat>".Length
+                    dataSeries = dataSeries.Substring(0, categoryStart) & "<c:cat>" & NumericFixturePoints({45292, 45293, 45301}) & "</c:cat>" & dataSeries.Substring(categoryEnd)
+                    axes = "<c:dateAx><c:axId val='1'/><c:scaling/><c:axPos val='b'/><c:crossAx val='2'/><c:majorUnit val='1'/><c:majorTimeUnit val='days'/></c:dateAx>" &
+                           "<c:valAx><c:axId val='2'/><c:scaling/><c:axPos val='l'/><c:crossAx val='1'/></c:valAx>"
+                Else
+                    Dim invalid = FixtureSeries("Hidden on log scale", 1, {0, -1, -2})
+                    dataSeries &= invalid
+                    Dim valueAxisStart = axes.IndexOf("<c:valAx>", StringComparison.Ordinal)
+                    axes = axes.Substring(0, valueAxisStart) & axes.Substring(valueAxisStart).Replace("<c:scaling/>", "<c:scaling><c:logBase val='10'/></c:scaling>")
+                End If
+                primary = $"<c:lineChart><c:grouping val='standard'/>{dataSeries}<c:marker val='1'/><c:axId val='1'/><c:axId val='2'/></c:lineChart>"
+            Case "radar-standard", "radar-marker", "radar-filled"
+                Dim style = group.Substring("radar-".Length)
+                primary = $"<c:radarChart><c:radarStyle val='{style}'/>{first}{second}<c:axId val='1'/><c:axId val='2'/></c:radarChart>"
+            Case "stock-hlc", "stock-ohlc"
+                Dim opening = If(group = "stock-ohlc", FixtureSeries("Open", 0, {7, 5, 16}), "")
+                Dim high = FixtureSeries("High", 1, {12, 15, 20})
+                Dim low = FixtureSeries("Low", 2, {4, 2, 9})
+                Dim closing = FixtureSeries("Close", 3, {9, 3, 14})
+                primary = $"<c:stockChart>{opening}{high}{low}{closing}<c:hiLowLines/><c:axId val='1'/><c:axId val='2'/></c:stockChart>"
+            Case "split-pie", "split-bar"
+                Dim type = group.Substring("split-".Length)
+                primary = $"<c:ofPieChart><c:ofPieType val='{type}'/>{first}<c:splitType val='pos'/><c:splitPos val='2'/></c:ofPieChart>"
+                axes = Nothing
             Case "pie", "doughnut"
                 primary = $"<c:{group}Chart><c:varyColors val='1'/>{first}<c:dLbls><c:showPercent val='1'/></c:dLbls></c:{group}Chart>"
                 axes = Nothing
@@ -284,8 +399,24 @@ Partial Public Class OpenXmlExcelOpsTest
                 axes = Nothing
             Case "line", "area"
                 primary = $"<c:{group}Chart><c:grouping val='standard'/>{first}{second}<c:axId val='1'/><c:axId val='2'/></c:{group}Chart>"
-            Case "bar3DChart"
-                primary = "<c:bar3DChart/>"
+            Case "column-3d", "bar-3d", "cylinder-3d", "pyramid-3d"
+                Dim direction = If(group = "bar-3d", "bar", "col")
+                Dim shape = If(group = "cylinder-3d", "cylinder", If(group = "pyramid-3d", "pyramid", "box"))
+                axes = FixtureAxes(1, 2, If(direction = "bar", "b", "l"), If(direction = "bar", "l", "b"))
+                primary = $"<c:bar3DChart><c:barDir val='{direction}'/><c:grouping val='clustered'/>{first}{second}<c:shape val='{shape}'/><c:axId val='1'/><c:axId val='2'/></c:bar3DChart>"
+            Case "line-3d", "area-3d"
+                Dim tag = If(group = "line-3d", "line3DChart", "area3DChart")
+                primary = $"<c:{tag}>{first}{second}<c:axId val='1'/><c:axId val='2'/><c:axId val='3'/></c:{tag}>"
+                axes &= "<c:serAx><c:axId val='3'/><c:scaling/><c:axPos val='b'/><c:crossAx val='2'/></c:serAx>"
+            Case "pie-3d"
+                primary = $"<c:pie3DChart><c:varyColors val='1'/>{first}</c:pie3DChart>"
+                axes = Nothing
+            Case "surface-3d", "surface-top"
+                Dim tag = If(group = "surface-3d", "surface3DChart", "surfaceChart")
+                primary = $"<c:{tag}>{first}{second}<c:axId val='1'/><c:axId val='2'/><c:axId val='3'/></c:{tag}>"
+                axes &= "<c:serAx><c:axId val='3'/><c:scaling/><c:axPos val='b'/><c:crossAx val='2'/></c:serAx>"
+            Case "futureChart"
+                primary = "<c:futureChart/>"
             Case Else
                 Dim grouping = If(group = "bar" OrElse group = "combo" OrElse group = "crossing", "clustered", group)
                 If group = "crossing" Then
@@ -299,7 +430,7 @@ Partial Public Class OpenXmlExcelOpsTest
         End Select
         Dim content = "<c:chartSpace xmlns:c='http://schemas.openxmlformats.org/drawingml/2006/chart' xmlns:a='http://schemas.openxmlformats.org/drawingml/2006/main'>" &
             "<c:chart><c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Example &lt;chart&gt; &amp; totals</a:t></a:r></a:p></c:rich></c:tx></c:title>" &
-            $"<c:plotArea>{primary}{secondary}{axes}</c:plotArea><c:legend><c:legendPos val='b'/></c:legend></c:chart></c:chartSpace>"
+            $"<c:view3D><c:rotX val='20'/><c:rotY val='30'/></c:view3D><c:plotArea>{primary}{secondary}{axes}</c:plotArea><c:legend><c:legendPos val='b'/></c:legend></c:chart></c:chartSpace>"
         Using input As New MemoryStream(Encoding.UTF8.GetBytes(content))
             chart.FeedData(input)
         End Using
