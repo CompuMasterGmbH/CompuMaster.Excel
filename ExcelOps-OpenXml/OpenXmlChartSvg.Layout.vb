@@ -1,4 +1,5 @@
-﻿Imports CompuMaster.Excel.ExcelOps.OpenXmlChartModel
+﻿Imports System.Xml.Linq
+Imports CompuMaster.Excel.ExcelOps.OpenXmlChartModel
 
 Namespace ExcelOps
     Friend NotInheritable Partial Class OpenXmlChartSvg
@@ -44,6 +45,53 @@ Namespace ExcelOps
             If right <= left OrElse bottom <= top Then Return Nothing
             Return New Bounds(left, top, right - left, bottom - top)
         End Function
+
+        Private Function ReadManualAnnotationPosition(layout As XElement, defaultLeft As Double, defaultTop As Double) As (X As Double?, Y As Double?)
+            Return (ResolveAnnotationPosition(layout, "x", defaultLeft, _width), ResolveAnnotationPosition(layout, "y", defaultTop, _height))
+        End Function
+
+        Private Shared Function ResolveAnnotationPosition(layout As XElement, coordinate As String, automatic As Double, chartSize As Double) As Double?
+            Dim offset = Number(Value(layout, coordinate))
+            Dim edge = Value(layout, coordinate & "Mode") = "edge"
+            If Not offset.HasValue OrElse Not IsLayoutFraction(offset, If(edge, 0, -1)) Then Return Nothing
+            Return offset.Value * chartSize + If(edge, -ManualLayoutOriginInset, automatic)
+        End Function
+
+        Private Function ReadTitleStyle(title As XElement) As (Size As Double, Color As String, Bold As Boolean, Italic As Boolean, Typeface As String, ExcelDefault As Boolean)
+            Dim compatibility = _chart.ChartSpace.Elements(XName.Get("AlternateContent", "http://schemas.openxmlformats.org/markup-compatibility/2006"))
+            Dim defaultPreset = _chart.ChartSpace.Elements(ChartNamespace + "style").Concat(compatibility.Descendants(ChartNamespace + "style")).
+                Any(Function(style) CStr(style.Attribute("val")) = "2")
+            Dim rich = Child(Child(title, "tx"), "rich")
+            Dim paragraph = rich?.Element(Art + "p")
+            Dim properties = {paragraph?.Element(Art + "r")?.Element(Art + "rPr"),
+                              paragraph?.Element(Art + "pPr")?.Element(Art + "defRPr"),
+                              Child(title, "txPr")?.Descendants(Art + "defRPr").FirstOrDefault()}.
+                Where(Function(item) item IsNot Nothing).ToArray()
+            Dim size = properties.Select(Function(item) Number(CStr(item.Attribute("sz")))).FirstOrDefault(Function(value) value.HasValue AndAlso value.Value > 0)
+            Dim color = properties.Select(Function(item) _chart.Fill(item, Nothing)).FirstOrDefault(Function(value) value IsNot Nothing)
+            Dim bold = properties.Select(Function(item) CStr(item.Attribute("b"))).FirstOrDefault(Function(value) value IsNot Nothing)
+            Dim italic = properties.Select(Function(item) CStr(item.Attribute("i"))).FirstOrDefault(Function(value) value IsNot Nothing)
+            Dim family = properties.Select(Function(item) CStr(item.Element(Art + "latin")?.Attribute("typeface"))).
+                FirstOrDefault(Function(value) Not String.IsNullOrWhiteSpace(value) AndAlso Not value.StartsWith("+", StringComparison.Ordinal))
+            Return (If(size, 1800) / 75.0, If(color, If(defaultPreset, _chart.Palette(1), "#595959")),
+                    If(bold Is Nothing, defaultPreset, bold = "1" OrElse bold = "true"),
+                    italic = "1" OrElse italic = "true", family, defaultPreset)
+        End Function
+
+        Private Sub DrawTitle()
+            If String.IsNullOrEmpty(_titleText) Then Return
+            Dim title = Child(_chart.Chart, "title")
+            Dim size = _titleStyle.Size
+            Dim baseline = If(_titleStyle.ExcelDefault, 10, 4) + size
+            Dim manual = Child(Child(title, "layout"), "manualLayout")
+            Dim padding = size * 0.55
+            Dim textWidth = _titleText.Split(ChrW(10)).Max(Function(line) Measure(line, size))
+            Dim position = ReadManualAnnotationPosition(manual, (_width - textWidth) / 2 - padding, baseline - size * 1.37)
+            Dim x = If(position.X.HasValue, position.X.GetValueOrDefault() + padding, _width / 2)
+            Dim y = If(position.Y.HasValue, position.Y.GetValueOrDefault() + size * 1.37, baseline)
+            Label(x, y, _titleText, If(position.X.HasValue, "start", "middle"), size, _titleStyle.Color,
+                  bold:=_titleStyle.Bold, italic:=_titleStyle.Italic, typeface:=_titleStyle.Typeface)
+        End Sub
 
         Private Shared Function IsLayoutFraction(fraction As Double?, minimum As Double) As Boolean
             Return Not fraction.HasValue OrElse (fraction.Value >= minimum AndAlso fraction.Value <= 1)

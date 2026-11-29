@@ -23,6 +23,7 @@ Namespace ExcelOps
         Private ReadOnly _numberFormats As New Dictionary(Of String, NumberFormat)(StringComparer.Ordinal)
         Private ReadOnly _categoryLabelAngle As Double
         Private ReadOnly _titleText As String
+        Private ReadOnly _titleStyle As (Size As Double, Color As String, Bold As Boolean, Italic As Boolean, Typeface As String, ExcelDefault As Boolean)
         Private ReadOnly _cartesianBands As CartesianGroup()
         Private ReadOnly _spatialScale As AxisScale
         Private ReadOnly _surfaceBands As SurfaceBand()
@@ -67,8 +68,8 @@ Namespace ExcelOps
                 End If
             End If
             _legendItems = GetLegendItems()
-            Dim titleSize = TextSize(Child(_chart.Chart, "title"), 24)
-            _titleText = WrapText(_chart.Title, _width - 32, titleSize)
+            _titleStyle = ReadTitleStyle(Child(_chart.Chart, "title"))
+            _titleText = WrapText(_chart.Title, _width - 32, _titleStyle.Size)
             _plot = GetPlotBounds(_categoryLabelAngle)
         End Sub
 
@@ -114,11 +115,7 @@ Namespace ExcelOps
             Else
                 DrawCartesian()
             End If
-            If Not String.IsNullOrEmpty(_chart.Title) Then
-                Dim titleElement = Child(_chart.Chart, "title")
-                Dim size = TextSize(titleElement, 24)
-                Label(_width / 2, 4 + size, _titleText, "middle", size, TextColor(titleElement, "#595959"))
-            End If
+            DrawTitle()
             DrawLegend()
             DrawGradientDefinitions()
             _writer.WriteEndElement()
@@ -130,7 +127,7 @@ Namespace ExcelOps
             Dim title = Child(_chart.Chart, "title")
             Dim overlay = If(Child(title, "overlay") Is Nothing, title IsNot Nothing AndAlso Child(title, "tx") Is Nothing, Enabled(title, "overlay"))
             Dim top = If(String.IsNullOrEmpty(_titleText) OrElse overlay, 10,
-                         22 + TextSize(title, 24) * 1.2 * _titleText.Split(ChrW(10)).Length)
+                         22 + _titleStyle.Size * 1.2 * _titleText.Split(ChrW(10)).Length)
             Dim useClassicMargins = Not IsRadar AndAlso Not _chart.Groups(0).IsSpatial
             Dim bottom = _height - If(IsCircular OrElse useClassicMargins, 20, 12)
             If _legendItems.Count > 0 AndAlso Not Enabled(_legend, "overlay") Then
@@ -231,12 +228,13 @@ Namespace ExcelOps
             Return Math.Min(_width * 0.45, 25 + _legendItems.Max(Function(item) Measure(item.Name, AxisFontSize)))
         End Function
 
-        Private Function LegendRows() As List(Of List(Of (Name As String, Color As String, IsLine As Boolean)))
+        Private Function LegendRows(Optional lineWidth As Double? = Nothing) As List(Of List(Of (Name As String, Color As String, IsLine As Boolean)))
+            Dim available = If(lineWidth, _width - 12)
             Dim rows As New List(Of List(Of (Name As String, Color As String, IsLine As Boolean)))
             Dim occupied = 0.0
             For Each item In _legendItems
                 Dim width = LegendItemWidth(item.Name)
-                If rows.Count = 0 OrElse (occupied > 0 AndAlso occupied + width > _width - 12) Then
+                If rows.Count = 0 OrElse (occupied > 0 AndAlso occupied + width > available) Then
                     rows.Add(New List(Of (Name As String, Color As String, IsLine As Boolean)))
                     occupied = 0
                 End If
@@ -248,19 +246,34 @@ Namespace ExcelOps
 
         Private Sub DrawLegend()
             If _legendItems.Count = 0 Then Return
-            If _legendPosition = "r" OrElse _legendPosition = "tr" OrElse _legendPosition = "l" Then
+            Dim manual = Child(Child(_legend, "layout"), "manualLayout")
+            Dim fontSize = TextSize(_legend, AxisFontSize)
+            Dim padding = fontSize * 0.8
+            Dim firstBaseline = fontSize * 1.6
+            Dim vertical = _legendPosition = "r" OrElse _legendPosition = "tr" OrElse _legendPosition = "l"
+            If vertical Then
                 Dim x = If(_legendPosition = "l", 10, _width - LegendWidth() + 2)
                 Dim y = If(_legendPosition = "tr", _plot.Top + 12, (_height - _legendItems.Count * 16) / 2 + 12)
+                Dim position = ReadManualAnnotationPosition(manual, x - padding, y - firstBaseline)
+                If position.X.HasValue Then x = position.X.Value + padding
+                If position.Y.HasValue Then y = position.Y.Value + firstBaseline
+                Dim lineKeyWidth = If(position.X.HasValue OrElse position.Y.HasValue, fontSize * 2, 9)
                 For Each item In _legendItems
-                    DrawLegendItem(item, x, y)
+                    DrawLegendItem(item, x, y, lineKeyWidth)
                     y += 16
                 Next
                 Return
             End If
-            Dim rows = LegendRows()
+            Dim width = Number(Value(manual, "w"))
+            Dim rows = LegendRows(If(width.HasValue AndAlso width.Value > 0 AndAlso width.Value <= 1 AndAlso Value(manual, "wMode") <> "edge",
+                                     width * _width - 2 * padding, Nothing))
             Dim rowY = If(_legendPosition = "t", _plot.Top - rows.Count * LegendRowHeight + 10, _height - rows.Count * LegendRowHeight - 6)
+            Dim manualY = ReadManualAnnotationPosition(manual, 0, rowY - firstBaseline).Y
+            If manualY.HasValue Then rowY = manualY.Value + firstBaseline
             For Each row In rows
                 Dim rowX = Math.Max(5, (_width - row.Sum(Function(item) LegendItemWidth(item.Name))) / 2)
+                Dim manualX = ReadManualAnnotationPosition(manual, rowX - padding, 0).X
+                If manualX.HasValue Then rowX = manualX.Value + padding
                 For Each item In row
                     DrawLegendItem(item, rowX, rowY)
                     rowX += LegendItemWidth(item.Name)
@@ -269,13 +282,13 @@ Namespace ExcelOps
             Next
         End Sub
 
-        Private Sub DrawLegendItem(item As (Name As String, Color As String, IsLine As Boolean), x As Double, y As Double)
+        Private Sub DrawLegendItem(item As (Name As String, Color As String, IsLine As Boolean), x As Double, y As Double, Optional lineWidth As Double = 9)
             If item.IsLine Then
-                Line(x, y - 4, x + 9, y - 4, item.Color, 2)
+                Line(x, y - 4, x + lineWidth, y - 4, item.Color, 2)
             Else
                 Rect(x, y - 8, 8, 8, item.Color)
             End If
-            Label(x + 12, y, item.Name, "start", TextSize(_legend, AxisFontSize), TextColor(_legend, "#595959"))
+            Label(x + If(item.IsLine, lineWidth + 3, 12), y, item.Name, "start", TextSize(_legend, AxisFontSize), TextColor(_legend, "#595959"))
         End Sub
 
         Private Shared Function LegendItemWidth(name As String) As Double
@@ -410,9 +423,13 @@ Namespace ExcelOps
             _writer.WriteEndElement()
         End Sub
 
-        Private Sub Label(x As Double, y As Double, text As String, align As String, size As Double, color As String, Optional angle As Double = 0)
+        Private Sub Label(x As Double, y As Double, text As String, align As String, size As Double, color As String, Optional angle As Double = 0,
+                          Optional bold As Boolean = False, Optional italic As Boolean = False, Optional typeface As String = Nothing)
             If String.IsNullOrEmpty(text) Then Return
             Start("text", "x", N(x), "y", N(y), "text-anchor", align, "font-size", N(size), "fill", color)
+            If bold Then _writer.WriteAttributeString("font-weight", "bold")
+            If italic Then _writer.WriteAttributeString("font-style", "italic")
+            If typeface IsNot Nothing Then _writer.WriteAttributeString("font-family", typeface & ", " & _font & ", Arial, sans-serif")
             If angle <> 0 Then _writer.WriteAttributeString("transform", $"rotate({N(angle)} {N(x)} {N(y)})")
             Dim lines = text.Split(ChrW(10))
             If lines.Length = 1 Then

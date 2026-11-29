@@ -258,6 +258,35 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
+    <Test>
+    Public Sub OpenXmlChartExport_RendersSavedTitleStyleAndTitleAndLegendPositions()
+        Using workbook = ChartExportWorkbook("manual-title-and-legend")
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+            Dim title = svg.Elements(SvgNs + "text").Single(Function(item) item.Value = "Placed title")
+            Assert.That(CStr(title.Attribute("fill")), [Is].EqualTo("#FF0000"))
+            Assert.That(CDbl(title.Attribute("font-size")), [Is].EqualTo(21.333).Within(0.001))
+            Assert.That(title.Attribute("font-weight"), [Is].Null)
+            Assert.That(CStr(title.Attribute("font-style")), [Is].EqualTo("italic"))
+            Assert.That(CStr(title.Attribute("font-family")), Does.StartWith("Arial, "))
+            Assert.That(CDbl(title.Attribute("x")), [Is].EqualTo(126.4).Within(0.001))
+            Assert.That(CDbl(title.Attribute("y")), [Is].EqualTo(81.493).Within(0.001))
+
+            Dim legend = svg.Elements(SvgNs + "text").Single(Function(item) item.Value = "First")
+            Assert.That(CDbl(legend.Attribute("x")), [Is].EqualTo(395).Within(0.002))
+            Assert.That(CDbl(legend.Attribute("y")), [Is].EqualTo(198.4).Within(0.002))
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub OpenXmlChartExport_DefaultExcelStyleUsesBoldChartTitle()
+        Using workbook = ChartExportWorkbook("styled-automatic-title")
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+            Dim title = svg.Elements(SvgNs + "text").Single(Function(item) item.Value = "First" AndAlso CStr(item.Attribute("font-size")) = "24")
+            Assert.That(CStr(title.Attribute("font-weight")), [Is].EqualTo("bold"))
+            Assert.That(CStr(title.Attribute("fill")), [Is].EqualTo("#000000"))
+        End Using
+    End Sub
+
     <TestCase("manual-inner-lengths")>
     <TestCase("manual-inner-edges")>
     Public Sub OpenXmlChartExport_ManualInnerPlotAcceptsLengthsAndEndEdges(kind As String)
@@ -541,6 +570,7 @@ Partial Public Class OpenXmlExcelOpsTest
         Dim first = FixtureSeries("First", 0, {5, -2, 9}, withoutCache)
         Dim second = FixtureSeries("Second", 1, {3, -3, 20})
         Dim plotLayout = ""
+        Dim chartStyle = ""
         Dim legend = "<c:legend><c:legendPos val='b'/></c:legend>"
         Dim title = "<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Example &lt;chart&gt; &amp; totals</a:t></a:r></a:p></c:rich></c:tx></c:title>"
         Select Case group
@@ -555,6 +585,19 @@ Partial Public Class OpenXmlExcelOpsTest
                     Case "auto-title-overlay" : title = "<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>First</a:t></a:r></a:p></c:rich></c:tx><c:overlay val='1'/></c:title>"
                     Case Else : title = "<c:autoTitleDeleted val='0'/>"
                 End Select
+            Case "manual-title-and-legend", "styled-automatic-title"
+                chartStyle = "<c:style val='2'/>"
+                primary = $"<c:lineChart>{first}<c:axId val='1'/><c:axId val='2'/></c:lineChart>"
+                title = "<c:autoTitleDeleted val='0'/>"
+                If group = "manual-title-and-legend" Then
+                    title = "<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz='1600' b='0' i='1'>" &
+                        "<a:solidFill><a:srgbClr val='FF0000'/></a:solidFill><a:latin typeface='Arial'/></a:defRPr></a:pPr>" &
+                        "<a:r><a:t>Placed title</a:t></a:r></a:p></c:rich></c:tx>" &
+                        "<c:layout><c:manualLayout><c:xMode val='edge'/><c:yMode val='edge'/><c:x val='0.25'/><c:y val='0.18'/></c:manualLayout></c:layout>" &
+                        "<c:overlay val='1'/></c:title>"
+                    legend = "<c:legend><c:legendPos val='r'/><c:layout><c:manualLayout><c:xMode val='edge'/><c:yMode val='edge'/>" &
+                        "<c:x val='0.75'/><c:y val='0.57'/></c:manualLayout></c:layout><c:overlay val='1'/></c:legend>"
+                End If
             Case "auto-scale-line", "auto-scale-column", "auto-scale-bar", "auto-scale-scatter"
                 legend = ""
                 Dim values = {3, 6, 5, 9, 12, 13}
@@ -690,7 +733,7 @@ Partial Public Class OpenXmlExcelOpsTest
                 End If
         End Select
         Dim content = "<c:chartSpace xmlns:c='http://schemas.openxmlformats.org/drawingml/2006/chart' xmlns:a='http://schemas.openxmlformats.org/drawingml/2006/main'>" &
-            "<c:chart>" & title &
+            chartStyle & "<c:chart>" & title &
             $"<c:view3D><c:rotX val='20'/><c:rotY val='30'/></c:view3D><c:plotArea>{plotLayout}{primary}{secondary}{axes}</c:plotArea>{legend}</c:chart></c:chartSpace>"
         Using input As New MemoryStream(Encoding.UTF8.GetBytes(content))
             chart.FeedData(input)
