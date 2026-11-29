@@ -15,6 +15,15 @@ For a full engine overview and comparison chart, please see https://github.com/C
 
 ## Examples
 
+### Export Charts
+
+On Windows, `ExportChartSheetImage` renders a chart sheet through Excel's native PNG filter. `ExportChartImage` renders every chart embedded on a worksheet in Excel's chart object order. The returned images are independent of the workbook and the export's temporary files. Dispose them after use.
+
+```C#
+using var chart = workbook.ExportChartSheetImage("Sales Chart");
+chart.Save("sales.png", System.Drawing.Imaging.ImageFormat.Png);
+```
+
 ### Excel diagnostic logs
 
 `MsExcelDataOperations.DiagnosticLogFiles` and `MsExcelApplicationWrapper.DiagnosticLogFiles` return read-only snapshots of existing, positively associated Office diagnostic logs. Reading these properties does not start Excel or create logs. Surviving paths remain available after closing the application.

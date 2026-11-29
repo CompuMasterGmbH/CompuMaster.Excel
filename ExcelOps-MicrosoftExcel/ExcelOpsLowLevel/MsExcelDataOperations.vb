@@ -1,6 +1,7 @@
 ﻿Option Explicit On
 Option Strict On
 
+Imports System.IO
 Imports System.Text
 Imports CompuMaster.Excel.ExcelOps.ExcelDataOperationsOptions
 Imports CompuMaster.Excel.MsExcelCom
@@ -1637,13 +1638,57 @@ Namespace Global.CompuMaster.Excel.ExcelOps
         End Sub
 
         ''' <inheritdoc/>
+        ''' <remarks>Uses the native Excel PNG filter. Dispose the returned image when it is no longer needed.</remarks>
         Public Overrides Function ExportChartSheetImage(chartSheetName As String) As System.Drawing.Image
-            Throw New NotImplementedException()
+            Dim chart As MsExcel.Chart
+            Try
+                chart = DirectCast(Me.Workbook.Charts.Item(chartSheetName), MsExcel.Chart)
+            Catch ex As System.Runtime.InteropServices.COMException When ex.HResult = &H8002000B
+                Throw New ArgumentException("Chart sheet not found: " & chartSheetName, NameOf(chartSheetName), ex)
+            End Try
+            Return ExportNativeChartImage(chart)
         End Function
 
         ''' <inheritdoc/>
+        ''' <remarks>Uses the native Excel PNG filter. Dispose each returned image when it is no longer needed.</remarks>
         Public Overrides Function ExportChartImage(workSheetName As String) As System.Drawing.Image()
-            Throw New NotImplementedException()
+            Dim worksheet As MsExcel.Worksheet
+            Try
+                worksheet = DirectCast(Me.Workbook.Worksheets.Item(workSheetName), MsExcel.Worksheet)
+            Catch ex As System.Runtime.InteropServices.COMException When ex.HResult = &H8002000B
+                Throw New ArgumentException("Worksheet not found: " & workSheetName, NameOf(workSheetName), ex)
+            End Try
+
+            Dim chartObjects = DirectCast(worksheet.ChartObjects(), MsExcel.ChartObjects)
+            Dim images As New List(Of System.Drawing.Image)(chartObjects.Count)
+            Try
+                For index = 1 To chartObjects.Count
+                    Dim chartObject = DirectCast(chartObjects.Item(index), MsExcel.ChartObject)
+                    images.Add(ExportNativeChartImage(chartObject.Chart))
+                Next
+                Return images.ToArray()
+            Catch
+                For Each image In images
+                    image.Dispose()
+                Next
+                Throw
+            End Try
+        End Function
+
+        Private Shared Function ExportNativeChartImage(chart As MsExcel.Chart) As System.Drawing.Image
+            Dim exportPath = Path.Combine(Path.GetTempPath(), "CompuMasterExcelChart-" & Guid.NewGuid().ToString("N") & ".png")
+            Try
+                If Not chart.Export(exportPath, "PNG", Interactive:=False) Then
+                    Throw New IOException("Microsoft Excel could not export the chart with its PNG filter.")
+                End If
+                Using stream As New MemoryStream(File.ReadAllBytes(exportPath))
+                    Using image = System.Drawing.Image.FromStream(stream, useEmbeddedColorManagement:=False, validateImageData:=True)
+                        Return New System.Drawing.Bitmap(image)
+                    End Using
+                End Using
+            Finally
+                File.Delete(exportPath)
+            End Try
         End Function
 
         ''' <inheritdoc/>
