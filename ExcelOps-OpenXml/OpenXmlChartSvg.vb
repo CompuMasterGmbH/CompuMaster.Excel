@@ -129,7 +129,8 @@ Namespace ExcelOps
             Dim overlay = If(Child(title, "overlay") Is Nothing, title IsNot Nothing AndAlso Child(title, "tx") Is Nothing, Enabled(title, "overlay"))
             Dim top = If(String.IsNullOrEmpty(_titleText) OrElse overlay, 10,
                          22 + TextSize(title, 24) * 1.2 * _titleText.Split(ChrW(10)).Length)
-            Dim bottom = _height - If(IsCircular, 20, 12)
+            Dim useClassicMargins = Not IsRadar AndAlso Not _chart.Groups(0).IsSpatial
+            Dim bottom = _height - If(IsCircular OrElse useClassicMargins, 20, 12)
             If _legendItems.Count > 0 AndAlso Not Enabled(_legend, "overlay") Then
                 Select Case _legendPosition
                     Case "l" : left += LegendWidth()
@@ -138,6 +139,7 @@ Namespace ExcelOps
                     Case Else : bottom -= LegendRows().Count * LegendRowHeight
                 End Select
             End If
+            Dim outerPlot As New Bounds(left, top, right - left, bottom - top)
             If IsNumeric Then
                 Dim axes = NumericScales(_width, _height)
                 ReserveValueAxisMargins(axes.XAxis, axes.XScale, True, left, right, top, bottom)
@@ -169,23 +171,8 @@ Namespace ExcelOps
                     End If
                 End If
             End If
-            Dim manual = Child(Child(_chart.Plot, "layout"), "manualLayout")
-            If manual IsNot Nothing AndAlso Value(manual, "layoutTarget") = "inner" Then
-                Dim w = Number(Value(manual, "w"))
-                Dim h = Number(Value(manual, "h"))
-                If w.HasValue AndAlso w.Value > 0 Then right = left + w.Value * _width
-                If h.HasValue AndAlso h.Value > 0 Then bottom = top + h.Value * _height
-                If Value(manual, "xMode") = "edge" AndAlso Number(Value(manual, "x")).HasValue Then
-                    Dim shift = Number(Value(manual, "x")).Value * _width - left
-                    left += shift
-                    right += shift
-                End If
-                If Value(manual, "yMode") = "edge" AndAlso Number(Value(manual, "y")).HasValue Then
-                    Dim shift = Number(Value(manual, "y")).Value * _height - top
-                    top += shift
-                    bottom += shift
-                End If
-            End If
+            Dim manualPlot = GetManualPlotBounds(outerPlot, New Bounds(left, top, right - left, bottom - top))
+            If manualPlot.HasValue Then Return manualPlot.Value
             left = Math.Max(0, Math.Min(_width * 0.75, left))
             top = Math.Max(0, Math.Min(_height * 0.75, top))
             Return New Bounds(left, top, Math.Max(_width * 0.05, Math.Min(_width, right) - left),

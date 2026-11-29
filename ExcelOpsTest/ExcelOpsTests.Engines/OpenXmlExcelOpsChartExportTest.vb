@@ -239,6 +239,43 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
+    <TestCase("manual-inner-lengths")>
+    <TestCase("manual-inner-edges")>
+    Public Sub OpenXmlChartExport_ManualInnerPlotAcceptsLengthsAndEndEdges(kind As String)
+        Dim plot = ReadChartFixturePlot(kind)
+        Assert.That(plot.X, [Is].EqualTo(90.667).Within(0.002))
+        Assert.That(plot.Y, [Is].EqualTo(74.667).Within(0.002))
+        Assert.That(plot.Width, [Is].EqualTo(240).Within(0.002))
+        Assert.That(plot.Height, [Is].EqualTo(144).Within(0.002))
+    End Sub
+
+    <Test>
+    Public Sub OpenXmlChartExport_ManualPlotUsesRelativeOffsetsAndReservesOuterAxisLabels()
+        Dim inner = ReadChartFixturePlot("manual-inner-lengths")
+        Dim outer = ReadChartFixturePlot("manual-outer-lengths")
+        Assert.That(ReadChartFixturePlot("manual-outer-default"), [Is].EqualTo(outer))
+        Assert.That(outer.X, [Is].GreaterThan(inner.X))
+        Assert.That(outer.Y, [Is].GreaterThan(inner.Y))
+        Assert.That(outer.Width, [Is].LessThan(inner.Width))
+        Assert.That(outer.Height, [Is].LessThan(inner.Height))
+
+        Dim centered = ReadChartFixturePlot("manual-centered")
+        Dim offset = ReadChartFixturePlot("manual-offset")
+        Assert.That(offset.X - centered.X, [Is].EqualTo(24).Within(0.002))
+        Assert.That(offset.Y - centered.Y, [Is].EqualTo(-9.6).Within(0.002))
+        Assert.That(offset.Width, [Is].EqualTo(inner.Width))
+        Assert.That(offset.Height, [Is].EqualTo(inner.Height))
+        Assert.That(ReadChartFixturePlot("manual-invalid"), [Is].EqualTo(ReadChartFixturePlot("clustered")))
+    End Sub
+
+    Private Shared Function ReadChartFixturePlot(kind As String) As (X As Double, Y As Double, Width As Double, Height As Double)
+        Using workbook = ChartExportWorkbook(kind)
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+            Dim plot = svg.Descendants(SvgNs + "clipPath").Single().Element(SvgNs + "rect")
+            Return (CDbl(plot.Attribute("x")), CDbl(plot.Attribute("y")), CDbl(plot.Attribute("width")), CDbl(plot.Attribute("height")))
+        End Using
+    End Function
+
     <Test>
     Public Sub OpenXmlChartExport_ResolvesLinearGradientColorsAndOpacity()
         Using workbook = ChartExportWorkbook("column-gradient")
@@ -482,6 +519,7 @@ Partial Public Class OpenXmlExcelOpsTest
         Dim axes = FixtureAxes(1, 2, If(group = "bar", "b", "l"), If(group = "bar", "l", "b"))
         Dim first = FixtureSeries("First", 0, {5, -2, 9}, withoutCache)
         Dim second = FixtureSeries("Second", 1, {3, -3, 20})
+        Dim plotLayout = ""
         Dim title = "<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Example &lt;chart&gt; &amp; totals</a:t></a:r></a:p></c:rich></c:tx></c:title>"
         Select Case group
             Case "auto-title", "auto-title-deleted", "auto-title-absent", "auto-title-unnamed", "auto-title-multiple",
@@ -495,6 +533,19 @@ Partial Public Class OpenXmlExcelOpsTest
                     Case "auto-title-overlay" : title = "<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>First</a:t></a:r></a:p></c:rich></c:tx><c:overlay val='1'/></c:title>"
                     Case Else : title = "<c:autoTitleDeleted val='0'/>"
                 End Select
+            Case "manual-inner-lengths", "manual-inner-edges", "manual-centered", "manual-offset", "manual-outer-lengths",
+                 "manual-outer-default", "manual-invalid"
+                Dim relative = group = "manual-centered" OrElse group = "manual-offset"
+                Dim positionMode = If(relative, "factor", "edge")
+                Dim sizeMode = If(group = "manual-inner-edges", "edge", "factor")
+                Dim x = If(relative, If(group = "manual-offset", "0.05", "0"), "0.2")
+                Dim y = If(relative, If(group = "manual-offset", "-0.03", "0"), "0.25")
+                Dim w = If(group = "manual-invalid", "2", If(sizeMode = "edge", "0.7", "0.5"))
+                Dim h = If(sizeMode = "edge", "0.7", "0.45")
+                Dim target = If(group = "manual-outer-default", "", $"<c:layoutTarget val='{If(group = "manual-outer-lengths", "outer", "inner")}'/>")
+                plotLayout = $"<c:layout><c:manualLayout>{target}<c:xMode val='{positionMode}'/><c:yMode val='{positionMode}'/>" &
+                    $"<c:wMode val='{sizeMode}'/><c:hMode val='{sizeMode}'/><c:x val='{x}'/><c:y val='{y}'/><c:w val='{w}'/><c:h val='{h}'/></c:manualLayout></c:layout>"
+                primary = $"<c:barChart><c:barDir val='col'/><c:grouping val='clustered'/>{first}{second}<c:axId val='1'/><c:axId val='2'/></c:barChart>"
             Case "scatter-marker", "scatter-lineMarker", "scatter-smoothMarker", "bubble-area", "bubble-w"
                 Dim kindAndStyle = group.Split("-"c)
                 Dim tag = kindAndStyle(0) & "Chart"
@@ -595,7 +646,7 @@ Partial Public Class OpenXmlExcelOpsTest
         End Select
         Dim content = "<c:chartSpace xmlns:c='http://schemas.openxmlformats.org/drawingml/2006/chart' xmlns:a='http://schemas.openxmlformats.org/drawingml/2006/main'>" &
             "<c:chart>" & title &
-            $"<c:view3D><c:rotX val='20'/><c:rotY val='30'/></c:view3D><c:plotArea>{primary}{secondary}{axes}</c:plotArea><c:legend><c:legendPos val='b'/></c:legend></c:chart></c:chartSpace>"
+            $"<c:view3D><c:rotX val='20'/><c:rotY val='30'/></c:view3D><c:plotArea>{plotLayout}{primary}{secondary}{axes}</c:plotArea><c:legend><c:legendPos val='b'/></c:legend></c:chart></c:chartSpace>"
         Using input As New MemoryStream(Encoding.UTF8.GetBytes(content))
             chart.FeedData(input)
         End Using
