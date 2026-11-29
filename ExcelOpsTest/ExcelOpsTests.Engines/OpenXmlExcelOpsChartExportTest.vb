@@ -196,6 +196,23 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
+    <TestCase("auto-title", "First", 50.8)>
+    <TestCase("auto-title-deleted", Nothing, 10.0)>
+    <TestCase("auto-title-absent", Nothing, 10.0)>
+    <TestCase("auto-title-unnamed", Nothing, 10.0)>
+    <TestCase("auto-title-multiple", Nothing, 10.0)>
+    <TestCase("auto-title-empty-element", "First", 10.0)>
+    <TestCase("auto-title-overlay", "First", 10.0)>
+    Public Sub OpenXmlChartExport_ReservesSpaceForExcelAutomaticTitles(kind As String, title As String, top As Double)
+        Using workbook = ChartExportWorkbook(kind)
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+            Dim topEdge = CDbl(svg.Descendants(SvgNs + "clipPath").Single().Element(SvgNs + "rect").Attribute("y"))
+            Assert.That(topEdge, [Is].EqualTo(top).Within(0.001))
+            Dim firstLabel = svg.Elements(SvgNs + "text").FirstOrDefault(Function(label) CStr(label.Attribute("font-size")) = "24")
+            Assert.That(firstLabel?.Value, [Is].EqualTo(title))
+        End Using
+    End Sub
+
     <Test>
     Public Sub OpenXmlChartExport_ResolvesLinearGradientColorsAndOpacity()
         Using workbook = ChartExportWorkbook("column-gradient")
@@ -439,7 +456,19 @@ Partial Public Class OpenXmlExcelOpsTest
         Dim axes = FixtureAxes(1, 2, If(group = "bar", "b", "l"), If(group = "bar", "l", "b"))
         Dim first = FixtureSeries("First", 0, {5, -2, 9}, withoutCache)
         Dim second = FixtureSeries("Second", 1, {3, -3, 20})
+        Dim title = "<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Example &lt;chart&gt; &amp; totals</a:t></a:r></a:p></c:rich></c:tx></c:title>"
         Select Case group
+            Case "auto-title", "auto-title-deleted", "auto-title-absent", "auto-title-unnamed", "auto-title-multiple",
+                 "auto-title-empty-element", "auto-title-overlay"
+                If group = "auto-title-unnamed" Then first = first.Replace("<c:tx><c:v>First</c:v></c:tx>", "")
+                primary = $"<c:lineChart>{first}{If(group = "auto-title-multiple", second, "")}<c:axId val='1'/><c:axId val='2'/></c:lineChart>"
+                Select Case group
+                    Case "auto-title-absent" : title = ""
+                    Case "auto-title-deleted" : title = "<c:autoTitleDeleted val='1'/>"
+                    Case "auto-title-empty-element" : title = "<c:title/>"
+                    Case "auto-title-overlay" : title = "<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>First</a:t></a:r></a:p></c:rich></c:tx><c:overlay val='1'/></c:title>"
+                    Case Else : title = "<c:autoTitleDeleted val='0'/>"
+                End Select
             Case "scatter-marker", "scatter-lineMarker", "scatter-smoothMarker", "bubble-area", "bubble-w"
                 Dim kindAndStyle = group.Split("-"c)
                 Dim tag = kindAndStyle(0) & "Chart"
@@ -531,7 +560,7 @@ Partial Public Class OpenXmlExcelOpsTest
                 End If
         End Select
         Dim content = "<c:chartSpace xmlns:c='http://schemas.openxmlformats.org/drawingml/2006/chart' xmlns:a='http://schemas.openxmlformats.org/drawingml/2006/main'>" &
-            "<c:chart><c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Example &lt;chart&gt; &amp; totals</a:t></a:r></a:p></c:rich></c:tx></c:title>" &
+            "<c:chart>" & title &
             $"<c:view3D><c:rotX val='20'/><c:rotY val='30'/></c:view3D><c:plotArea>{primary}{secondary}{axes}</c:plotArea><c:legend><c:legendPos val='b'/></c:legend></c:chart></c:chartSpace>"
         Using input As New MemoryStream(Encoding.UTF8.GetBytes(content))
             chart.FeedData(input)

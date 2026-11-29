@@ -116,7 +116,10 @@ Namespace ExcelOps
         Private Function GetPlotBounds(ByRef categoryAngle As Double) As Bounds
             Dim left = 8.0
             Dim right = _width - 20
-            Dim top = If(String.IsNullOrEmpty(_titleText), 10, 22 + TextSize(Child(_chart.Chart, "title"), 24) * 1.2 * _titleText.Split(ChrW(10)).Length)
+            Dim title = Child(_chart.Chart, "title")
+            Dim overlay = If(Child(title, "overlay") Is Nothing, title IsNot Nothing AndAlso Child(title, "tx") Is Nothing, Enabled(title, "overlay"))
+            Dim top = If(String.IsNullOrEmpty(_titleText) OrElse overlay, 10,
+                         22 + TextSize(title, 24) * 1.2 * _titleText.Split(ChrW(10)).Length)
             Dim bottom = _height - If(IsCircular, 20, 12)
             If _legendItems.Count > 0 AndAlso Not Enabled(_legend, "overlay") Then
                 Select Case _legendPosition

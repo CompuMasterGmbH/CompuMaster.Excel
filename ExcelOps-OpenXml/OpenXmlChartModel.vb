@@ -27,7 +27,6 @@ Namespace ExcelOps
             Chart = Child(chartSpace, "chart")
             Plot = Child(Chart, "plotArea")
             If Plot Is Nothing Then Throw New InvalidDataException("The chart has no plot area.")
-            Title = ReadText(Child(Chart, "title"), readReference)
             Groups = Plot.Elements().Where(Function(node) node.Name.Namespace = ChartNamespace AndAlso node.Name.LocalName.EndsWith("Chart", StringComparison.Ordinal)).
                 Select(Function(node) New Group(node, readReference)).ToArray()
             If Groups.Length = 0 Then Throw New NotSupportedException("The plot area contains no recognized chart group.")
@@ -49,6 +48,13 @@ Namespace ExcelOps
                 Throw New NotSupportedException("Only category, date and value axes are supported.")
             End If
             Dim series = Groups.SelectMany(Function(g) g.Series).ToArray()
+            Dim titleElement = Child(Chart, "title")
+            Dim seriesTitle = If(series.Length = 1, series(0).SourceName, Nothing)
+            If titleElement IsNot Nothing Then
+                Title = If(Child(titleElement, "tx") Is Nothing, If(seriesTitle, "Chart Title"), ReadText(titleElement, readReference))
+            ElseIf Child(Chart, "autoTitleDeleted") IsNot Nothing AndAlso Not Enabled(Chart, "autoTitleDeleted") Then
+                Title = seriesTitle
+            End If
             Count = series.Max(Function(s) Math.Max(s.Values.Length, If(s.Categories.Length = 0, 0, s.Categories(0).Length)))
             Categories = series.OrderByDescending(Function(s) s.Categories.Length).
                 ThenByDescending(Function(s) If(s.Categories.Length = 0, 0, s.Categories(0).Length)).First().Categories
@@ -117,6 +123,7 @@ Namespace ExcelOps
         Friend NotInheritable Class SeriesData
             Friend ReadOnly Xml As XElement
             Friend ReadOnly Name As String
+            Friend ReadOnly SourceName As String
             Friend ReadOnly Values As Double?()
             Friend ReadOnly XValues As Double?()
             Friend ReadOnly Sizes As Double?()
@@ -125,8 +132,9 @@ Namespace ExcelOps
 
             Friend Sub New(xml As XElement, order As Integer, readReference As Func(Of String, String()))
                 Me.Xml = xml
-                Name = ReadText(Child(xml, "tx"), readReference)
-                If String.IsNullOrEmpty(Name) Then Name = $"Series {order + 1}"
+                Dim savedName = ReadText(Child(xml, "tx"), readReference)
+                SourceName = If(String.IsNullOrEmpty(savedName), Nothing, savedName)
+                Name = If(SourceName, $"Series {order + 1}")
                 Values = ReadData(If(Child(xml, "val"), Child(xml, "yVal")), readReference).Select(AddressOf Number).ToArray()
                 XValues = ReadData(Child(xml, "xVal"), readReference).Select(AddressOf Number).ToArray()
                 Sizes = ReadData(Child(xml, "bubbleSize"), readReference).Select(AddressOf Number).ToArray()
