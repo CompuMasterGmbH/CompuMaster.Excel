@@ -21,6 +21,7 @@ Namespace ExcelOps
         Private _currentDocumentType As SpreadsheetDocumentType
         Private ReadOnly _changedSheets As New HashSet(Of WorksheetPart)
         Private ReadOnly _changedChartSheets As New HashSet(Of ChartsheetPart)
+        Private _discardSavedChartCaches As Boolean
         Private _workbookChanged As Boolean
         Private _editedStyles As Stylesheet
         Private _calculationChainInvalid As Boolean
@@ -327,6 +328,7 @@ Namespace ExcelOps
                 _changedCharts.Clear()
                 _changedExtendedCharts.Clear()
                 _changedDrawings.Clear()
+                _discardSavedChartCaches = False
                 _formulaDependencies.Clear()
                 _pendingCellEdits.Clear()
                 _completeDependencyRevision = Nothing
@@ -510,7 +512,7 @@ Namespace ExcelOps
             Dim linkedPaths = ResolvedSessionLinks(sourceWorkbook)
             _source.WriteTo(output)
             If Not (_workbookChanged OrElse _editedStyles IsNot Nothing OrElse _changedSheets.Count > 0 OrElse _changedChartSheets.Count > 0 OrElse _calculationChainInvalid OrElse
-                    _automaticCalculation.HasValue OrElse _recalculateOnOpen OrElse clearCache OrElse
+                    _automaticCalculation.HasValue OrElse _recalculateOnOpen OrElse clearCache OrElse _discardSavedChartCaches OrElse
                     linkedPaths.Count > 0 OrElse
                     (removeVba AndAlso sourceWorkbook.VbaProjectPart IsNot Nothing) OrElse
                     documentType <> _document.DocumentType OrElse (IsMacroFree(documentType) AndAlso HasMacroSheets(sourceWorkbook))) Then Return
@@ -577,17 +579,18 @@ Namespace ExcelOps
                     If ClearFormulaResults(GetSheetData(sheetPart), target.CellMetadataPart?.Metadata) Then SaveWorksheet(sheetPart.Worksheet, sheetPart)
                 Next
             End If
+            If clearCache OrElse _discardSavedChartCaches Then ClearSavedChartCaches(target)
             If (_calculationChainInvalid OrElse clearCache) AndAlso target.CalculationChainPart IsNot Nothing Then
                 target.DeletePart(target.CalculationChainPart)
             End If
-            If _automaticCalculation.HasValue OrElse _recalculateOnOpen OrElse clearCache Then
+            If _automaticCalculation.HasValue OrElse _recalculateOnOpen OrElse clearCache OrElse _discardSavedChartCaches Then
                 Dim workbook = target.Workbook
                 Dim calculation = workbook.CalculationProperties
                 If calculation Is Nothing Then
                     calculation = New CalculationProperties()
                     workbook.CalculationProperties = calculation
                 End If
-                If _recalculateOnOpen OrElse clearCache Then
+                If _recalculateOnOpen OrElse clearCache OrElse _discardSavedChartCaches Then
                     calculation.FullCalculationOnLoad = True
                 End If
                 If _recalculateOnOpen Then
