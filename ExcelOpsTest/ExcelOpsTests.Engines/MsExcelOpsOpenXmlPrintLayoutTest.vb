@@ -66,6 +66,44 @@ Namespace ExcelOpsTests.Engines
             End Try
         End Sub
 
+        <Test>
+        Public Sub OpenXmlPrintLayout_MatchesExcelForDisjointPrintAreasAndRepeatedColumns()
+            Dim directoryPath = CreateChartTestDirectory()
+            Dim source = Path.Combine(directoryPath, "disjoint-print-areas.xlsx")
+            Dim pdf = Path.Combine(directoryPath, "excel-reference.pdf")
+            Dim workbook As MsExcelDataOperations = Nothing
+            Try
+                workbook = CreateChartWorkbook()
+                Dim sheet = DirectCast(workbook.Workbook.Worksheets.Item(ChartDataSheet), NativeExcel.Worksheet)
+                Dim settings = sheet.PageSetup
+                settings.PaperSize = NativeExcel.XlPaperSize.xlPaperA4
+                settings.Orientation = NativeExcel.XlPageOrientation.xlLandscape
+                settings.Zoom = 100
+                settings.PrintArea = "$B$3:$D$5,$G$3:$H$5"
+                settings.PrintTitleColumns = "$A:$A"
+                sheet.Range("A3:H5").Value2 = "Synthetic data"
+                sheet.VPageBreaks.Add(sheet.Range("D3"))
+
+                workbook.SaveAs(source, ExcelDataOperationsBase.SaveOptionsForDisabledCalculationEngines.NoReset)
+                workbook.ExportWorkbookToPdf(pdf)
+                workbook.Close()
+                Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly)
+                Using editor As New OpenXmlExcelDataOperations(source, ExcelDataOperationsBase.OpenMode.OpenExistingFile, options)
+                    Dim layout = editor.PlanWorksheetPrinting(ChartDataSheet)
+                    Assert.That(layout.PaperWidth, [Is].EqualTo(841.89).Within(0.1))
+                    Assert.That(layout.PaperHeight, [Is].EqualTo(595.28).Within(0.1))
+                    Assert.That(layout.Sections.Select(Function(section) section.Pages.Count), [Is].EqualTo({2, 1}))
+                    Dim pages = layout.Sections.SelectMany(Function(section) section.Pages).ToArray()
+                    Assert.That(CountPdfPages(pdf), [Is].EqualTo(pages.Length))
+                    Assert.That(pages.Select(Function(page) page.Columns.First), [Is].EqualTo({1, 3, 6}))
+                    Assert.That(pages.Select(Function(page) page.RepeatedColumns.Value.AfterLast), [Is].EqualTo({1, 1, 1}))
+                End Using
+            Finally
+                If workbook IsNot Nothing AndAlso Not workbook.IsClosed Then workbook.Close()
+                Directory.Delete(directoryPath, True)
+            End Try
+        End Sub
+
     End Class
 
 End Namespace
