@@ -28,6 +28,8 @@ Namespace ExcelOps
         Private ReadOnly _surfaceBands As SurfaceBand()
         Private ReadOnly _dateScale As DateCategoryScale
         Private Const AxisFontSize As Double = 40.0 / 3
+        Private Const VerticalValueTickSpacing As Double = 32
+        Private Const HorizontalValueTickSpacing As Double = 60
         Private Const LegendRowHeight As Double = 23.0
 
         Friend Shared Function Render(chart As OpenXmlChartModel, name As String, width As Double, height As Double,
@@ -149,7 +151,8 @@ Namespace ExcelOps
                 Dim categoryAxis = _chart.CategoryAxis(_chart.Groups(0))
                 For Each band In _cartesianBands.GroupBy(Function(item) _chart.Axis(item.Group, "valAx"))
                     Dim axis = band.Key
-                    Dim scale = New AxisScale(axis, band.ToArray(), If(horizontal, _width, _height))
+                    Dim scale = New AxisScale(axis, band.ToArray(), If(horizontal, right - left, bottom - top),
+                                              If(horizontal, HorizontalValueTickSpacing, VerticalValueTickSpacing))
                     ReserveValueAxisMargins(axis, scale, horizontal, left, right, top, bottom)
                 Next
                 If Not Enabled(categoryAxis, "delete") AndAlso Value(categoryAxis, "tickLblPos") <> "none" AndAlso _chart.Count > 0 Then

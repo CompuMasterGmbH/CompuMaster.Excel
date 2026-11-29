@@ -12,7 +12,9 @@ Namespace ExcelOps
             Dim axisGroups = bands.GroupBy(Function(band) _chart.Axis(band.Group, "valAx")).ToArray()
             Dim primaryCategory = _chart.CategoryAxis(_chart.Groups(0))
             Dim categoryReversed = Value(Child(primaryCategory, "scaling"), "orientation") = "maxMin"
-            Dim valueScales = axisGroups.Select(Function(group) New AxisScale(group.Key, group.ToArray(), If(horizontal, _plot.Width, _plot.Height))).ToArray()
+            Dim dimension = If(horizontal, _plot.Width, _plot.Height)
+            Dim tickSpacing = If(horizontal, HorizontalValueTickSpacing, VerticalValueTickSpacing)
+            Dim valueScales = axisGroups.Select(Function(group) New AxisScale(group.Key, group.ToArray(), dimension, tickSpacing)).ToArray()
             Dim onTicks = Not bands.Any(Function(band) band.Group.Kind = "barChart") AndAlso
                 Value(axisGroups(0).Key, "crossBetween", "midCat") = "midCat"
             For axisIndex = 0 To axisGroups.Length - 1

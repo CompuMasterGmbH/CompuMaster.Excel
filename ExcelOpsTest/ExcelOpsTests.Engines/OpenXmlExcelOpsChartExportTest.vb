@@ -99,6 +99,25 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
+    <TestCase("auto-scale-line")>
+    <TestCase("auto-scale-column")>
+    <TestCase("auto-scale-bar")>
+    <TestCase("auto-scale-scatter")>
+    Public Sub OpenXmlChartExport_AdaptsAutomaticValueTicksToPlotSize(kind As String)
+        Dim widths = {320, 480, 720}
+        Dim heights = {213, 320, 480}
+        For index = 0 To widths.Length - 1
+            Using workbook = ChartExportWorkbook(kind, widthPixels:=widths(index), heightPixels:=heights(index))
+                Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+                Dim alignment = If(kind = "auto-scale-bar", "middle", "end")
+                Dim ticks = svg.Elements(SvgNs + "text").Where(Function(node) CStr(node.Attribute("text-anchor")) = alignment AndAlso
+                    Integer.TryParse(node.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, Nothing)).
+                    Select(Function(node) Integer.Parse(node.Value, CultureInfo.InvariantCulture)).ToArray()
+                Assert.That(ticks, [Is].EqualTo(If(index = 0, {0, 5, 10, 15}, {0, 2, 4, 6, 8, 10, 12, 14})))
+            End Using
+        Next
+    End Sub
+
     <Test>
     Public Sub OpenXmlChartExport_UsesAnExplicitValueAxisCrossing()
         Using workbook = ChartExportWorkbook("crossing")
@@ -464,7 +483,8 @@ Partial Public Class OpenXmlExcelOpsTest
     End Sub
 
     Private Shared Function ChartExportWorkbook(group As String, Optional withoutCache As Boolean = False,
-                                                Optional anchorKind As String = "absoluteAnchor") As OpenXmlExcelDataOperations
+                                                Optional anchorKind As String = "absoluteAnchor", Optional widthPixels As Integer = 480,
+                                                Optional heightPixels As Integer = 320) As OpenXmlExcelDataOperations
         Using output As New MemoryStream()
             Using document = SpreadsheetDocument.Create(output, SpreadsheetDocumentType.Workbook)
                 Dim book = document.AddWorkbookPart()
@@ -481,7 +501,8 @@ Partial Public Class OpenXmlExcelOpsTest
                 book.Workbook = New Workbook(New Sheets(
                     New Sheet() With {.Name = "Data", .Id = book.GetIdOfPart(area), .SheetId = 1UI},
                     New Sheet() With {.Name = "Chart tab", .Id = book.GetIdOfPart(tab), .SheetId = 2UI}))
-                AddChartFixturePart(areaDrawing, group, "4572000", "3048000", withoutCache, anchorKind)
+                AddChartFixturePart(areaDrawing, group, (widthPixels * 9525L).ToString(CultureInfo.InvariantCulture),
+                                    (heightPixels * 9525L).ToString(CultureInfo.InvariantCulture), withoutCache, anchorKind)
                 AddChartFixturePart(tabDrawing, group, "5486400", "3657600", withoutCache, "absoluteAnchor")
             End Using
             Return New OpenXmlExcelDataOperations(output.ToArray(), New ExcelDataOperationsOptions(WriteProtectionMode.ReadOnly) With {.DisableInitialCalculation = True})
@@ -520,6 +541,7 @@ Partial Public Class OpenXmlExcelOpsTest
         Dim first = FixtureSeries("First", 0, {5, -2, 9}, withoutCache)
         Dim second = FixtureSeries("Second", 1, {3, -3, 20})
         Dim plotLayout = ""
+        Dim legend = "<c:legend><c:legendPos val='b'/></c:legend>"
         Dim title = "<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Example &lt;chart&gt; &amp; totals</a:t></a:r></a:p></c:rich></c:tx></c:title>"
         Select Case group
             Case "auto-title", "auto-title-deleted", "auto-title-absent", "auto-title-unnamed", "auto-title-multiple",
@@ -533,6 +555,29 @@ Partial Public Class OpenXmlExcelOpsTest
                     Case "auto-title-overlay" : title = "<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>First</a:t></a:r></a:p></c:rich></c:tx><c:overlay val='1'/></c:title>"
                     Case Else : title = "<c:autoTitleDeleted val='0'/>"
                 End Select
+            Case "auto-scale-line", "auto-scale-column", "auto-scale-bar", "auto-scale-scatter"
+                legend = ""
+                Dim values = {3, 6, 5, 9, 12, 13}
+                Dim numbers = NumericFixturePoints({1, 2, 3, 4, 5, 6})
+                Dim series = Regex.Replace(FixtureSeries("Example", 0, values), "<c:cat>.*?</c:cat>", $"<c:cat>{numbers}</c:cat>")
+                Dim opening As String
+                Dim tag As String
+                If group = "auto-scale-scatter" Then
+                    tag = "scatterChart"
+                    opening = "<c:scatterStyle val='marker'/>"
+                    series = $"<c:ser><c:idx val='0'/><c:order val='0'/><c:xVal>{numbers}</c:xVal><c:yVal>{NumericFixturePoints(values)}</c:yVal></c:ser>"
+                    axes = "<c:valAx><c:axId val='1'/><c:scaling/><c:axPos val='b'/><c:crossAx val='2'/></c:valAx>" &
+                           "<c:valAx><c:axId val='2'/><c:scaling/><c:axPos val='l'/><c:crossAx val='1'/></c:valAx>"
+                ElseIf group = "auto-scale-line" Then
+                    tag = "lineChart"
+                    opening = ""
+                Else
+                    tag = "barChart"
+                    Dim horizontal = group = "auto-scale-bar"
+                    opening = $"<c:barDir val='{If(horizontal, "bar", "col")}'/><c:grouping val='clustered'/>"
+                    If horizontal Then axes = FixtureAxes(1, 2, "b", "l")
+                End If
+                primary = $"<c:{tag}>{opening}{series}<c:axId val='1'/><c:axId val='2'/></c:{tag}>"
             Case "manual-inner-lengths", "manual-inner-edges", "manual-centered", "manual-offset", "manual-outer-lengths",
                  "manual-outer-default", "manual-invalid"
                 Dim relative = group = "manual-centered" OrElse group = "manual-offset"
@@ -646,7 +691,7 @@ Partial Public Class OpenXmlExcelOpsTest
         End Select
         Dim content = "<c:chartSpace xmlns:c='http://schemas.openxmlformats.org/drawingml/2006/chart' xmlns:a='http://schemas.openxmlformats.org/drawingml/2006/main'>" &
             "<c:chart>" & title &
-            $"<c:view3D><c:rotX val='20'/><c:rotY val='30'/></c:view3D><c:plotArea>{plotLayout}{primary}{secondary}{axes}</c:plotArea><c:legend><c:legendPos val='b'/></c:legend></c:chart></c:chartSpace>"
+            $"<c:view3D><c:rotX val='20'/><c:rotY val='30'/></c:view3D><c:plotArea>{plotLayout}{primary}{secondary}{axes}</c:plotArea>{legend}</c:chart></c:chartSpace>"
         Using input As New MemoryStream(Encoding.UTF8.GetBytes(content))
             chart.FeedData(input)
         End Using
