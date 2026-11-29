@@ -19,6 +19,62 @@ Namespace ExcelOpsTests.Engines
         Private Const ChartViewSheet As String = "Chart View"
         Private Const RenamedChartDataSheet As String = "O'Brien Data"
 
+        ' The PNG exported by Excel must render real chart content and remain usable after the workbook closes.
+        <Test>
+        Public Sub ChartExport_RendersEmbeddedChartsAndChartSheet()
+            Dim workbook = CreateChartWorkbook()
+            Dim sheetImage As System.Drawing.Image = Nothing
+            Dim embeddedImages = Array.Empty(Of System.Drawing.Image)()
+            Try
+                Dim data = DirectCast(workbook.Workbook.Worksheets.Item(ChartDataSheet), NativeExcel.Worksheet)
+                workbook.AddSheet(ChartDashboardSheet)
+                Dim first = AddEmbeddedReferenceChart(data)
+                Dim second = AddEmbeddedReferenceChart(data)
+                second.Width = 360
+                Dim chartSheet = AddReferenceChartSheet(workbook.Workbook, data)
+                ConfigureReferenceChart(first.Chart, NativeExcel.XlChartType.xlColumnClustered)
+                ConfigureReferenceChart(second.Chart, NativeExcel.XlChartType.xlLineMarkers)
+                ConfigureReferenceChart(chartSheet, NativeExcel.XlChartType.xlColumnClustered)
+
+                workbook.SelectSheet(ChartDashboardSheet)
+                Assert.That(workbook.ExportChartImage(ChartDashboardSheet), [Is].Empty)
+                Assert.Throws(Of ArgumentException)(Sub() workbook.ExportChartImage(ChartViewSheet))
+                Assert.Throws(Of ArgumentException)(Sub() workbook.ExportChartSheetImage(ChartDataSheet))
+                embeddedImages = workbook.ExportChartImage(ChartDataSheet)
+                sheetImage = workbook.ExportChartSheetImage(ChartViewSheet)
+                Assert.That(DirectCast(workbook.Workbook.ActiveSheet, NativeExcel.Worksheet).Name, [Is].EqualTo(ChartDashboardSheet))
+                Assert.That(embeddedImages.Length, [Is].EqualTo(2))
+                Assert.That(embeddedImages(1).Width, [Is].GreaterThan(embeddedImages(0).Width))
+                workbook.Close()
+
+                AssertChartImageContent(sheetImage)
+                For Each image In embeddedImages
+                    AssertChartImageContent(image)
+                Next
+            Finally
+                If Not workbook.IsClosed Then workbook.Close()
+                sheetImage?.Dispose()
+                For Each image In embeddedImages
+                    image.Dispose()
+                Next
+            End Try
+        End Sub
+
+        Private Shared Sub AssertChartImageContent(image As System.Drawing.Image)
+            Assert.That(image.Width, [Is].GreaterThan(100))
+            Assert.That(image.Height, [Is].GreaterThan(100))
+            Using bitmap As New System.Drawing.Bitmap(image)
+                Dim background = bitmap.GetPixel(0, 0).ToArgb()
+                Dim differentPixels = 0
+                For row = 0 To bitmap.Height - 1 Step 7
+                    For column = 0 To bitmap.Width - 1 Step 7
+                        If bitmap.GetPixel(column, row).ToArgb() <> background Then differentPixels += 1
+                    Next
+                Next
+                Assert.That(differentPixels, [Is].GreaterThan(20), "The chart is rendered rather than a blank image.")
+            End Using
+        End Sub
+
         ' Checks live titles and placement, and saved chart references and point caches for all three placements.
         <TestCase("RowAbove", "$C$3", "$B$4:$B$6", "$C$4:$C$6", "$F$4", "$H$11", "0=10,1=20,2=30")>
         <TestCase("FirstRow", "$C$2", "$B$4:$B$6", "$C$4:$C$6", "$F$4", "$H$11", "0=10,1=20,2=30")>

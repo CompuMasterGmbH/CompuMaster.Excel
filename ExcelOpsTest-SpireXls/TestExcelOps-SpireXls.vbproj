@@ -16,6 +16,7 @@
 
   <ItemGroup>
     <Compile Include="..\ExcelOpsTest\HtmlVisualReview.vb" Link="HtmlVisualReview.vb" />
+    <Compile Include="..\ExcelOpsTest-FreeSpireXls\SpirePdfPrintingCases.vb" Link="SpirePdfPrintingCases.vb" />
   </ItemGroup>
 
   <ItemGroup>

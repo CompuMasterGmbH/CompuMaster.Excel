@@ -4,6 +4,12 @@ A library to access and edit Excel files with common interface CompuMaster.Excel
 
 Use Spire.Xls for solutions targetting .NET Framework 4.8 or .NET 6 or higher
 
+## PDF Export and Printing
+
+The common `ExcelDataOperationsBase` methods export workbooks and individual worksheets through the Spire PDF renderer. They use the configured print areas unless the caller sets `ignorePrintAreas`. Page selections use zero-based printed page indexes. PDF rendering follows this Spire edition's licensing and conversion limits.
+
+The print methods submit the rendered pages through a Windows printer driver. Use its Windows printer name when selecting a printer. A print-to-file target requires a driver that supports file output. Individual chart sheets do not support these operations.
+
 ## Quick & dirty engine comparison / why you shouldn't use MS Excel for all situations
 
 For a full engine overview and comparison chart, please see https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/README.md
