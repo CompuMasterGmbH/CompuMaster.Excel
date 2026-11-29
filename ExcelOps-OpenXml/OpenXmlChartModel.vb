@@ -37,6 +37,9 @@ Namespace ExcelOps
             If Groups.Any(Function(g) g.Horizontal) AndAlso Groups.Any(Function(g) Not g.Horizontal) Then
                 Throw New NotSupportedException("Mixed horizontal and vertical chart groups are not supported.")
             End If
+            If Groups.Length <> 1 AndAlso Groups.Any(Function(group) group.HasNumericCoordinates) Then
+                Throw New NotSupportedException("Scatter and bubble charts currently require a single chart group.")
+            End If
             Axes = Plot.Elements().Where(Function(node) node.Name.Namespace = ChartNamespace AndAlso node.Name.LocalName.EndsWith("Ax", StringComparison.Ordinal)).ToArray()
             If Axes.Any(Function(axis) axis.Name.LocalName <> "catAx" AndAlso axis.Name.LocalName <> "valAx") Then
                 Throw New NotSupportedException("Only category and value axes are supported.")
@@ -62,7 +65,7 @@ Namespace ExcelOps
                 Me.Xml = xml
                 Kind = xml.Name.LocalName
                 Select Case Kind
-                    Case "barChart", "lineChart", "areaChart", "pieChart", "doughnutChart"
+                    Case "barChart", "lineChart", "areaChart", "pieChart", "doughnutChart", "scatterChart", "bubbleChart"
                     Case Else
                         Throw New NotSupportedException($"Chart type '{Kind}' is not supported by the SVG renderer.")
                 End Select
@@ -74,10 +77,17 @@ Namespace ExcelOps
                 End Select
                 Horizontal = Kind = "barChart" AndAlso Value(xml, "barDir", "col") = "bar"
                 AxisIds = xml.Elements(ChartNamespace + "axId").Select(Function(id) CStr(id.Attribute("val"))).ToArray()
-                Series = xml.Elements(ChartNamespace + "ser").Select(Function(node, index) New SeriesData(node, index, readReference)).ToArray()
+                Series = xml.Elements(ChartNamespace + "ser").OrderBy(Function(node) IntValue(node, "order", Integer.MaxValue)).
+                    Select(Function(node, index) New SeriesData(node, index, readReference)).ToArray()
                 If Series.Length = 0 Then Throw New NotSupportedException("The chart group contains no series.")
                 If Kind = "pieChart" AndAlso Series.Length <> 1 Then Throw New NotSupportedException("A pie chart must contain one series.")
             End Sub
+
+            Friend ReadOnly Property HasNumericCoordinates As Boolean
+                Get
+                    Return Kind = "scatterChart" OrElse Kind = "bubbleChart"
+                End Get
+            End Property
 
             Friend ReadOnly Property Stacked As Boolean
                 Get
@@ -90,6 +100,8 @@ Namespace ExcelOps
             Friend ReadOnly Xml As XElement
             Friend ReadOnly Name As String
             Friend ReadOnly Values As Double?()
+            Friend ReadOnly XValues As Double?()
+            Friend ReadOnly Sizes As Double?()
             Friend ReadOnly Categories As String()()
             Friend ReadOnly PointStyles As Dictionary(Of Integer, XElement)
 
@@ -97,7 +109,9 @@ Namespace ExcelOps
                 Me.Xml = xml
                 Name = ReadText(Child(xml, "tx"), readReference)
                 If String.IsNullOrEmpty(Name) Then Name = $"Series {order + 1}"
-                Values = ReadData(Child(xml, "val"), readReference).Select(Function(text) Number(text)).ToArray()
+                Values = ReadData(If(Child(xml, "val"), Child(xml, "yVal")), readReference).Select(AddressOf Number).ToArray()
+                XValues = ReadData(Child(xml, "xVal"), readReference).Select(AddressOf Number).ToArray()
+                Sizes = ReadData(Child(xml, "bubbleSize"), readReference).Select(AddressOf Number).ToArray()
                 Dim cat = Child(xml, "cat")
                 Dim multiLevel = Child(cat, "multiLvlStrRef")
                 If multiLevel Is Nothing Then
@@ -135,7 +149,11 @@ Namespace ExcelOps
 
         Private Shared Function ReadPointCount(cache As XElement) As Integer
             Dim count = IntValue(cache, "ptCount", -1)
-            If count < 0 Then count = cache.Elements(ChartNamespace + "pt").Count()
+            If count < 0 Then
+                Dim maximum = cache.Elements(ChartNamespace + "pt").Select(Function(point) If(CType(point.Attribute("idx"), Integer?), -1)).DefaultIfEmpty(-1).Max()
+                If maximum >= 1048576 Then Throw New InvalidDataException("The chart point index exceeds the worksheet row limit.")
+                count = maximum + 1
+            End If
             ' An Excel worksheet cannot supply more points in one contiguous range.
             If count > 1048576 Then Throw New InvalidDataException("The chart point count exceeds the worksheet row limit.")
             Return count
@@ -164,6 +182,15 @@ Namespace ExcelOps
 
         Friend Function Axis(group As Group, kind As String) As XElement
             Return Axes.FirstOrDefault(Function(a) a.Name.LocalName = kind AndAlso group.AxisIds.Contains(Value(a, "axId")))
+        End Function
+
+        Friend Function NumericAxis(horizontal As Boolean) As XElement
+            Dim referenceIds = Groups(0).AxisIds
+            Dim axesById = referenceIds.Select(Function(id) Axes.FirstOrDefault(Function(item) Value(item, "axId") = id)).
+                Where(Function(item) item IsNot Nothing AndAlso item.Name = ChartNamespace + "valAx").ToArray()
+            Dim known = axesById.FirstOrDefault(Function(axis) If(horizontal, Value(axis, "axPos") = "b" OrElse Value(axis, "axPos") = "t",
+                                                                  Value(axis, "axPos") = "l" OrElse Value(axis, "axPos") = "r"))
+            Return If(known, axesById.ElementAtOrDefault(If(horizontal, 0, 1)))
         End Function
 
         Friend Function Accent(index As Integer) As String

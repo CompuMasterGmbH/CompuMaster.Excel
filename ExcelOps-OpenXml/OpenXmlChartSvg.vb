@@ -20,6 +20,7 @@ Namespace ExcelOps
         Private ReadOnly _legendItems As List(Of (Name As String, Color As String, IsLine As Boolean))
         Private ReadOnly _font As String
         Private ReadOnly _date1904 As Boolean
+        Private ReadOnly _numberFormats As New Dictionary(Of String, NumberFormat)(StringComparer.Ordinal)
         Private ReadOnly _categoryLabelAngle As Double
         Private ReadOnly _titleText As String
         Private ReadOnly _cartesianBands As CartesianGroup()
@@ -47,7 +48,7 @@ Namespace ExcelOps
             _legend = Child(chart.Chart, "legend")
             _legendPosition = Value(_legend, "legendPos", "r")
             _legendItems = GetLegendItems()
-            If Not IsCircular Then
+            If Not IsCircular AndAlso Not IsNumeric Then
                 _cartesianBands = _chart.Groups.Select(Function(group) New CartesianGroup(group, _chart.Count)).ToArray()
             End If
             Dim titleSize = TextSize(Child(_chart.Chart, "title"), 24)
@@ -58,6 +59,12 @@ Namespace ExcelOps
         Private ReadOnly Property IsCircular As Boolean
             Get
                 Return _chart.Groups(0).Kind = "pieChart" OrElse _chart.Groups(0).Kind = "doughnutChart"
+            End Get
+        End Property
+
+        Private ReadOnly Property IsNumeric As Boolean
+            Get
+                Return _chart.Groups(0).HasNumericCoordinates
             End Get
         End Property
 
@@ -74,6 +81,8 @@ Namespace ExcelOps
 
             If IsCircular Then
                 DrawCircular()
+            ElseIf IsNumeric Then
+                DrawNumeric()
             Else
                 DrawCartesian()
             End If
@@ -99,28 +108,17 @@ Namespace ExcelOps
                     Case Else : bottom -= LegendRows().Count * LegendRowHeight
                 End Select
             End If
-            If Not IsCircular Then
+            If IsNumeric Then
+                Dim axes = NumericScales(_width, _height)
+                ReserveValueAxisMargins(axes.XAxis, axes.XScale, True, left, right, top, bottom)
+                ReserveValueAxisMargins(axes.YAxis, axes.YScale, False, left, right, top, bottom)
+            ElseIf Not IsCircular Then
                 Dim horizontal = _chart.Groups(0).Horizontal
                 Dim categoryAxis = _chart.Axis(_chart.Groups(0), "catAx")
                 For Each band In _cartesianBands.GroupBy(Function(item) _chart.Axis(item.Group, "valAx"))
                     Dim axis = band.Key
-                    If Enabled(axis, "delete") OrElse Value(axis, "tickLblPos") = "none" Then Continue For
-                    Dim fontSize = TextSize(axis, AxisFontSize)
                     Dim scale = New AxisScale(axis, band.ToArray(), If(horizontal, _width, _height))
-                    Dim reserve As Double
-                    If horizontal Then
-                        reserve = fontSize + 5
-                    Else
-                        Dim format = AxisFormat(axis, scale)
-                        reserve = scale.Ticks().Select(Function(tick) Measure(FormatNumber(tick, format), fontSize)).DefaultIfEmpty().Max() + 7
-                    End If
-                    If Child(axis, "title") IsNot Nothing Then reserve += 17
-                    Dim far = AxisLabelsAtFarSide(axis)
-                    If horizontal Then
-                        If far Then top += reserve Else bottom -= reserve
-                    Else
-                        If far Then right -= reserve Else left += reserve
-                    End If
+                    ReserveValueAxisMargins(axis, scale, horizontal, left, right, top, bottom)
                 Next
                 If Not Enabled(categoryAxis, "delete") AndAlso Value(categoryAxis, "tickLblPos") <> "none" AndAlso _chart.Count > 0 Then
                     Dim fontSize = TextSize(categoryAxis, AxisFontSize)
@@ -164,6 +162,26 @@ Namespace ExcelOps
                               Math.Max(_height * 0.05, Math.Min(_height, bottom) - top))
         End Function
 
+        Private Sub ReserveValueAxisMargins(axis As XElement, scale As AxisScale, horizontal As Boolean,
+                                            ByRef left As Double, ByRef right As Double, ByRef top As Double, ByRef bottom As Double)
+            If Enabled(axis, "delete") OrElse Value(axis, "tickLblPos") = "none" Then Return
+            Dim fontSize = TextSize(axis, AxisFontSize)
+            Dim reserve As Double
+            If horizontal Then
+                reserve = fontSize + 5
+            Else
+                Dim format = AxisFormat(axis, scale)
+                reserve = scale.Ticks().Select(Function(tick) Measure(FormatNumber(tick, format), fontSize)).DefaultIfEmpty().Max() + 7
+            End If
+            If Child(axis, "title") IsNot Nothing Then reserve += 17
+            Dim far = AxisLabelsAtFarSide(axis)
+            If horizontal Then
+                If far Then top += reserve Else bottom -= reserve
+            Else
+                If far Then right -= reserve Else left += reserve
+            End If
+        End Sub
+
         Private Function GetLegendItems() As List(Of (Name As String, Color As String, IsLine As Boolean))
             Dim result As New List(Of (Name As String, Color As String, IsLine As Boolean))
             If _legend Is Nothing Then Return result
@@ -175,7 +193,7 @@ Namespace ExcelOps
                 Dim index = 0
                 For Each chartGroup In _chart.Groups
                     For Each series In chartGroup.Series
-                        result.Add((series.Name, SeriesColor(chartGroup, series, index), chartGroup.Kind = "lineChart"))
+                        result.Add((series.Name, SeriesColor(chartGroup, series, index), UsesLineColor(chartGroup, series)))
                         index += 1
                     Next
                 Next
@@ -249,8 +267,13 @@ Namespace ExcelOps
 
         Private Function SeriesColor(group As Group, series As SeriesData, index As Integer) As String
             Dim style = Child(series.Xml, "spPr")
-            If group.Kind = "lineChart" Then style = style?.Element(Art + "ln")
+            If UsesLineColor(group, series) Then style = style?.Element(Art + "ln")
             Return _chart.Fill(style, _chart.Accent(index))
+        End Function
+
+        Private Shared Function UsesLineColor(group As Group, series As SeriesData) As Boolean
+            Return group.Kind = "lineChart" OrElse (group.Kind = "scatterChart" AndAlso ScatterLines(group) AndAlso
+                   Child(series.Xml, "spPr")?.Element(Art + "ln")?.Element(Art + "noFill") Is Nothing)
         End Function
 
         Private Function PointColor(series As SeriesData, index As Integer, fallback As String) As String
@@ -271,7 +294,12 @@ Namespace ExcelOps
 
         Private Function FormatNumber(value As Double, format As String) As String
             If String.IsNullOrEmpty(format) OrElse String.Equals(format, "General", StringComparison.OrdinalIgnoreCase) Then Return value.ToString("G8", CultureInfo.InvariantCulture)
-            Return New NumberFormat(format).Format(value, CultureInfo.InvariantCulture, _date1904)
+            Dim parsed As NumberFormat = Nothing
+            If Not _numberFormats.TryGetValue(format, parsed) Then
+                parsed = New NumberFormat(format)
+                _numberFormats.Add(format, parsed)
+            End If
+            Return parsed.Format(value, CultureInfo.InvariantCulture, _date1904)
         End Function
 
         Private Shared Function Measure(value As String, size As Double) As Double

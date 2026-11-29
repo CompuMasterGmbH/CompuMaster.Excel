@@ -1,5 +1,4 @@
-﻿Imports System.Globalization
-Imports System.Xml.Linq
+﻿Imports System.Xml.Linq
 Imports CompuMaster.Excel.ExcelOps.OpenXmlChartModel
 
 Namespace ExcelOps
@@ -77,7 +76,7 @@ Namespace ExcelOps
             Return N(x + radius * Math.Cos(angle)) & " " & N(y + radius * Math.Sin(angle))
         End Function
 
-        Private Sub DrawCartesianLabels(band As CartesianGroup, scale As AxisScale, seriesOffset As Integer,
+        Private Sub DrawCartesianLabels(band As CartesianGroup, scale As AxisScale,
                                         horizontal As Boolean, reversed As Boolean, onTicks As Boolean)
             For i = 0 To band.Group.Series.Length - 1
                 Dim series = band.Group.Series(i)
@@ -110,7 +109,8 @@ Namespace ExcelOps
             Next
         End Sub
 
-        Private Function DataLabel(group As Group, series As SeriesData, index As Integer, raw As Double, share As Double?) As (Text As String, Position As String, Size As Double, Color As String)
+        Private Function DataLabel(group As Group, series As SeriesData, index As Integer, raw As Double, share As Double?,
+                                   Optional numericCategory As String = Nothing, Optional bubbleSize As Double? = Nothing) As (Text As String, Position As String, Size As Double, Color As String)
             Dim groupLabels = Child(group.Xml, "dLbls")
             Dim seriesLabels = Child(series.Xml, "dLbls")
             If groupLabels Is Nothing AndAlso seriesLabels Is Nothing Then Return (String.Empty, Nothing, 0, Nothing)
@@ -124,8 +124,9 @@ Namespace ExcelOps
                 valueList.Add(ReadText(individual, _chart.ReadReference))
             Else
                 If LabelOption(options, "showSerName", "0") = "1" Then valueList.Add(series.Name)
-                If LabelOption(options, "showCatName", "0") = "1" Then valueList.Add(Category(index))
+                If LabelOption(options, "showCatName", "0") = "1" Then valueList.Add(If(numericCategory, Category(index)))
                 If LabelOption(options, "showVal", "0") = "1" Then valueList.Add(FormatNumber(raw, format))
+                If bubbleSize.HasValue AndAlso LabelOption(options, "showBubbleSize", "0") = "1" Then valueList.Add(FormatNumber(bubbleSize.Value, format))
                 If share.HasValue AndAlso LabelOption(options, "showPercent", "0") = "1" Then valueList.Add(FormatNumber(share.Value, If(format, "0%")))
             End If
             Dim separator = options.Select(Function(node) Child(node, "separator")?.Value).FirstOrDefault(Function(value) value IsNot Nothing)

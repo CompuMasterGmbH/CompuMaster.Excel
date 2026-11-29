@@ -250,4 +250,4 @@ Select the Open XML SVG backend to export supported worksheet charts and chart s
 
 Automatic axes and plot layouts are approximated. For example, the same column chart can use a different major tick unit or rotate category labels differently. A saved major unit or explicit label rotation overrides the corresponding automatic choice. Modern ChartEx or 3-D charts raise an exception when requested as images. Use Excel to render those chart families.
 
-See the [chart export guide](chart-export.md) for the full coverage table, backend and format choices, and HTML examples.
+The chart export guide contains the full coverage table, backend and format choices, and HTML examples. [Chart export](chart-export.md)

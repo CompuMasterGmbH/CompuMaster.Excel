@@ -57,6 +57,43 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
+    <TestCase("scatter", "marker")>
+    <TestCase("scatter", "lineMarker")>
+    <TestCase("scatter", "smoothMarker")>
+    <TestCase("bubble", "area")>
+    <TestCase("bubble", "w")>
+    Public Sub OpenXmlChartExport_UsesNumericCoordinatesAndBubbleSize(group As String, style As String)
+        Using workbook = ChartExportWorkbook(group & "-" & style)
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+            Dim marks = svg.Descendants(SvgNs + "g").Single(Function(node) node.Attribute("clip-path") IsNot Nothing)
+            Dim points = marks.Elements(SvgNs + "circle").ToArray()
+            Assert.That(points.Length, [Is].EqualTo(3))
+            Dim x = points.Select(Function(point) CDbl(point.Attribute("cx"))).ToArray()
+            Assert.That((x(2) - x(1)) / (x(1) - x(0)), [Is].EqualTo(8).Within(0.01))
+            If group = "bubble" Then
+                Dim radius = points.Select(Function(point) CDbl(point.Attribute("r"))).ToArray()
+                Assert.That(radius(1) / radius(0), [Is].EqualTo(If(style = "area", 2, 4)).Within(0.01))
+                Assert.That(radius(2) / radius(0), [Is].EqualTo(If(style = "area", 3, 9)).Within(0.01))
+            ElseIf style = "marker" Then
+                Assert.That(marks.Elements(SvgNs + "path"), [Is].Empty)
+            Else
+                Dim path = CStr(marks.Elements(SvgNs + "path").Single().Attribute("d"))
+                Assert.That(path, Does.Contain(If(style = "smoothMarker", "C", "L")))
+            End If
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub OpenXmlChartExport_UsesAnExplicitValueAxisCrossing()
+        Using workbook = ChartExportWorkbook("crossing")
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+            Dim horizontal = svg.Elements(SvgNs + "line").Where(Function(line) CStr(line.Attribute("y1")) = CStr(line.Attribute("y2"))).ToArray()
+            Dim categoryAxis = horizontal.Single(Function(line) CStr(line.Attribute("stroke")) = "#BFBFBF")
+            Dim grid = horizontal.Where(Function(line) CStr(line.Attribute("stroke")) = "#D9D9D9").ToArray()
+            Assert.That(CDbl(categoryAxis.Attribute("y1")), [Is].EqualTo(CDbl(grid(3).Attribute("y1"))).Within(0.01))
+        End Using
+    End Sub
+
     <Test>
     Public Sub OpenXmlChartExport_UsesWorksheetCellsWhenNumericCacheIsMissing()
         Using workbook = ChartExportWorkbook("clustered", withoutCache:=True)
@@ -213,6 +250,17 @@ Partial Public Class OpenXmlExcelOpsTest
         Dim first = FixtureSeries("First", 0, {5, -2, 9}, withoutCache)
         Dim second = FixtureSeries("Second", 1, {3, -3, 20})
         Select Case group
+            Case "scatter-marker", "scatter-lineMarker", "scatter-smoothMarker", "bubble-area", "bubble-w"
+                Dim kindAndStyle = group.Split("-"c)
+                Dim tag = kindAndStyle(0) & "Chart"
+                Dim style = If(kindAndStyle(0) = "scatter", $"<c:scatterStyle val='{kindAndStyle(1)}'/>", "")
+                Dim sizes = If(kindAndStyle(0) = "bubble", $"<c:bubbleSize>{NumericFixturePoints({1, 4, 9})}</c:bubbleSize>", "")
+                Dim bubbleScale = If(kindAndStyle(0) = "bubble", $"<c:sizeRepresents val='{kindAndStyle(1)}'/>", "")
+                Dim series = $"<c:ser><c:idx val='0'/><c:order val='0'/><c:xVal>{NumericFixturePoints({1, 2, 10})}</c:xVal>" &
+                    $"<c:yVal>{NumericFixturePoints({4, 8, 5})}</c:yVal>{sizes}</c:ser>"
+                primary = $"<c:{tag}>{style}{series}{bubbleScale}<c:axId val='1'/><c:axId val='2'/></c:{tag}>"
+                axes = "<c:valAx><c:axId val='1'/><c:scaling><c:max val='12'/></c:scaling><c:axPos val='b'/><c:crossAx val='2'/></c:valAx>" &
+                    "<c:valAx><c:axId val='2'/><c:scaling><c:max val='12'/></c:scaling><c:axPos val='l'/><c:crossAx val='1'/></c:valAx>"
             Case "pie", "doughnut"
                 primary = $"<c:{group}Chart><c:varyColors val='1'/>{first}<c:dLbls><c:showPercent val='1'/></c:dLbls></c:{group}Chart>"
                 axes = Nothing
@@ -221,7 +269,10 @@ Partial Public Class OpenXmlExcelOpsTest
             Case "bar3DChart"
                 primary = "<c:bar3DChart/>"
             Case Else
-                Dim grouping = If(group = "bar" OrElse group = "combo", "clustered", group)
+                Dim grouping = If(group = "bar" OrElse group = "combo" OrElse group = "crossing", "clustered", group)
+                If group = "crossing" Then
+                    axes = axes.Replace("</c:valAx>", "<c:crossesAt val='10'/><c:majorUnit val='5'/></c:valAx>")
+                End If
                 primary = $"<c:barChart><c:barDir val='{If(group = "bar", "bar", "col")}'/><c:grouping val='{grouping}'/>{first}{second}<c:axId val='1'/><c:axId val='2'/></c:barChart>"
                 If group = "combo" Then
                     secondary = $"<c:lineChart><c:grouping val='standard'/>{FixtureSeries("Secondary", 2, {60, 90, 144})}<c:axId val='3'/><c:axId val='4'/></c:lineChart>"
@@ -237,12 +288,15 @@ Partial Public Class OpenXmlExcelOpsTest
     End Sub
 
     Private Shared Function FixtureSeries(name As String, index As Integer, values As Integer(), Optional withoutCache As Boolean = False) As String
-        Dim numbers = String.Concat(values.Select(Function(value, i) $"<c:pt idx='{i}'><c:v>{value.ToString(CultureInfo.InvariantCulture)}</c:v></c:pt>"))
-        Dim seriesValues = If(withoutCache, "<c:numRef><c:f>Data!$A$1:$A$3</c:f></c:numRef>",
-            $"<c:numLit><c:formatCode>General</c:formatCode><c:ptCount val='3'/>{numbers}</c:numLit>")
+        Dim seriesValues = If(withoutCache, "<c:numRef><c:f>Data!$A$1:$A$3</c:f></c:numRef>", NumericFixturePoints(values))
         Dim categories = "<c:strLit><c:ptCount val='3'/><c:pt idx='0'><c:v>North &amp; West</c:v></c:pt>" &
             "<c:pt idx='1'><c:v>Center</c:v></c:pt><c:pt idx='2'><c:v>South</c:v></c:pt></c:strLit>"
         Return $"<c:ser><c:idx val='{index}'/><c:order val='{index}'/><c:tx><c:v>{name}</c:v></c:tx><c:cat>{categories}</c:cat><c:val>{seriesValues}</c:val></c:ser>"
+    End Function
+
+    Private Shared Function NumericFixturePoints(values As Integer()) As String
+        Dim numbers = String.Concat(values.Select(Function(value, i) $"<c:pt idx='{i}'><c:v>{value.ToString(CultureInfo.InvariantCulture)}</c:v></c:pt>"))
+        Return $"<c:numLit><c:formatCode>General</c:formatCode><c:ptCount val='{values.Length}'/>{numbers}</c:numLit>"
     End Function
 
     Private Shared Function FixtureAxes(categoryId As Integer, valueId As Integer, valuePosition As String, categoryPosition As String, Optional maximum As Integer = 0) As String

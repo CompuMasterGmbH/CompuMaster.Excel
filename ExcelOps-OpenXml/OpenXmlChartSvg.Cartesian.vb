@@ -13,19 +13,17 @@ Namespace ExcelOps
             Dim primaryCategory = _chart.Axis(_chart.Groups(0), "catAx")
             Dim categoryReversed = Value(Child(primaryCategory, "scaling"), "orientation") = "maxMin"
             Dim valueScales = axisGroups.Select(Function(group) New AxisScale(group.Key, group.ToArray(), If(horizontal, _plot.Width, _plot.Height))).ToArray()
-            For axisIndex = 0 To axisGroups.Length - 1
-                DrawValueAxis(axisGroups(axisIndex).Key, valueScales(axisIndex), horizontal, axisIndex = 0)
-            Next
             Dim onTicks = Not bands.Any(Function(band) band.Group.Kind = "barChart") AndAlso
                 Value(axisGroups(0).Key, "crossBetween", "midCat") = "midCat"
-            DrawCategories(primaryCategory, horizontal, categoryReversed, onTicks)
+            For axisIndex = 0 To axisGroups.Length - 1
+                Dim categoryAxis = _chart.Axis(axisGroups(axisIndex).First().Group, "catAx")
+                Dim reverse = Value(Child(categoryAxis, "scaling"), "orientation") = "maxMin"
+                DrawValueAxis(axisGroups(axisIndex).Key, valueScales(axisIndex), horizontal, axisIndex = 0,
+                              CategoryCrossing(categoryAxis, horizontal, reverse, onTicks))
+            Next
+            DrawCategories(primaryCategory, axisGroups(0).Key, valueScales(0), horizontal, categoryReversed, onTicks)
 
-            Start("defs")
-            Start("clipPath", "id", "plot")
-            Rect(_plot.Left, _plot.Top, _plot.Width, _plot.Height, "white")
-            _writer.WriteEndElement()
-            _writer.WriteEndElement()
-            Start("g", "clip-path", "url(#plot)")
+            StartPlotClip()
             Dim seriesOffset = 0
             For Each band In bands
                 Dim scale = valueScales(Array.FindIndex(axisGroups, Function(group) group.Key Is _chart.Axis(band.Group, "valAx")))
@@ -39,19 +37,26 @@ Namespace ExcelOps
             Next
             _writer.WriteEndElement()
 
-            seriesOffset = 0
             For Each band In bands
                 Dim scale = valueScales(Array.FindIndex(axisGroups, Function(group) group.Key Is _chart.Axis(band.Group, "valAx")))
-                DrawCartesianLabels(band, scale, seriesOffset, horizontal, categoryReversed, onTicks)
-                seriesOffset += band.Group.Series.Length
+                DrawCartesianLabels(band, scale, horizontal, categoryReversed, onTicks)
             Next
         End Sub
 
-        Private Sub DrawValueAxis(axis As XElement, scale As AxisScale, horizontal As Boolean, primary As Boolean)
+        Private Sub StartPlotClip()
+            Start("defs")
+            Start("clipPath", "id", "plot")
+            Rect(_plot.Left, _plot.Top, _plot.Width, _plot.Height, "white")
+            _writer.WriteEndElement()
+            _writer.WriteEndElement()
+            Start("g", "clip-path", "url(#plot)")
+        End Sub
+
+        Private Sub DrawValueAxis(axis As XElement, scale As AxisScale, horizontal As Boolean, primary As Boolean, Optional crossing As Double? = Nothing)
             If Enabled(axis, "delete") Then Return
             Dim position = Value(axis, "axPos", If(horizontal, "b", If(primary, "l", "r")))
             Dim far = position = "r" OrElse position = "t"
-            Dim coordinate = If(horizontal, If(far, _plot.Top, _plot.Bottom), If(far, _plot.Right, _plot.Left))
+            Dim coordinate = If(crossing, If(horizontal, If(far, _plot.Top, _plot.Bottom), If(far, _plot.Right, _plot.Left)))
             Dim lineStyle = Child(axis, "spPr")?.Element(Art + "ln")
             Dim gridStyle = Child(Child(axis, "majorGridlines"), "spPr")?.Element(Art + "ln")
             Dim axisColor = _chart.Fill(lineStyle, "#BFBFBF")
@@ -59,7 +64,9 @@ Namespace ExcelOps
             Dim renderGrid = If(axis Is Nothing, primary, Child(axis, "majorGridlines") IsNot Nothing)
             Dim labelPosition = Value(axis, "tickLblPos", "nextTo")
             Dim labelFar = labelPosition = "high" OrElse (labelPosition = "nextTo" AndAlso far)
-            Dim labelCoordinate = If(horizontal, If(labelFar, _plot.Top - 5, _plot.Bottom + 14), If(labelFar, _plot.Right + 5, _plot.Left - 5))
+            Dim labelBase = If(labelPosition = "nextTo", coordinate,
+                               If(horizontal, If(labelFar, _plot.Top, _plot.Bottom), If(labelFar, _plot.Right, _plot.Left)))
+            Dim labelCoordinate = labelBase + If(horizontal, If(labelFar, -5, 14), If(labelFar, 5, -5))
             Dim format = AxisFormat(axis, scale)
             Dim fontSize = TextSize(axis, AxisFontSize)
             Dim fontColor = TextColor(axis, "#595959")
@@ -88,18 +95,20 @@ Namespace ExcelOps
             DrawAxisTitle(axis, horizontal, far)
         End Sub
 
-        Private Sub DrawCategories(axis As XElement, horizontal As Boolean, reversed As Boolean, onTicks As Boolean)
+        Private Sub DrawCategories(axis As XElement, valueAxis As XElement, scale As AxisScale,
+                                   horizontal As Boolean, reversed As Boolean, onTicks As Boolean)
             If Enabled(axis, "delete") Then Return
             Dim labelPosition = Value(axis, "tickLblPos", "nextTo")
-            Dim far = labelPosition = "high" OrElse (labelPosition = "nextTo" AndAlso If(horizontal, Value(axis, "axPos") = "r", Value(axis, "axPos") = "t"))
-            Dim coordinate = If(horizontal, If(far, _plot.Right, _plot.Left), If(far, _plot.Top, _plot.Bottom))
+            Dim far = AxisLabelsAtFarSide(axis)
+            Dim crossing = ValuePosition(scale.CrossingValue(valueAxis), scale, horizontal)
+            Dim coordinate = If(labelPosition = "nextTo", crossing, If(horizontal, If(far, _plot.Right, _plot.Left), If(far, _plot.Top, _plot.Bottom)))
             Dim axisColor = _chart.Fill(Child(axis, "spPr")?.Element(Art + "ln"), "#BFBFBF")
             Dim size = TextSize(axis, AxisFontSize)
             Dim color = TextColor(axis, "#595959")
             If horizontal Then
-                Line(coordinate, _plot.Top, coordinate, _plot.Bottom, axisColor, 1)
+                Line(crossing, _plot.Top, crossing, _plot.Bottom, axisColor, 1)
             Else
-                Line(_plot.Left, coordinate, _plot.Right, coordinate, axisColor, 1)
+                Line(_plot.Left, crossing, _plot.Right, crossing, axisColor, 1)
             End If
             If labelPosition <> "none" Then
                 Dim available = If(horizontal, _plot.Height, _plot.Width)
@@ -197,7 +206,7 @@ Namespace ExcelOps
                     Dim point = band.Upper(i)(index)
                     If Not point.HasValue AndAlso blanks <> "zero" Then
                         If blanks <> "span" Then
-                            DrawSegment(segment, color, area, strokeWidth, lineStyle)
+                            DrawSegment(segment, color, area, strokeWidth, lineStyle, Enabled(series.Xml, "smooth"))
                             segment.Clear()
                         End If
                         Continue For
@@ -206,7 +215,7 @@ Namespace ExcelOps
                     Dim baseline = band.Lower(i)(index)
                     segment.Add((x, ValuePosition(If(point, baseline), scale, False), ValuePosition(baseline, scale, False)))
                 Next
-                DrawSegment(segment, color, area, strokeWidth, lineStyle)
+                DrawSegment(segment, color, area, strokeWidth, lineStyle, Enabled(series.Xml, "smooth"))
                 If area Then Continue For
                 Dim marker = Child(series.Xml, "marker")
                 Dim markerStyle = Value(marker, "symbol", If(Enabled(band.Group.Xml, "marker"), "circle", "none"))
@@ -221,12 +230,22 @@ Namespace ExcelOps
         End Sub
 
         Private Sub DrawSegment(segment As List(Of (X As Double, Y As Double, Baseline As Double)), color As String,
-                                area As Boolean, width As Double, style As XElement)
+                                area As Boolean, width As Double, style As XElement, Optional smooth As Boolean = False)
             If segment.Count = 0 Then Return
             Dim data As New StringBuilder()
-            For index = 0 To segment.Count - 1
+            data.Append("M"c).Append(N(segment(0).X)).Append(" "c).Append(N(segment(0).Y)).Append(" "c)
+            For index = 1 To segment.Count - 1
                 Dim point = segment(index)
-                data.Append(If(index = 0, "M"c, "L"c)).Append(N(point.X)).Append(" "c).Append(N(point.Y)).Append(" "c)
+                If smooth AndAlso segment.Count > 2 Then
+                    Dim start = segment(index - 1)
+                    Dim previous = segment(Math.Max(0, index - 2))
+                    Dim following = segment(Math.Min(segment.Count - 1, index + 1))
+                    data.Append($"C{N(start.X + (point.X - previous.X) / 6)} {N(start.Y + (point.Y - previous.Y) / 6)} ").
+                        Append($"{N(point.X - (following.X - start.X) / 6)} {N(point.Y - (following.Y - start.Y) / 6)} ")
+                Else
+                    data.Append("L"c)
+                End If
+                data.Append(N(point.X)).Append(" "c).Append(N(point.Y)).Append(" "c)
             Next
             If area Then
                 For index = segment.Count - 1 To 0 Step -1
@@ -272,6 +291,18 @@ Namespace ExcelOps
                     _writer.WriteEndElement()
             End Select
         End Sub
+
+        Private Function CategoryCrossing(axis As XElement, horizontal As Boolean, reversed As Boolean, onTicks As Boolean) As Double?
+            Dim position = Number(Value(axis, "crossesAt"))
+            If position.HasValue AndAlso _chart.Count > 0 Then
+                Dim index = CInt(Math.Max(1.0, Math.Min(_chart.Count, position.Value))) - 1
+                Return CategoryPosition(index, horizontal, reversed, onTicks)
+            End If
+            Dim mode = Value(axis, "crosses")
+            If mode <> "min" AndAlso mode <> "max" Then Return Nothing
+            Dim high = (mode = "max") Xor reversed
+            Return If(horizontal, If(high, _plot.Top, _plot.Bottom), If(high, _plot.Right, _plot.Left))
+        End Function
 
         Private Function CategoryPosition(index As Integer, horizontal As Boolean, reversed As Boolean, onTicks As Boolean) As Double
             Dim ratio = If(onTicks AndAlso _chart.Count > 1, index / (_chart.Count - 1.0), (index + 0.5) / Math.Max(1, _chart.Count))
@@ -341,18 +372,19 @@ Namespace ExcelOps
             Friend ReadOnly Percent As Boolean
 
             Friend Sub New(axis As XElement, bands As CartesianGroup(), dimension As Double)
+                Me.New(axis, bands.SelectMany(Function(band) band.Upper).SelectMany(Function(series) series),
+                       dimension, bands.All(Function(band) band.Group.Grouping = "percentStacked"))
+            End Sub
+
+            Friend Sub New(axis As XElement, values As IEnumerable(Of Double?), dimension As Double, Optional normalized As Boolean = False)
                 Dim minimum = 0.0
                 Dim maximum = 0.0
-                For Each band In bands
-                    For Each series In band.Upper
-                        For Each point In series
-                            If Not point.HasValue Then Continue For
-                            minimum = Math.Min(minimum, point.Value)
-                            maximum = Math.Max(maximum, point.Value)
-                        Next
-                    Next
+                For Each point In values
+                    If Not point.HasValue Then Continue For
+                    minimum = Math.Min(minimum, point.Value)
+                    maximum = Math.Max(maximum, point.Value)
                 Next
-                Percent = bands.All(Function(band) band.Group.Grouping = "percentStacked")
+                Percent = normalized
                 If Percent Then
                     minimum = If(minimum < 0, -1, 0)
                     maximum = If(maximum > 0 OrElse minimum = 0, 1, 0)
@@ -378,6 +410,13 @@ Namespace ExcelOps
                 If Double.IsInfinity(_maximum - _minimum) Then Throw New NotSupportedException("The value axis scale exceeds the SVG renderer's numeric range.")
                 _reversed = Value(scaling, "orientation") = "maxMin"
             End Sub
+
+            Friend Function CrossingValue(axis As XElement) As Double
+                Dim explicitValue = Number(Value(axis, "crossesAt"))
+                Dim mode = Value(axis, "crosses")
+                Dim position = If(explicitValue, If(mode = "max", _maximum, If(mode = "min", _minimum, 0)))
+                Return Math.Min(_maximum, Math.Max(_minimum, position))
+            End Function
 
             Friend Function Contains(value As Double) As Boolean
                 Return value >= _minimum AndAlso value <= _maximum

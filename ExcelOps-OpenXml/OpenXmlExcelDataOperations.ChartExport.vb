@@ -198,6 +198,7 @@ Namespace ExcelOps
             Dim sheet = If(reference.Groups("sheet").Success, reference.Groups("sheet").Value, defaultSheet)
             If sheet Is Nothing Then Throw New NotSupportedException("A chart sheet data reference must identify a worksheet.")
             If sheet.StartsWith("'", StringComparison.Ordinal) Then sheet = sheet.Substring(1, sheet.Length - 2).Replace("''", "'")
+            If sheet.StartsWith("[", StringComparison.Ordinal) Then Throw New NotSupportedException("External chart references require a saved chart cache.")
             Dim first = ChartCellCoordinates(reference.Groups("first").Value)
             Dim last = If(reference.Groups("last").Success, ChartCellCoordinates(reference.Groups("last").Value), first)
             If first.Row > last.Row OrElse first.Column > last.Column OrElse (first.Row <> last.Row AndAlso first.Column <> last.Column) Then
