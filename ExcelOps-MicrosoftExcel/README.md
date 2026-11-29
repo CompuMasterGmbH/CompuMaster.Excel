@@ -17,7 +17,7 @@ For a full engine overview and comparison chart, please see https://github.com/C
 
 ### PDF Export and Printing
 
-Microsoft Excel uses the workbook's existing page setup, including the print areas. The selected workbook or named sheet can be exported without activating the sheet.
+The PDF and print methods are available through `ExcelDataOperationsBase`. Microsoft Excel uses the workbook's existing page setup, including the print areas. The selected workbook or named sheet can be exported without activating the sheet.
 
 ```C#
 workbook.ExportWorkbookToPdf("workbook.pdf");

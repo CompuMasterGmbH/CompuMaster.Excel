@@ -6,24 +6,20 @@ Namespace Global.CompuMaster.Excel.ExcelOps
 
     Partial Public Class MsExcelDataOperations
 
-        ''' <summary>Exports the workbook to PDF using Microsoft Excel.</summary>
-        ''' <param name="filePath">The target path for the PDF.</param>
-        ''' <param name="fromPageIndex">The zero-based first printed page, or <see langword="Nothing"/> to start at the first page.</param>
-        ''' <param name="toPageIndex">The zero-based last printed page, or <see langword="Nothing"/> to include all remaining pages.</param>
-        ''' <param name="ignorePrintAreas">Whether Excel ignores the configured print areas.</param>
-        Public Sub ExportWorkbookToPdf(filePath As String, Optional fromPageIndex As Integer? = Nothing,
-                                       Optional toPageIndex As Integer? = Nothing, Optional ignorePrintAreas As Boolean = False)
+        ''' <inheritdoc/>
+        ''' <remarks>Uses Microsoft Excel native PDF export.</remarks>
+        Public Overrides Sub ExportWorkbookToPdf(filePath As String, Optional fromPageIndex As Integer? = Nothing,
+                                                 Optional toPageIndex As Integer? = Nothing, Optional ignorePrintAreas As Boolean = False)
             Dim path = GetPrintOutputPath(filePath, NameOf(filePath))
             Dim pages = GetPrintPages(fromPageIndex, toPageIndex)
             Workbook.ExportAsFixedFormat(MsExcel.XlFixedFormatType.xlTypePDF, path,
                 IgnorePrintAreas:=ignorePrintAreas, From:=pages.First, [To]:=pages.Last, OpenAfterPublish:=False)
         End Sub
 
-        ''' <inheritdoc cref="ExportWorkbookToPdf(String, Integer?, Integer?, Boolean)"/>
-        ''' <summary>Exports a worksheet or chart sheet to PDF using Microsoft Excel.</summary>
-        ''' <param name="sheetName">The name of the worksheet or chart sheet.</param>
-        Public Sub ExportSheetToPdf(sheetName As String, filePath As String, Optional fromPageIndex As Integer? = Nothing,
-                                    Optional toPageIndex As Integer? = Nothing, Optional ignorePrintAreas As Boolean = False)
+        ''' <inheritdoc/>
+        ''' <remarks>Supports worksheets and chart sheets through Microsoft Excel native PDF export.</remarks>
+        Public Overrides Sub ExportSheetToPdf(sheetName As String, filePath As String, Optional fromPageIndex As Integer? = Nothing,
+                                              Optional toPageIndex As Integer? = Nothing, Optional ignorePrintAreas As Boolean = False)
             Dim path = GetPrintOutputPath(filePath, NameOf(filePath))
             Dim pages = GetPrintPages(fromPageIndex, toPageIndex)
             Dim sheet = GetPrintableSheet(sheetName)
@@ -37,29 +33,22 @@ Namespace Global.CompuMaster.Excel.ExcelOps
             End If
         End Sub
 
-        ''' <summary>Submits the workbook for printing through Microsoft Excel.</summary>
-        ''' <param name="printerName">The printer name in Excel's active-printer format, or <see langword="Nothing"/> to use Excel's active printer.</param>
-        ''' <param name="copies">The number of copies.</param>
-        ''' <param name="fromPageIndex">The zero-based first printed page, or <see langword="Nothing"/> to start at the first page.</param>
-        ''' <param name="toPageIndex">The zero-based last printed page, or <see langword="Nothing"/> to include all remaining pages.</param>
-        ''' <param name="ignorePrintAreas">Whether Excel ignores the configured print areas.</param>
-        ''' <param name="printToFilePath">An optional path for the printer driver's output. The driver determines the file format.</param>
-        Public Sub PrintWorkbook(Optional printerName As String = Nothing, Optional copies As Integer = 1,
-                                 Optional fromPageIndex As Integer? = Nothing, Optional toPageIndex As Integer? = Nothing,
-                                 Optional ignorePrintAreas As Boolean = False, Optional printToFilePath As String = Nothing)
+        ''' <inheritdoc/>
+        ''' <remarks>Use Excel's full active-printer name when selecting a printer. The printer driver determines the format when printing to a file.</remarks>
+        Public Overrides Sub PrintWorkbook(Optional printerName As String = Nothing, Optional copies As Integer = 1,
+                                           Optional fromPageIndex As Integer? = Nothing, Optional toPageIndex As Integer? = Nothing,
+                                           Optional ignorePrintAreas As Boolean = False, Optional printToFilePath As String = Nothing)
             Dim pages = GetPrintPages(fromPageIndex, toPageIndex)
             Dim output = GetPrinterOutput(printerName, copies, printToFilePath)
             Workbook.PrintOutEx(From:=pages.First, [To]:=pages.Last, Copies:=copies, ActivePrinter:=output.Printer,
                 PrintToFile:=printToFilePath IsNot Nothing, PrToFileName:=output.FilePath, IgnorePrintAreas:=ignorePrintAreas)
         End Sub
 
-        ''' <inheritdoc cref="PrintWorkbook(String, Integer, Integer?, Integer?, Boolean, String)"/>
-        ''' <summary>Submits a worksheet or chart sheet for printing through Microsoft Excel.</summary>
-        ''' <param name="sheetName">The name of the worksheet or chart sheet.</param>
-        ''' <remarks>A chart sheet has no worksheet print area.</remarks>
-        Public Sub PrintSheet(sheetName As String, Optional printerName As String = Nothing, Optional copies As Integer = 1,
-                              Optional fromPageIndex As Integer? = Nothing, Optional toPageIndex As Integer? = Nothing,
-                              Optional ignorePrintAreas As Boolean = False, Optional printToFilePath As String = Nothing)
+        ''' <inheritdoc/>
+        ''' <remarks>Supports worksheets and chart sheets. Use Excel's full active-printer name when selecting a printer. The printer driver determines the file format, and a chart sheet has no worksheet print area.</remarks>
+        Public Overrides Sub PrintSheet(sheetName As String, Optional printerName As String = Nothing, Optional copies As Integer = 1,
+                                        Optional fromPageIndex As Integer? = Nothing, Optional toPageIndex As Integer? = Nothing,
+                                        Optional ignorePrintAreas As Boolean = False, Optional printToFilePath As String = Nothing)
             Dim pages = GetPrintPages(fromPageIndex, toPageIndex)
             Dim output = GetPrinterOutput(printerName, copies, printToFilePath)
             Dim sheet = GetPrintableSheet(sheetName)
