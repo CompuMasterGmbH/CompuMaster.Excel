@@ -58,7 +58,7 @@ await workbook.ExportWorkbookToHtmlFileAsync("results.html", options);
 | `Files` | Writes images into a fresh sibling directory and links to its contents. Requires an HTML file export overload. Keep that directory with the HTML. Replacing the HTML may leave the previous export's asset directory. |
 | `Omit` | Omits chart images. A selected chart sheet uses the configured empty-sheet placeholder. |
 
-Set `ChartRendering` with `Embed` or `Files`. The workbook sheet-type and visibility filters apply independently. Pass `ExportChartSheets = true` to include chart sheets. Open XML currently displays embedded worksheet charts following the cell table. Charts retain their drawing order and size. Worksheet cell range options continue to apply to the table.
+Set `ChartRendering` with `Embed` or `Files`. The workbook sheet-type and visibility filters apply independently. Pass `ExportChartSheets = true` to include chart sheets. Open XML positions embedded worksheet charts above the cell table using their saved drawing anchors, sizes and drawing order. A bounded worksheet export keeps intersecting charts and clips them at the exported range. Chart-bearing tables use saved row heights and column widths. Browser text and table layout can expand rows beyond the saved height. Two-cell anchors use the same column width conversion as structural chart edits and approximate workbooks with other Normal fonts.
 
 ## Coverage
 

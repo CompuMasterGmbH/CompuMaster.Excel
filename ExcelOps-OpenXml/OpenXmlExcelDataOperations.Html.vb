@@ -12,8 +12,66 @@ Namespace ExcelOps
         ''' <inheritdoc/>
         Protected Overrides Sub ExportSheetToHtmlInternal(worksheetName As String, sb As StringBuilder, options As HtmlSheetExportOptions)
             ValidateHtmlExportRange(options)
+            ExportWorksheetTableHtml(worksheetName, sb, options, GetWorksheetPart(worksheetName))
+        End Sub
+
+        ''' <inheritdoc/>
+        Protected Overrides Sub ExportWorksheetWithChartsToHtml(worksheetName As String, output As StringBuilder,
+                                                                options As HtmlSheetExportOptions, imageSource As Func(Of RenderedChart, String))
+            ValidateOpenXmlChartExport(options.ChartRendering)
+            ValidateHtmlExportRange(options)
+            SyncLock WorkbookSaveLock
+                Dim worksheet = GetWorksheetPart(worksheetName)
+                If worksheet.DrawingsPart Is Nothing Then
+                    ExportWorksheetTableHtml(worksheetName, output, options, worksheet)
+                    Return
+                End If
+                Dim grid As New ChartGrid(worksheet)
+                Dim viewport = grid.Rectangle(options.FirstRowIndex, options.LastRowIndex.GetValueOrDefault(RowCount - 1),
+                                              options.FirstColumnIndex, options.LastColumnIndex.GetValueOrDefault(ColumnCount - 1))
+                Dim charts = RenderOpenXmlCharts(worksheet.DrawingsPart, grid, worksheetName, viewport)
+                If charts.Count = 0 Then
+                    ExportWorksheetTableHtml(worksheetName, output, options, worksheet)
+                    Return
+                End If
+                Dim width = Math.Min(viewport.Right, charts.Max(Function(chart) chart.Anchor.Right)) - viewport.X
+                Dim height = Math.Min(viewport.Bottom, charts.Max(Function(chart) chart.Anchor.Bottom)) - viewport.Y
+                output.Append("<div class=""xlChartGrid"" style=""position:relative;display:flow-root;min-width:").
+                    Append(CssPixels(width)).Append(";min-height:").Append(CssPixels(height)).AppendLine(""">")
+                ExportWorksheetTableHtml(worksheetName, output, options, worksheet, grid, viewport)
+                For Each chart In charts
+                    AppendAnchoredHtmlChart(output, chart.Image, imageSource, chart.Anchor, viewport)
+                Next
+                output.AppendLine("</div>")
+            End SyncLock
+        End Sub
+
+        Private Shared Sub AppendAnchoredHtmlChart(output As StringBuilder, image As RenderedChart, imageSource As Func(Of RenderedChart, String),
+                                                   anchor As ChartRectangle, viewport As ChartRectangle)
+            output.Append("<img src=""").Append(WebUtility.HtmlEncode(imageSource(image))).
+                Append(""" alt=""").Append(WebUtility.HtmlEncode(image.Name)).
+                Append(""" style=""position:absolute;left:").Append(CssPixels(anchor.X - viewport.X)).
+                Append(";top:").Append(CssPixels(anchor.Y - viewport.Y)).
+                Append(";width:").Append(CssPixels(anchor.Width)).Append(";height:").Append(CssPixels(anchor.Height))
+            Dim top = Math.Max(0, viewport.Y - anchor.Y)
+            Dim right = Math.Max(0, anchor.Right - viewport.Right)
+            Dim bottom = Math.Max(0, anchor.Bottom - viewport.Bottom)
+            Dim left = Math.Max(0, viewport.X - anchor.X)
+            If top > 0 OrElse right > 0 OrElse bottom > 0 OrElse left > 0 Then
+                output.Append(";clip-path:inset(").Append(CssPixels(top)).Append(" "c).Append(CssPixels(right)).
+                    Append(" "c).Append(CssPixels(bottom)).Append(" "c).Append(CssPixels(left)).Append(")"c)
+            End If
+            output.AppendLine(""">")
+        End Sub
+
+        Private Shared Function CssPixels(value As Double) As String
+            Return value.ToString("0.###", CultureInfo.InvariantCulture) & "px"
+        End Function
+
+        Private Sub ExportWorksheetTableHtml(worksheetName As String, sb As StringBuilder, options As HtmlSheetExportOptions,
+                                             part As DocumentFormat.OpenXml.Packaging.WorksheetPart,
+                                             Optional grid As ChartGrid = Nothing, Optional viewport As ChartRectangle = Nothing)
             Dim headers = options.EffectiveTableHeaderRowIndexes()
-            Dim part = GetWorksheetPart(worksheetName)
             Dim data = GetSheetData(part)
             Dim merges = MergedCells(worksheetName)
             Dim cells = EnumerateWorksheetCells(data).ToList()
@@ -55,7 +113,22 @@ Namespace ExcelOps
             Dim palette = GetThemePalette()
             Dim styleCache As New Dictionary(Of UInteger, String)
             Dim formatCache As New Dictionary(Of UInteger, NumberFormat)
-            sb.Append("<table class=""").Append(WebUtility.HtmlEncode(options.TableCssClassName)).Append(""">")
+            sb.Append("<table class=""").Append(WebUtility.HtmlEncode(options.TableCssClassName)).Append(""""c)
+            If grid Is Nothing Then
+                sb.Append(">"c)
+            Else
+                Dim rectangle = grid.Rectangle(firstRow, lastRow, firstColumn, lastColumn)
+                sb.Append(" style=""table-layout:fixed;border-collapse:collapse;width:").Append(CssPixels(rectangle.Width)).
+                    Append(";margin:").Append(CssPixels(rectangle.Y - viewport.Y)).Append(" 0 0 ").
+                    Append(CssPixels(rectangle.X - viewport.X)).Append("""><colgroup>")
+                For column = firstColumn To lastColumn
+                    Dim width = (grid.Columns.Value(column + 1) - grid.Columns.Value(column)) / ChartRectangle.EmuPerPixel
+                    sb.Append("<col style=""width:").Append(CssPixels(width))
+                    If width = 0 Then sb.Append(";visibility:collapse")
+                    sb.Append(""">")
+                Next
+                sb.Append("</colgroup>")
+            End If
             For rowIndex = firstRow To lastRow
                 Dim rowCells = rows(rowIndex).ToDictionary(Function(c) c.ColumnIndex, Function(c) c.Value)
                 Dim row As Row = Nothing
@@ -63,7 +136,14 @@ Namespace ExcelOps
                 Dim currentRow = rowIndex
                 Dim rowMerges = includedMerges.Where(Function(m) m.AddressStart.RowIndex <= currentRow AndAlso m.AddressEnd.RowIndex >= currentRow).ToArray()
                 Dim tag = If(headers IsNot Nothing AndAlso headers.Contains(rowIndex), "th", "td")
-                sb.Append("<tr>")
+                If grid Is Nothing Then
+                    sb.Append("<tr>")
+                Else
+                    Dim height = (grid.Rows.Value(rowIndex + 1) - grid.Rows.Value(rowIndex)) / ChartRectangle.EmuPerPixel
+                    sb.Append("<tr style=""height:").Append(CssPixels(height))
+                    If height = 0 Then sb.Append(";display:none")
+                    sb.Append(""">")
+                End If
                 Dim columnIndex = firstColumn
                 While columnIndex <= lastColumn
                     Dim merge = Array.Find(rowMerges, Function(m) m.AddressStart.ColumnIndex <= columnIndex AndAlso m.AddressEnd.ColumnIndex >= columnIndex)

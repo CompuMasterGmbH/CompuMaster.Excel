@@ -21,7 +21,8 @@ Namespace ExcelOps
             ValidateOpenXmlChartExport(options)
             SyncLock WorkbookSaveLock
                 Dim sheet = GetWorksheetPart(worksheetName)
-                Return RenderOpenXmlCharts(sheet.DrawingsPart, sheet, worksheetName)
+                Return RenderOpenXmlCharts(sheet.DrawingsPart, New ChartGrid(sheet), worksheetName).
+                    Select(Function(item) item.Image).ToArray()
             End SyncLock
         End Function
 
@@ -35,7 +36,7 @@ Namespace ExcelOps
                 If part Is Nothing Then Throw New ArgumentException("The selected sheet is not a chart sheet.", NameOf(chartSheetName))
                 Dim charts = RenderOpenXmlCharts(part.DrawingsPart, Nothing, chartSheetName)
                 If charts.Count <> 1 Then Throw New NotSupportedException("A chart sheet must contain exactly one chart to be exported.")
-                Return charts(0)
+                Return charts(0).Image
             End SyncLock
         End Function
 
@@ -51,24 +52,27 @@ Namespace ExcelOps
             End If
         End Sub
 
-        Private Function RenderOpenXmlCharts(drawing As DrawingsPart, worksheet As WorksheetPart, sheetName As String) As List(Of RenderedChart)
-            Dim result As New List(Of RenderedChart)
+        Private Function RenderOpenXmlCharts(drawing As DrawingsPart, grid As ChartGrid, sheetName As String,
+                                             Optional viewport As ChartRectangle? = Nothing) As List(Of (Image As RenderedChart, Anchor As ChartRectangle))
+            Dim result As New List(Of (Image As RenderedChart, Anchor As ChartRectangle))
             If drawing Is Nothing Then Return result
             ' Use the live drawing tree so structural changes are visible before the workbook is saved.
             Dim root As XElement
             Using reader = XmlReader.Create(New StringReader(drawing.WorksheetDrawing.OuterXml), ChartXmlSettings())
                 root = XElement.Load(reader)
             End Using
-            Dim rowPositions As Long() = Nothing
-            Dim columnPositions As Long() = Nothing
             Dim palette As String() = Nothing
+            Dim font = WorkbookPart.ThemePart?.Theme?.ThemeElements?.FontScheme?.MinorFont?.LatinFont?.Typeface?.Value
+            Dim date1904 = If(WorkbookPart.Workbook.WorkbookProperties?.Date1904?.Value, False)
             For Each anchor In root.Elements()
                 Dim charts = anchor.Descendants().Where(Function(node) node.Name = OpenXmlChartModel.ChartNamespace + "chart" OrElse
                     (node.Name.LocalName = "chart" AndAlso node.Name.NamespaceName.StartsWith("http://schemas.microsoft.com/office/drawing/", StringComparison.Ordinal))).ToArray()
                 If charts.Length = 0 Then Continue For
                 Dim properties = anchor.Descendants(DrawingNamespace + "cNvPr").FirstOrDefault()
-                Dim name = If(CStr(properties?.Attribute("name")), If(worksheet Is Nothing, sheetName, $"Chart {result.Count + 1}"))
+                Dim name = If(CStr(properties?.Attribute("name")), If(grid Is Nothing, sheetName, $"Chart {result.Count + 1}"))
                 Try
+                    Dim rectangle = ReadChartAnchor(anchor, grid)
+                    If viewport.HasValue AndAlso Not rectangle.Intersects(viewport.Value) Then Continue For
                     If charts.Length <> 1 OrElse charts(0).Name.Namespace <> OpenXmlChartModel.ChartNamespace Then
                         Throw New NotSupportedException("Extended charts and chart fallback alternatives are not supported.")
                     End If
@@ -82,14 +86,12 @@ Namespace ExcelOps
                     Using reader = XmlReader.Create(New StringReader(chart.ChartSpace.OuterXml), ChartXmlSettings())
                         chartSpace = XElement.Load(reader)
                     End Using
-                    Dim size = ChartAnchorSize(anchor, worksheet, rowPositions, columnPositions)
                     If palette Is Nothing Then palette = GetThemePalette()
                     Dim model = New OpenXmlChartModel(chartSpace, palette,
-                        Function(formula) ReadChartReference(formula, If(worksheet Is Nothing, Nothing, sheetName)))
-                    Dim font = WorkbookPart.ThemePart?.Theme?.ThemeElements?.FontScheme?.MinorFont?.LatinFont?.Typeface?.Value
-                    Dim svg = OpenXmlChartSvg.Render(model, name, size.Width, size.Height, If(font, "Calibri"),
-                                                     If(WorkbookPart.Workbook.WorkbookProperties?.Date1904?.Value, False))
-                    result.Add(New RenderedChart(svg, "image/svg+xml", "svg", If(String.IsNullOrEmpty(model.Title), name, model.Title)))
+                        Function(formula) ReadChartReference(formula, If(grid Is Nothing, Nothing, sheetName)))
+                    Dim svg = OpenXmlChartSvg.Render(model, name, rectangle.Width, rectangle.Height, If(font, "Calibri"), date1904)
+                    Dim image As New RenderedChart(svg, "image/svg+xml", "svg", If(String.IsNullOrEmpty(model.Title), name, model.Title))
+                    result.Add((image, rectangle))
                 Catch ex As NotSupportedException
                     Throw New NotSupportedException($"Unable to render chart '{name}' on sheet '{sheetName}': {ex.Message}", ex)
                 End Try
@@ -105,28 +107,82 @@ Namespace ExcelOps
             Return New XmlReaderSettings With {.DtdProcessing = DtdProcessing.Prohibit, .XmlResolver = Nothing}
         End Function
 
-        Private Function ChartAnchorSize(anchor As XElement, worksheet As WorksheetPart, ByRef rows As Long(), ByRef columns As Long()) As (Width As Double, Height As Double)
-            Const emusPerPixel As Double = 9525.0
+        Private Shared Function ReadChartAnchor(anchor As XElement, grid As ChartGrid) As ChartRectangle
             Dim extent = anchor.Element(DrawingNamespace + "ext")
             Dim width = If(CType(extent?.Attribute("cx"), Long?), 0L)
             Dim height = If(CType(extent?.Attribute("cy"), Long?), 0L)
-            If anchor.Name = DrawingNamespace + "twoCellAnchor" AndAlso worksheet IsNot Nothing Then
-                If rows Is Nothing Then
-                    Dim format = worksheet.Worksheet.GetFirstChild(Of SheetFormatProperties)()
-                    rows = ReadChartRowPositions(GetSheetData(worksheet), format)
-                    columns = ReadChartColumnPositions(worksheet.Worksheet.GetFirstChild(Of Columns)(), DefaultChartColumnWidth(format), 7)
-                End If
-                Dim start = anchor.Element(DrawingNamespace + "from")
+            Dim position = anchor.Element(DrawingNamespace + "pos")
+            Dim x = If(CType(position?.Attribute("x"), Long?), 0L)
+            Dim y = If(CType(position?.Attribute("y"), Long?), 0L)
+            Dim marker = anchor.Element(DrawingNamespace + "from")
+            If marker IsNot Nothing AndAlso grid IsNot Nothing Then
+                x = ReadChartMarker(marker, "col", grid.Columns.Value)
+                y = ReadChartMarker(marker, "row", grid.Rows.Value)
                 Dim finish = anchor.Element(DrawingNamespace + "to")
-                width = ReadChartMarker(finish, "col", columns) - ReadChartMarker(start, "col", columns)
-                height = ReadChartMarker(finish, "row", rows) - ReadChartMarker(start, "row", rows)
+                If finish IsNot Nothing Then
+                    width = ReadChartMarker(finish, "col", grid.Columns.Value) - x
+                    height = ReadChartMarker(finish, "row", grid.Rows.Value) - y
+                End If
             End If
             If width <= 0 OrElse height <= 0 Then
-                If worksheet Is Nothing Then Return (960, 540)
+                If grid Is Nothing Then Return New ChartRectangle(0, 0, 960, 540)
                 Throw New NotSupportedException("The drawing anchor does not define a positive chart size.")
             End If
-            Return (width / emusPerPixel, height / emusPerPixel)
+            Return ChartRectangle.FromEmu(x, y, width, height)
         End Function
+
+        Private NotInheritable Class ChartGrid
+            Friend ReadOnly Rows As Lazy(Of Long())
+            Friend ReadOnly Columns As Lazy(Of Long())
+
+            Friend Sub New(worksheet As WorksheetPart)
+                Dim format = worksheet.Worksheet.GetFirstChild(Of SheetFormatProperties)()
+                Rows = New Lazy(Of Long())(Function() ReadChartRowPositions(GetSheetData(worksheet), format))
+                Columns = New Lazy(Of Long())(Function() ReadChartColumnPositions(
+                    worksheet.Worksheet.GetFirstChild(Of Columns)(), DefaultChartColumnWidth(format), 7))
+            End Sub
+
+            Friend Function Rectangle(firstRow As Integer, lastRow As Integer, firstColumn As Integer, lastColumn As Integer) As ChartRectangle
+                Dim x = Columns.Value(firstColumn)
+                Dim y = Rows.Value(firstRow)
+                Return ChartRectangle.FromEmu(x, y, Columns.Value(lastColumn + 1) - x, Rows.Value(lastRow + 1) - y)
+            End Function
+        End Class
+
+        Private Structure ChartRectangle
+            Friend Const EmuPerPixel As Double = 9525
+            Friend ReadOnly X As Double
+            Friend ReadOnly Y As Double
+            Friend ReadOnly Width As Double
+            Friend ReadOnly Height As Double
+
+            Friend Sub New(x As Double, y As Double, width As Double, height As Double)
+                Me.X = x
+                Me.Y = y
+                Me.Width = width
+                Me.Height = height
+            End Sub
+
+            Friend Shared Function FromEmu(x As Long, y As Long, width As Long, height As Long) As ChartRectangle
+                Return New ChartRectangle(x / EmuPerPixel, y / EmuPerPixel, width / EmuPerPixel, height / EmuPerPixel)
+            End Function
+
+            Friend ReadOnly Property Right As Double
+                Get
+                    Return X + Width
+                End Get
+            End Property
+
+            Friend ReadOnly Property Bottom As Double
+                Get
+                    Return Y + Height
+                End Get
+            End Property
+
+            Friend Function Intersects(other As ChartRectangle) As Boolean
+                Return X < other.Right AndAlso Right > other.X AndAlso Y < other.Bottom AndAlso Bottom > other.Y
+            End Function
+        End Structure
 
         Private Shared Function ReadChartMarker(marker As XElement, coordinate As String, positions As Long()) As Long
             Dim index = CType(marker?.Element(DrawingNamespace + coordinate), Integer?)

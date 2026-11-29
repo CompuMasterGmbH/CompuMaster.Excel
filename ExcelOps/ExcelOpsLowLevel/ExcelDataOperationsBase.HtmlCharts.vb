@@ -39,18 +39,33 @@ Namespace ExcelOps
                 Return
             End If
 
-            Dim charts As IReadOnlyList(Of RenderedChart)
+            Dim imageSource As Func(Of RenderedChart, String) =
+                Function(chart) If(chartFiles Is Nothing, chart.DataUrl(), chartFiles.Add(chart))
             If isChartSheet Then
-                charts = {ExportChartSheet(sheetName, options.ChartRendering)}
+                AppendChartImages(output, {ExportChartSheet(sheetName, options.ChartRendering)}, imageSource)
             Else
-                charts = ExportWorksheetCharts(sheetName, options.ChartRendering)
-                ExportSheetToHtmlInternal(sheetName, output, options)
+                ExportWorksheetWithChartsToHtml(sheetName, output, options, imageSource)
             End If
+        End Sub
+
+        ''' <summary>Appends the worksheet cells and chart images to an HTML export.</summary>
+        ''' <param name="worksheetName">The worksheet name.</param>
+        ''' <param name="output">The destination for the worksheet markup.</param>
+        ''' <param name="options">The requested HTML and chart rendering options.</param>
+        ''' <param name="imageSource">Registers an image and returns its HTML source URL.</param>
+        Protected Overridable Sub ExportWorksheetWithChartsToHtml(worksheetName As String, output As StringBuilder,
+                                                                  options As HtmlSheetExportOptions, imageSource As Func(Of RenderedChart, String))
+            Dim charts = ExportWorksheetCharts(worksheetName, options.ChartRendering)
+            ExportSheetToHtmlInternal(worksheetName, output, options)
+            AppendChartImages(output, charts, imageSource)
+        End Sub
+
+        Private Shared Sub AppendChartImages(output As StringBuilder, charts As IReadOnlyList(Of RenderedChart), imageSource As Func(Of RenderedChart, String))
             If charts.Count = 0 Then Return
             output.AppendLine("<div class=""xlCharts"">")
             For Each chart In charts
-                Dim source = If(chartFiles Is Nothing, chart.DataUrl(), chartFiles.Add(chart))
-                output.Append("<img src=""").Append(source).Append(""" alt=""").Append(WebUtility.HtmlEncode(chart.Name)).AppendLine(""">")
+                output.Append("<img src=""").Append(WebUtility.HtmlEncode(imageSource(chart))).
+                    Append(""" alt=""").Append(WebUtility.HtmlEncode(chart.Name)).AppendLine(""">")
             Next
             output.AppendLine("</div>")
         End Sub

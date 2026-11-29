@@ -109,6 +109,33 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Function
 
+    <TestCase("absoluteAnchor", 480)>
+    <TestCase("oneCellAnchor", 480)>
+    <TestCase("twoCellAnchor", 448)>
+    Public Sub OpenXmlChartExport_HtmlPositionsAndClipsWorksheetAnchors(anchorKind As String, width As Integer)
+        Using workbook = ChartExportWorkbook("clustered", anchorKind:=anchorKind)
+            Dim options As New HtmlSheetExportOptions With {.ChartOutputMode = HtmlChartOutputMode.Embed}
+            Dim html = workbook.ExportSheetToHtml("Data", options).ToString()
+            Assert.That(html, Does.Contain($"position:absolute;left:64px;top:40px;width:{width}px;height:320px"))
+            Assert.That(html, Does.Contain("<col style=""width:64px"">"))
+            Assert.That(html, Does.Contain("<tr style=""height:20px"">"))
+
+            options.FirstRowIndex = 3
+            options.LastRowIndex = 6
+            options.FirstColumnIndex = 2
+            options.LastColumnIndex = 4
+            html = workbook.ExportSheetToHtml("Data", options).ToString()
+            Assert.That(html, Does.Contain($"position:absolute;left:-64px;top:-20px;width:{width}px;height:320px"))
+            Assert.That(html, Does.Contain($"clip-path:inset(20px {width - 256}px 220px 64px)"))
+
+            options.LastRowIndex = options.FirstRowIndex
+            options.FirstColumnIndex = 0
+            options.LastColumnIndex = 0
+            html = workbook.ExportSheetToHtml("Data", options).ToString()
+            Assert.That(html, Does.Not.Contain("data:image/svg+xml"))
+        End Using
+    End Sub
+
     <Test>
     Public Sub OpenXmlChartExport_ExplicitlyRejectsUnsupportedRequests()
         Using workbook = ChartExportWorkbook("clustered")
@@ -129,7 +156,8 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
-    Private Shared Function ChartExportWorkbook(group As String, Optional withoutCache As Boolean = False) As OpenXmlExcelDataOperations
+    Private Shared Function ChartExportWorkbook(group As String, Optional withoutCache As Boolean = False,
+                                                Optional anchorKind As String = "absoluteAnchor") As OpenXmlExcelDataOperations
         Using output As New MemoryStream()
             Using document = SpreadsheetDocument.Create(output, SpreadsheetDocumentType.Workbook)
                 Dim book = document.AddWorkbookPart()
@@ -146,23 +174,35 @@ Partial Public Class OpenXmlExcelOpsTest
                 book.Workbook = New Workbook(New Sheets(
                     New Sheet() With {.Name = "Data", .Id = book.GetIdOfPart(area), .SheetId = 1UI},
                     New Sheet() With {.Name = "Chart tab", .Id = book.GetIdOfPart(tab), .SheetId = 2UI}))
-                AddChartFixturePart(areaDrawing, group, "4572000", "3048000", withoutCache)
-                AddChartFixturePart(tabDrawing, group, "5486400", "3657600", withoutCache)
+                AddChartFixturePart(areaDrawing, group, "4572000", "3048000", withoutCache, anchorKind)
+                AddChartFixturePart(tabDrawing, group, "5486400", "3657600", withoutCache, "absoluteAnchor")
             End Using
             Return New OpenXmlExcelDataOperations(output.ToArray(), New ExcelDataOperationsOptions(WriteProtectionMode.ReadOnly) With {.DisableInitialCalculation = True})
         End Using
     End Function
 
-    Private Shared Sub AddChartFixturePart(drawing As DrawingsPart, group As String, width As String, height As String, withoutCache As Boolean)
+    Private Shared Sub AddChartFixturePart(drawing As DrawingsPart, group As String, width As String, height As String,
+                                           withoutCache As Boolean, anchorKind As String)
         Dim chart = drawing.AddNewPart(Of ChartPart)()
         Dim chartRelation = drawing.GetIdOfPart(chart)
+        Dim extent = $"<xdr:ext cx='{width}' cy='{height}'/>"
+        Dim start = "<xdr:from><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>2</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>"
+        Dim anchor As String
+        Select Case anchorKind
+            Case "oneCellAnchor"
+                anchor = start & extent
+            Case "twoCellAnchor"
+                anchor = start & "<xdr:to><xdr:col>8</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>18</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>"
+            Case Else
+                anchor = "<xdr:pos x='609600' y='381000'/>" & extent
+        End Select
         Dim drawingText =
             $"<xdr:wsDr xmlns:xdr='http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing' xmlns:a='http://schemas.openxmlformats.org/drawingml/2006/main' xmlns:c='http://schemas.openxmlformats.org/drawingml/2006/chart' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>" &
-            $"<xdr:absoluteAnchor><xdr:pos x='0' y='0'/><xdr:ext cx='{width}' cy='{height}'/><xdr:graphicFrame macro=''>" &
+            $"<xdr:{anchorKind}>{anchor}<xdr:graphicFrame macro=''>" &
             "<xdr:nvGraphicFramePr><xdr:cNvPr id='2' name='Chart 1'/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>" &
             $"<xdr:xfrm><a:off x='0' y='0'/><a:ext cx='{width}' cy='{height}'/></xdr:xfrm><a:graphic>" &
             $"<a:graphicData uri='http://schemas.openxmlformats.org/drawingml/2006/chart'><c:chart r:id='{chartRelation}'/></a:graphicData>" &
-            "</a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:absoluteAnchor></xdr:wsDr>"
+            $"</a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:{anchorKind}></xdr:wsDr>"
         Using input As New MemoryStream(Encoding.UTF8.GetBytes(drawingText))
             drawing.FeedData(input)
         End Using

@@ -22,6 +22,7 @@ Namespace ExcelOps
         Private ReadOnly _date1904 As Boolean
         Private ReadOnly _categoryLabelAngle As Double
         Private ReadOnly _titleText As String
+        Private ReadOnly _cartesianBands As CartesianGroup()
         Private Const AxisFontSize As Double = 40.0 / 3
         Private Const LegendRowHeight As Double = 23.0
 
@@ -46,6 +47,9 @@ Namespace ExcelOps
             _legend = Child(chart.Chart, "legend")
             _legendPosition = Value(_legend, "legendPos", "r")
             _legendItems = GetLegendItems()
+            If Not IsCircular Then
+                _cartesianBands = _chart.Groups.Select(Function(group) New CartesianGroup(group, _chart.Count)).ToArray()
+            End If
             Dim titleSize = TextSize(Child(_chart.Chart, "title"), 24)
             _titleText = WrapText(_chart.Title, _width - 32, titleSize)
             _plot = GetPlotBounds(_categoryLabelAngle)
@@ -83,7 +87,7 @@ Namespace ExcelOps
         End Sub
 
         Private Function GetPlotBounds(ByRef categoryAngle As Double) As Bounds
-            Dim left = 20.0
+            Dim left = 8.0
             Dim right = _width - 20
             Dim top = If(String.IsNullOrEmpty(_titleText), 10, 22 + TextSize(Child(_chart.Chart, "title"), 24) * 1.2 * _titleText.Split(ChrW(10)).Length)
             Dim bottom = _height - If(IsCircular, 20, 12)
@@ -98,9 +102,7 @@ Namespace ExcelOps
             If Not IsCircular Then
                 Dim horizontal = _chart.Groups(0).Horizontal
                 Dim categoryAxis = _chart.Axis(_chart.Groups(0), "catAx")
-                Dim bands = _chart.Groups.Select(Function(group) New CartesianGroup(group, _chart.Count)).
-                    GroupBy(Function(band) _chart.Axis(band.Group, "valAx"))
-                For Each band In bands
+                For Each band In _cartesianBands.GroupBy(Function(item) _chart.Axis(item.Group, "valAx"))
                     Dim axis = band.Key
                     If Enabled(axis, "delete") OrElse Value(axis, "tickLblPos") = "none" Then Continue For
                     Dim fontSize = TextSize(axis, AxisFontSize)
@@ -311,7 +313,7 @@ Namespace ExcelOps
             Dim explicitAngle = Number(CStr(Child(axis, "txPr")?.Element(Art + "bodyPr")?.Attribute("rot")))
             If explicitAngle.HasValue Then Return explicitAngle.Value / 60000
             If labelWidth <= slot - 4 Then Return 0
-            Return If(labelWidth * 0.72 <= slot * 1.2, -45, -90)
+            Return -45
         End Function
 
         Private Shared Function AxisLabelsAtFarSide(axis As XElement) As Boolean

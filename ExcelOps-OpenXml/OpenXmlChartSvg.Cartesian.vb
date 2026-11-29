@@ -8,7 +8,7 @@ Namespace ExcelOps
 
         Private Sub DrawCartesian()
             Dim horizontal = _chart.Groups(0).Horizontal
-            Dim bands = _chart.Groups.Select(Function(group) New CartesianGroup(group, _chart.Count)).ToArray()
+            Dim bands = _cartesianBands
             Dim axisGroups = bands.GroupBy(Function(band) _chart.Axis(band.Group, "valAx")).ToArray()
             Dim primaryCategory = _chart.Axis(_chart.Groups(0), "catAx")
             Dim categoryReversed = Value(Child(primaryCategory, "scaling"), "orientation") = "maxMin"
@@ -226,13 +226,13 @@ Namespace ExcelOps
             Dim data As New StringBuilder()
             For index = 0 To segment.Count - 1
                 Dim point = segment(index)
-                data.Append(If(index = 0, "M", "L")).Append(N(point.X)).Append(" ").Append(N(point.Y)).Append(" ")
+                data.Append(If(index = 0, "M"c, "L"c)).Append(N(point.X)).Append(" "c).Append(N(point.Y)).Append(" "c)
             Next
             If area Then
                 For index = segment.Count - 1 To 0 Step -1
-                    data.Append("L").Append(N(segment(index).X)).Append(" ").Append(N(segment(index).Baseline)).Append(" ")
+                    data.Append("L"c).Append(N(segment(index).X)).Append(" "c).Append(N(segment(index).Baseline)).Append(" "c)
                 Next
-                data.Append("Z")
+                data.Append("Z"c)
             End If
             Dim dash = CStr(style?.Element(Art + "prstDash")?.Attribute("val"))
             Select Case dash
