@@ -22,7 +22,7 @@ var chartSheet = workbook.ExportChartSheet("Trend", rendering);
 File.WriteAllBytes("trend." + chartSheet.FileExtension, chartSheet.ToArray());
 ```
 
-`ExportWorksheetCharts` returns charts in drawing order. An empty result means the worksheet contains no charts. The existing `ExportChartImage` and `ExportChartSheetImage` methods retain their `System.Drawing.Image` signatures and behaviors. Use the encoded API with Open XML.
+`ExportWorksheetCharts` returns charts in drawing order. An empty result means the worksheet contains no charts. The existing `ExportChartImage` and `ExportChartSheetImage` methods retain their `System.Drawing.Image` signatures and behaviors.
 
 ## Backend and format
 
@@ -30,6 +30,7 @@ File.WriteAllBytes("trend." + chartSheet.FileExtension, chartSheet.ToArray());
 | --- | --- | --- | --- |
 | Open XML | `EngineDefault` or `OpenXmlSvg` | SVG by default. Accepts `svg` and `.svg` case-insensitively. | Existing Open XML runtime. |
 | Open XML with the optional Skia encoder | `EngineDefault` or `OpenXmlSvg` | PNG, JPEG and WebP. | `CompuMaster.Excel.OpenXml.Raster` with SVG and native Skia dependencies. |
+| Microsoft Excel | `EngineDefault` or `NativeExcel` | PNG by default, JPEG (`jpg` or `jpeg`) and GIF. | Windows with Excel and the selected graphics filter installed. |
 | Other ExcelOps engines | Encoded API base implementation | Unsupported unless an engine implements it. | The existing image APIs remain engine-specific. |
 
 An incompatible backend, chart type or format raises `NotSupportedException`. Format selection is independent of the HTML output mode. The SVG path uses the existing Open XML dependencies. To request a raster format, reference the optional `CompuMaster.Excel.OpenXml.Raster` project or package and supply its encoder.
@@ -44,7 +45,7 @@ var image = workbook.ExportChartSheet("Trend", new ChartExportOptions
 File.WriteAllBytes("trend." + image.FileExtension, image.ToArray());
 ```
 
-Microsoft Excel provides the native reference through `Chart.Export`. Its output depends on installed Excel graphics filters. [Microsoft documentation](https://learn.microsoft.com/en-us/office/vba/api/excel.chart.export)
+Microsoft Excel provides the native reference through `Chart.Export`. Its encoded API returns the installed filter's output bytes directly. Select this backend on a Microsoft Excel workbook instance. Native chart sheets support embedded or linked HTML images in a chart-sheet-only export. Worksheet HTML export is unavailable in that engine. [Microsoft documentation](https://learn.microsoft.com/en-us/office/vba/api/excel.chart.export)
 
 The optional encoder uses Svg.Skia and SkiaSharp. It needs the native asset for the deployment platform and may require system font configuration. Avalonia also uses platform-specific graphics dependencies. The static renderer and encoder use no UI services. [SkiaSharp packages](https://github.com/mono/SkiaSharp/blob/main/documentation/dev/packages.md) · [Avalonia supported platforms](https://docs.avaloniaui.net/docs/supported-platforms)
 
@@ -107,6 +108,6 @@ Classic two-dimensional charts render linear DrawingML gradients with per-stop c
 
 The automated chart and HTML contract tests use synthetic workbooks. The initial SVG implementation passed the repository CI on Windows, Linux and macOS. The extended families and raster tests passed on Windows under .NET 8 and .NET Framework 4.8. Execution of the extended tests on Linux and macOS is pending.
 
-Windows Excel reference cases covered embedded scatter and bubble charts, a scatter chart sheet and 16 additional classic, 3-D and ChartEx examples. For the scatter chart sheet, the native PNG and SVG matched in outer size. For the 3-D pie reference, the saved 480-pixel anchor produced a 492-pixel native PNG. The SVG uses the saved anchor width. Projected 3-D line and surface placement still differs visibly from Excel. A filled-map reference with six countries was also rendered using local boundary rings.
+Windows Excel reference cases covered embedded scatter and bubble charts, a scatter chart sheet and 16 additional classic, 3-D and ChartEx examples. For the scatter chart sheet, the native PNG and SVG matched in outer size. For the 3-D pie reference, the saved 480-pixel anchor produced a 492-pixel native PNG. The SVG uses the saved anchor width. Projected 3-D line and surface placement still differs visibly from Excel. A filled-map reference with six countries was also rendered using local boundary rings. Two additional Excel-authored charts verified that a linear trendline, fixed error indicators and a two-color column gradient could be loaded and rendered to SVG. The SVG matched the saved gradient colors and had six capped error indicators. The top trendline endpoint was 41 pixels higher in the 320-pixel SVG than in the native PNG. The two layouts used different plot rectangles despite the saved axis bounds.
 
 For reference comparisons, check the chart extent, plot rectangle and normalized mark coordinates separately. Where a native PNG is available, compare stable colored marks after rendering the SVG at the same size. A small edge tolerance accounts for antialiasing. Large shifts and scale differences are layout discrepancies. [Open XML compatibility](COMPATIBILITY.md#chart-rendering)
