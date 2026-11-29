@@ -107,6 +107,10 @@ The following known limitations remain:
 
 Use separately owned packages and streams for parallel jobs, with one thread accessing each package at a time. The independent-package regression tests cover selected operations, not every feature. Other lazy initialization paths, the shared `RAND()` seed, and publicly mutable operator/validation objects still require investigation; these code observations are not all demonstrated runtime defects.
 
+## Chart images in HTML
+
+The Open XML engine can render supported worksheet charts and chart sheets as SVG through the encoded chart export API. Select `HtmlChartOutputMode.Embed` or `HtmlChartOutputMode.Files` to include charts in an HTML export. See [chart export options and coverage](ExcelOps-OpenXml/chart-export.md).
+
 ## Reviewing HTML export tests
 
 Local test runs retain their usual browser behavior. The ExcelOps smoke tests open their generated HTML files, while the standalone Spire export tests leave them on disk. CI never launches a browser.

@@ -2,7 +2,7 @@
 
 Edit Open XML workbooks and templates with the [Open XML SDK](https://github.com/dotnet/Open-XML-SDK) through the ExcelOps API. The engine runs on .NET Framework 4.8 on Windows and modern .NET on Windows and Linux. It copies the input package and edits the affected worksheet and workbook XML. Embedded images and drawing relationships are preserved without using Excel or a graphics library.
 
-See the [Excel compatibility guide](https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/ExcelOps-OpenXml/COMPATIBILITY.md) for official formula references, documented differences, and Open XML extensions with examples.
+See the [Excel compatibility guide](https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/ExcelOps-OpenXml/COMPATIBILITY.md) for official formula references, documented differences, and Open XML extensions with examples. See the [chart export guide](https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/ExcelOps-OpenXml/chart-export.md) for SVG and HTML options.
 
 ```csharp
 using CompuMaster.Excel.ExcelOps;
