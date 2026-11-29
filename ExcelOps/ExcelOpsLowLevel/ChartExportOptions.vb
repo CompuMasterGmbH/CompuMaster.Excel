@@ -1,0 +1,38 @@
+﻿Option Explicit On
+Option Strict On
+
+Namespace ExcelOps
+
+    ''' <summary>Identifies a chart rendering backend.</summary>
+    Public Enum ChartRenderBackend
+        ''' <summary>Uses the current engine's default chart renderer.</summary>
+        EngineDefault = 0
+        ''' <summary>Uses the Open XML engine's headless SVG renderer.</summary>
+        OpenXmlSvg = 1
+        ''' <summary>Uses Microsoft Excel's native chart export where available.</summary>
+        NativeExcel = 2
+    End Enum
+
+    ''' <summary>Controls the format and backend used to render a chart.</summary>
+    Public NotInheritable Class ChartExportOptions
+        ''' <summary>Gets or sets the rendering backend.</summary>
+        Public Property Backend As ChartRenderBackend
+
+        ''' <summary>Gets or sets the requested format alias or file extension.</summary>
+        ''' <value>A case-insensitive alias such as <c>svg</c> or <c>.png</c>. Nothing uses the backend's default format.</value>
+        Public Property Format As String
+    End Class
+
+    ''' <summary>Controls how chart images are included in HTML.</summary>
+    Public Enum HtmlChartOutputMode
+        ''' <summary>Preserves the current engine's existing HTML output.</summary>
+        EngineDefault = 0
+        ''' <summary>Embeds chart images as data URLs.</summary>
+        Embed = 1
+        ''' <summary>Writes chart images alongside the HTML file and links to them.</summary>
+        Files = 2
+        ''' <summary>Omits chart images from the HTML output.</summary>
+        Omit = 3
+    End Enum
+
+End Namespace

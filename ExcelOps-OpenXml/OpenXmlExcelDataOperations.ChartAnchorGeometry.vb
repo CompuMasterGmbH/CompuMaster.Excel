@@ -49,11 +49,16 @@ Namespace ExcelOps
                     "keeping the physical chart size requires the Excel column width of the workbook's Normal font")
             End If
             Const digitWidth As Integer = 7
-            Dim defaultWidth = If(format?.DefaultColumnWidth IsNot Nothing, ColumnWidthInPixels(format.DefaultColumnWidth.Value, digitWidth),
-                CLng(Math.Ceiling((If(format?.BaseColumnWidth?.Value, 8UI) * digitWidth + 5) / 8.0)) * 8)
+            Dim defaultWidth = DefaultChartColumnWidth(format)
             Return New ChartAnchorGeometry(
                 ReadChartColumnPositions(worksheet.Worksheet.GetFirstChild(Of Columns)(), defaultWidth, digitWidth),
                 ReadChartColumnPositions(editedColumns, defaultWidth, digitWidth))
+        End Function
+
+        Private Shared Function DefaultChartColumnWidth(format As SheetFormatProperties) As Long
+            Const digitWidth As Integer = 7
+            Return If(format?.DefaultColumnWidth IsNot Nothing, ColumnWidthInPixels(format.DefaultColumnWidth.Value, digitWidth),
+                CLng(Math.Ceiling((If(format?.BaseColumnWidth?.Value, 8UI) * digitWidth + 5) / 8.0)) * 8)
         End Function
 
         Private Shared Function ReadChartRowPositions(data As SheetData, format As SheetFormatProperties) As Long()
