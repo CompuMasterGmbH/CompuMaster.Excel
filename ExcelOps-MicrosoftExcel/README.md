@@ -15,6 +15,19 @@ For a full engine overview and comparison chart, please see https://github.com/C
 
 ## Examples
 
+### PDF Export and Printing
+
+Microsoft Excel uses the workbook's existing page setup, including the print areas. The selected workbook or named sheet can be exported without activating the sheet.
+
+```C#
+workbook.ExportWorkbookToPdf("workbook.pdf");
+workbook.ExportSheetToPdf("Summary", "summary.pdf", fromPageIndex: 0, toPageIndex: 0);
+workbook.PrintWorkbook();
+workbook.PrintSheet("Summary", printerName: workbook.Workbook.Application.ActivePrinter, copies: 2);
+```
+
+The page arguments are zero-based. Omit both arguments to include all printed pages. Print methods use Excel's active printer unless you supply its full printer name in Excel's format. For example, read the exact name of a configured printer from Excel's active printer property after selecting it. The print methods submit a job to the driver. Specify a print-to-file path when the selected driver supports it. Use the dedicated PDF export methods when the application needs a PDF independently of the printer driver.
+
 ### Export Charts
 
 On Windows, `ExportChartSheetImage` renders a chart sheet through Excel's native PNG filter. `ExportChartImage` renders every chart embedded on a worksheet in Excel's chart object order. The returned images are independent of the workbook and the export's temporary files. Dispose them after use.
