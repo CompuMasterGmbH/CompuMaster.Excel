@@ -57,6 +57,21 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
+    <Test>
+    Public Sub OpenXmlChartExport_DrawsTheEntireHoleOfASingleSliceDoughnut()
+        Using workbook = ChartExportWorkbook("doughnut-single")
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+            Dim path = CStr(svg.Elements(SvgNs + "path").Single().Attribute("d"))
+            Dim hole = path.Split("M"c).Last()
+            Dim number = "[-0-9.]+"
+            Dim arc = $"A{number} {number} 0 [01] 0 "
+            Dim ring = Regex.Match(hole, $"^(?<start>{number} {number}) {arc}(?<mid>{number} {number}) {arc}(?<finish>{number} {number}) Z$")
+            Assert.That(ring.Success, [Is].True)
+            Assert.That(ring.Groups("mid").Value, [Is].Not.EqualTo(ring.Groups("start").Value))
+            Assert.That(ring.Groups("finish").Value, [Is].EqualTo(ring.Groups("start").Value))
+        End Using
+    End Sub
+
     <TestCase("scatter", "marker")>
     <TestCase("scatter", "lineMarker")>
     <TestCase("scatter", "smoothMarker")>
@@ -263,6 +278,9 @@ Partial Public Class OpenXmlExcelOpsTest
                     "<c:valAx><c:axId val='2'/><c:scaling><c:max val='12'/></c:scaling><c:axPos val='l'/><c:crossAx val='1'/></c:valAx>"
             Case "pie", "doughnut"
                 primary = $"<c:{group}Chart><c:varyColors val='1'/>{first}<c:dLbls><c:showPercent val='1'/></c:dLbls></c:{group}Chart>"
+                axes = Nothing
+            Case "doughnut-single"
+                primary = $"<c:doughnutChart>{FixtureSeries("Only slice", 0, {0, 4, 0})}</c:doughnutChart>"
                 axes = Nothing
             Case "line", "area"
                 primary = $"<c:{group}Chart><c:grouping val='standard'/>{first}{second}<c:axId val='1'/><c:axId val='2'/></c:{group}Chart>"

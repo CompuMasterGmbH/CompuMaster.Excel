@@ -55,7 +55,7 @@ Namespace ExcelOps
                 End If
                 Dim middle = startAngle + Math.PI
                 Dim data = $"M{OnCircle(x, y, outer, startAngle)} {Arc(x, y, outer, startAngle, middle, True)} {Arc(x, y, outer, middle, finish, True)} Z " &
-                    $"M{OnCircle(x, y, inner, startAngle)} {Arc(x, y, inner, middle, startAngle, False)} {Arc(x, y, inner, finish, middle, False)} Z"
+                    $"M{OnCircle(x, y, inner, startAngle)} {Arc(x, y, inner, startAngle, middle, False)} {Arc(x, y, inner, middle, finish, False)} Z"
                 Path(data, fill, stroke, 1)
                 Return
             End If

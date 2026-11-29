@@ -73,7 +73,9 @@ Set `ChartRendering` with `Embed` or `Files`. The workbook sheet-type and visibi
 | Scatter and bubble | Separate numeric X and Y axes, scatter markers and straight or smoothed lines, bubble size by area or width. One group, with multiple series. | Synthetic irregular X spacing, line styles and bubble size ratios. |
 | Remaining classic 2-D | Radar, stock and the special pie subtypes are pending. | No rendering coverage. |
 | Classic 3-D | 3-D column, bar, line, area, pie and surface are pending. | Explicit rejection of a 3-D chart in a synthetic workbook. |
-| Modern ChartEx | Histogram, Pareto, waterfall, box and whisker, treemap, sunburst, funnel and their variants are pending. | No rendering coverage. |
+| Modern ChartEx | Histogram, Pareto, waterfall, box and whisker, treemap, sunburst, funnel, filled map and their variants are pending. | No rendering coverage. |
+
+Microsoft describes the chart families and variant names in its chart catalog. [Available chart types in Office](https://support.microsoft.com/en-us/excel/available-chart-types-in-office)
 
 Open XML uses saved chart data when available. For example, a series with a saved `numCache` renders the values in that cache even after a source cell is edited. A missing cache can read a direct single-row or single-column local A1 reference from the workbook. Formula cells require saved or available cell results. Linked workbooks, dynamic source expressions and uncached multi-level categories require Excel to refresh the chart data and save the file first.
 
