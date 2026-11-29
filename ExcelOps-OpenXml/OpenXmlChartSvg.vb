@@ -116,6 +116,7 @@ Namespace ExcelOps
             Else
                 DrawCartesian()
             End If
+            DrawTrendlineLabels()
             DrawTitle()
             DrawLegend()
             DrawGradientDefinitions()

@@ -271,6 +271,25 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
+    <TestCase("linear", "y = 2.0571x + 0.8000", "R² = 0.9257")>
+    <TestCase("log", "y = 5.5116ln(x) + 1.9563", "R² = 0.8337")>
+    <TestCase("poly", "y = 0.1071x² + 1.3071x + 1.8", "R² = 0.9311")>
+    <TestCase("exp", "y = 2.6063e^(0.2857x)", "R² = 0.912")>
+    <TestCase("power", "y = 2.9261x^(0.8063)", "R² = 0.9169")>
+    <TestCase("fixed", "y = 2.2418x", "R² = 0.9856")>
+    <TestCase("scatter", "y = 0.9248x + 2.2972", "R² = 0.971")>
+    Public Sub OpenXmlChartExport_RendersTrendlineEquationAndRSquared(kind As String, equation As String, fit As String)
+        Using workbook = ChartExportWorkbook("trend-label-" & kind)
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+            Dim label = svg.Elements(SvgNs + "text").Single(Function(node) node.Value.StartsWith("y = ", StringComparison.Ordinal))
+            Assert.That(label.Elements(SvgNs + "tspan").Select(Function(node) node.Value), [Is].EqualTo({equation, fit}))
+            If kind = "linear" Then
+                Assert.That(CDbl(label.Attribute("x")), [Is].EqualTo(144.267).Within(0.001))
+                Assert.That(CDbl(label.Attribute("y")), [Is].EqualTo(77.6).Within(0.001))
+            End If
+        End Using
+    End Sub
+
     <Test>
     Public Sub OpenXmlChartExport_RendersSavedTitleStyleAndTitleAndLegendPositions()
         Using workbook = ChartExportWorkbook("manual-title-and-legend")
@@ -744,6 +763,26 @@ Partial Public Class OpenXmlExcelOpsTest
                 axes = Nothing
             Case "line", "area"
                 primary = $"<c:{group}Chart><c:grouping val='standard'/>{first}{second}<c:axId val='1'/><c:axId val='2'/></c:{group}Chart>"
+            Case "trend-label-linear", "trend-label-log", "trend-label-exp", "trend-label-poly", "trend-label-power",
+                 "trend-label-fixed", "trend-label-scatter"
+                legend = ""
+                Dim labelType = group.Substring("trend-label-".Length)
+                Dim trendType = If(labelType = "fixed" OrElse labelType = "scatter", "linear", labelType)
+                Dim parameters = If(labelType = "fixed", "<c:intercept val='0'/>", If(labelType = "poly", "<c:order val='2'/>", ""))
+                Dim layout = If(labelType = "linear", "<c:layout><c:manualLayout><c:xMode val='edge'/><c:yMode val='edge'/><c:x val='0.3'/><c:y val='0.2'/></c:manualLayout></c:layout>", "")
+                Dim format = If(labelType = "linear", "0.0000", "General")
+                Dim trend = $"<c:trendline><c:trendlineType val='{trendType}'/>{parameters}<c:dispRSqr val='1'/><c:dispEq val='1'/>" &
+                    $"<c:trendlineLbl>{layout}<c:numFmt formatCode='{format}' sourceLinked='0'/></c:trendlineLbl></c:trendline>"
+                Dim values = {3, 6, 5, 9, 12, 13}
+                If labelType = "scatter" Then
+                    Dim series = $"<c:ser><c:idx val='0'/><c:order val='0'/>{trend}<c:xVal>{NumericFixturePoints({1, 3, 4, 7, 10, 12})}</c:xVal><c:yVal>{NumericFixturePoints(values)}</c:yVal></c:ser>"
+                    primary = $"<c:scatterChart><c:scatterStyle val='marker'/>{series}<c:axId val='1'/><c:axId val='2'/></c:scatterChart>"
+                    axes = "<c:valAx><c:axId val='1'/><c:scaling/><c:axPos val='b'/><c:crossAx val='2'/></c:valAx>" &
+                           "<c:valAx><c:axId val='2'/><c:scaling/><c:axPos val='l'/><c:crossAx val='1'/></c:valAx>"
+                Else
+                    first = FixtureSeries("First", 0, values).Replace("<c:cat>", trend & "<c:cat>")
+                    primary = $"<c:lineChart>{first}<c:axId val='1'/><c:axId val='2'/></c:lineChart>"
+                End If
             Case "annotation-linear", "annotation-log", "annotation-exp", "annotation-poly", "annotation-power", "annotation-movingAvg"
                 Dim style = group.Substring("annotation-".Length)
                 Dim series = FixtureSeries("Trend", 0, {2, 4, 6})

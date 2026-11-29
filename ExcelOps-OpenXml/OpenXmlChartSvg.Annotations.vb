@@ -62,10 +62,13 @@ Namespace ExcelOps
                 Dim kind = Value(trend, "trendlineType", "linear")
                 If kind <> "linear" AndAlso kind <> "exp" AndAlso kind <> "log" AndAlso kind <> "poly" AndAlso kind <> "power" AndAlso kind <> "movingAvg" Then Continue For
                 Dim points As IEnumerable(Of (X As Double, Y As Double))
+                Dim fit As TrendRegression = Nothing
                 If kind = "movingAvg" Then
                     points = MovingAverage(samples, Math.Max(2, IntValue(trend, "period", 2)))
                 Else
-                    points = Regression(samples, trend, kind)
+                    fit = FitRegression(samples, trend, kind)
+                    If fit Is Nothing Then Continue For
+                    points = RegressionCurve(fit, trend, kind)
                 End If
                 Dim segment As New List(Of (X As Double, Y As Double, Baseline As Double))
                 For Each point In points
@@ -79,6 +82,7 @@ Namespace ExcelOps
                 Dim color = _chart.Fill(lineStyle, "#595959")
                 Dim width = Number(CStr(lineStyle?.Attribute("w"))).GetValueOrDefault(19050) / 9525
                 DrawSegment(segment, color, False, width, lineStyle)
+                If fit IsNot Nothing Then QueueTrendlineLabel(trend, kind, fit, samples)
             Next
         End Sub
 
@@ -91,26 +95,26 @@ Namespace ExcelOps
             Next
         End Function
 
-        Private Shared Iterator Function Regression(samples As List(Of ChartSample), trend As XElement,
-                                                    kind As String) As IEnumerable(Of (X As Double, Y As Double))
+        Private Shared Function FitRegression(samples As List(Of ChartSample), trend As XElement, kind As String) As TrendRegression
             Dim logX = kind = "log" OrElse kind = "power"
             Dim logY = kind = "exp" OrElse kind = "power"
             Dim points = samples.Where(Function(sample) (Not logX OrElse sample.X > 0) AndAlso (Not logY OrElse sample.Y > 0)).ToArray()
-            If points.Length < 2 Then Return
+            If points.Length < 2 Then Return Nothing
             Dim left = points.Min(Function(sample) sample.X)
             Dim right = points.Max(Function(sample) sample.X)
-            If left >= right Then Return
+            If left >= right Then Return Nothing
             Dim transformX As Func(Of Double, Double) = Function(x) If(logX, Math.Log(x), x)
             Dim xMin = transformX(left)
             Dim xSpan = transformX(right) - xMin
-            If xSpan <= 0 OrElse Double.IsInfinity(xSpan) Then Return
+            If xSpan <= 0 OrElse Double.IsInfinity(xSpan) Then Return Nothing
             Dim xData = points.Select(Function(sample) (transformX(sample.X) - xMin) / xSpan).ToArray()
             Dim yData = points.Select(Function(sample) If(logY, Math.Log(sample.Y), sample.Y)).ToArray()
             Dim degree = If(kind = "poly", Math.Max(2, Math.Min(6, IntValue(trend, "order", 2))), 1)
-            If xData.Distinct().Count() <= degree Then Return
+            If xData.Distinct().Count() <= degree Then Return Nothing
             Dim coefficients As Double()
             Dim savedIntercept = Number(Value(trend, "intercept"))
-            If savedIntercept.HasValue AndAlso (kind = "linear" OrElse (kind = "exp" AndAlso savedIntercept.Value > 0)) Then
+            Dim hasFixedIntercept = savedIntercept.HasValue AndAlso (kind = "linear" OrElse (kind = "exp" AndAlso savedIntercept.Value > 0))
+            If hasFixedIntercept Then
                 Dim intercept = If(logY, Math.Log(savedIntercept.Value), savedIntercept.Value)
                 Dim ratio = Math.Max(Math.Abs(left), Math.Abs(right))
                 Dim adjustedX = points.Select(Function(sample) sample.X / ratio).ToArray()
@@ -121,23 +125,77 @@ Namespace ExcelOps
                 Try
                     coefficients = MathNet.Numerics.Fit.Polynomial(xData, yData, degree)
                 Catch ex As ArgumentException
-                    Return
+                    Return Nothing
                 End Try
             End If
-            left -= Math.Max(0, Number(Value(trend, "backward")).GetValueOrDefault())
-            right += Math.Max(0, Number(Value(trend, "forward")).GetValueOrDefault())
+            Return New TrendRegression(left, right, xMin, xSpan, coefficients, logX, logY, If(hasFixedIntercept, savedIntercept, Nothing))
+        End Function
+
+        Private Shared Iterator Function RegressionCurve(fit As TrendRegression, trend As XElement,
+                                                         kind As String) As IEnumerable(Of (X As Double, Y As Double))
+            Dim left = fit.Minimum - Math.Max(0, Number(Value(trend, "backward")).GetValueOrDefault())
+            Dim right = fit.Maximum + Math.Max(0, Number(Value(trend, "forward")).GetValueOrDefault())
             Dim steps = If(kind = "linear", 1, 64)
-            For i = 0 To steps
-                Dim x = left + (right - left) * i / steps
-                If logX AndAlso x <= 0 Then Continue For
-                Dim scaled = (transformX(x) - xMin) / xSpan
-                Dim y = coefficients(coefficients.Length - 1)
-                For coefficient = coefficients.Length - 2 To 0 Step -1
-                    y = y * scaled + coefficients(coefficient)
-                Next
-                Yield (x, If(logY, Math.Exp(y), y))
+            For index = 0 To steps
+                Dim x = left + (right - left) * index / steps
+                Yield (x, fit.Predict(x))
             Next
         End Function
+
+        Private NotInheritable Class TrendRegression
+            Friend ReadOnly Minimum As Double
+            Friend ReadOnly Maximum As Double
+            Friend ReadOnly ConstantIntercept As Double?
+            Private ReadOnly _origin As Double
+            Private ReadOnly _span As Double
+            Private ReadOnly _coefficients As Double()
+            Private ReadOnly _logX As Boolean
+            Private ReadOnly _logY As Boolean
+
+            Friend Sub New(minimum As Double, maximum As Double, origin As Double, span As Double, coefficients As Double(),
+                           logX As Boolean, logY As Boolean, constantIntercept As Double?)
+                Me.Minimum = minimum
+                Me.Maximum = maximum
+                Me.ConstantIntercept = constantIntercept
+                _origin = origin
+                _span = span
+                _coefficients = coefficients
+                _logX = logX
+                _logY = logY
+            End Sub
+
+            Friend Function Predict(x As Double) As Double
+                If _logX AndAlso x <= 0 Then Return Double.NaN
+                Dim scaled = (If(_logX, Math.Log(x), x) - _origin) / _span
+                Dim result = _coefficients(_coefficients.Length - 1)
+                For index = _coefficients.Length - 2 To 0 Step -1
+                    result = result * scaled + _coefficients(index)
+                Next
+                Return If(_logY, Math.Exp(result), result)
+            End Function
+
+            Friend Function Uses(sample As ChartSample) As Boolean
+                Return (Not _logX OrElse sample.X > 0) AndAlso (Not _logY OrElse sample.Y > 0)
+            End Function
+
+            Friend Function EquationCoefficients() As Double()
+                ' Expand the normalized polynomial by applying t = (x - origin) / span in Horner order.
+                Dim offset = -_origin / _span
+                Dim translated = {_coefficients(_coefficients.Length - 1)}
+                For index = _coefficients.Length - 2 To 0 Step -1
+                    Dim nextTerms(translated.Length) As Double
+                    nextTerms(0) = _coefficients(index)
+                    For power = 0 To translated.Length - 1
+                        nextTerms(power) += translated(power) * offset
+                        nextTerms(power + 1) += translated(power) / _span
+                    Next
+                    translated = nextTerms
+                Next
+                If ConstantIntercept.HasValue Then translated(0) = If(_logY, Math.Log(ConstantIntercept.Value), ConstantIntercept.Value)
+                If _logY Then translated(0) = Math.Exp(translated(0))
+                Return translated
+            End Function
+        End Class
 
         Private Sub DrawErrorBars(series As SeriesData, samples As List(Of ChartSample), allowX As Boolean,
                                   project As Func(Of ChartSample, Double, Boolean, (X As Double, Y As Double)))
