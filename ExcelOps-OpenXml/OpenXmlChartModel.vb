@@ -31,8 +31,11 @@ Namespace ExcelOps
             Groups = Plot.Elements().Where(Function(node) node.Name.Namespace = ChartNamespace AndAlso node.Name.LocalName.EndsWith("Chart", StringComparison.Ordinal)).
                 Select(Function(node) New Group(node, readReference)).ToArray()
             If Groups.Length = 0 Then Throw New NotSupportedException("The plot area contains no recognized chart group.")
-            If Groups.Any(Function(g) g.Kind = "pieChart" OrElse g.Kind = "doughnutChart") AndAlso Groups.Length <> 1 Then
-                Throw New NotSupportedException("A pie or doughnut group cannot be combined with other groups.")
+            If Groups.Length <> 1 AndAlso Groups.Any(Function(g) g.IsCircular OrElse g.Kind = "radarChart") Then
+                Throw New NotSupportedException("A pie, doughnut or radar group cannot be combined with other groups.")
+            End If
+            If Groups.Length <> 1 AndAlso Groups.Any(Function(group) group.IsSpatial) Then
+                Throw New NotSupportedException("Three-dimensional and surface charts require a single chart group.")
             End If
             If Groups.Any(Function(g) g.Horizontal) AndAlso Groups.Any(Function(g) Not g.Horizontal) Then
                 Throw New NotSupportedException("Mixed horizontal and vertical chart groups are not supported.")
@@ -41,11 +44,9 @@ Namespace ExcelOps
                 Throw New NotSupportedException("Scatter and bubble charts currently require a single chart group.")
             End If
             Axes = Plot.Elements().Where(Function(node) node.Name.Namespace = ChartNamespace AndAlso node.Name.LocalName.EndsWith("Ax", StringComparison.Ordinal)).ToArray()
-            If Axes.Any(Function(axis) axis.Name.LocalName <> "catAx" AndAlso axis.Name.LocalName <> "valAx") Then
-                Throw New NotSupportedException("Only category and value axes are supported.")
-            End If
-            If Axes.Any(Function(axis) Child(Child(axis, "scaling"), "logBase") IsNot Nothing) Then
-                Throw New NotSupportedException("Logarithmic axes are not supported.")
+            If Axes.Any(Function(axis) axis.Name.LocalName <> "catAx" AndAlso axis.Name.LocalName <> "dateAx" AndAlso axis.Name.LocalName <> "valAx" AndAlso
+                            (axis.Name.LocalName <> "serAx" OrElse Not Groups(0).IsSpatial)) Then
+                Throw New NotSupportedException("Only category, date and value axes are supported.")
             End If
             Dim series = Groups.SelectMany(Function(g) g.Series).ToArray()
             Count = series.Max(Function(s) Math.Max(s.Values.Length, If(s.Categories.Length = 0, 0, s.Categories(0).Length)))
@@ -65,7 +66,9 @@ Namespace ExcelOps
                 Me.Xml = xml
                 Kind = xml.Name.LocalName
                 Select Case Kind
-                    Case "barChart", "lineChart", "areaChart", "pieChart", "doughnutChart", "scatterChart", "bubbleChart"
+                    Case "barChart", "lineChart", "areaChart", "pieChart", "doughnutChart", "scatterChart", "bubbleChart",
+                         "radarChart", "stockChart", "ofPieChart",
+                         "bar3DChart", "line3DChart", "area3DChart", "pie3DChart", "surfaceChart", "surface3DChart"
                     Case Else
                         Throw New NotSupportedException($"Chart type '{Kind}' is not supported by the SVG renderer.")
                 End Select
@@ -75,13 +78,28 @@ Namespace ExcelOps
                     Case Else
                         Throw New NotSupportedException($"Chart grouping '{Grouping}' is not supported.")
                 End Select
-                Horizontal = Kind = "barChart" AndAlso Value(xml, "barDir", "col") = "bar"
+                Horizontal = (Kind = "barChart" OrElse Kind = "bar3DChart") AndAlso Value(xml, "barDir", "col") = "bar"
                 AxisIds = xml.Elements(ChartNamespace + "axId").Select(Function(id) CStr(id.Attribute("val"))).ToArray()
                 Series = xml.Elements(ChartNamespace + "ser").OrderBy(Function(node) IntValue(node, "order", Integer.MaxValue)).
                     Select(Function(node, index) New SeriesData(node, index, readReference)).ToArray()
                 If Series.Length = 0 Then Throw New NotSupportedException("The chart group contains no series.")
-                If Kind = "pieChart" AndAlso Series.Length <> 1 Then Throw New NotSupportedException("A pie chart must contain one series.")
+                If IsCircular AndAlso Kind <> "doughnutChart" AndAlso Series.Length <> 1 Then Throw New NotSupportedException("A pie chart must contain one series.")
+                If Kind = "stockChart" AndAlso Series.Length <> 3 AndAlso Series.Length <> 4 Then
+                    Throw New NotSupportedException("A stock group must contain high, low and close series, with an optional opening series.")
+                End If
             End Sub
+
+            Friend ReadOnly Property IsCircular As Boolean
+                Get
+                    Return Kind = "pieChart" OrElse Kind = "doughnutChart" OrElse Kind = "ofPieChart" OrElse Kind = "pie3DChart"
+                End Get
+            End Property
+
+            Friend ReadOnly Property IsSpatial As Boolean
+                Get
+                    Return Kind.EndsWith("3DChart", StringComparison.Ordinal) OrElse Kind = "surfaceChart"
+                End Get
+            End Property
 
             Friend ReadOnly Property HasNumericCoordinates As Boolean
                 Get
@@ -182,6 +200,10 @@ Namespace ExcelOps
 
         Friend Function Axis(group As Group, kind As String) As XElement
             Return Axes.FirstOrDefault(Function(a) a.Name.LocalName = kind AndAlso group.AxisIds.Contains(Value(a, "axId")))
+        End Function
+
+        Friend Function CategoryAxis(group As Group) As XElement
+            Return If(Axis(group, "catAx"), Axis(group, "dateAx"))
         End Function
 
         Friend Function NumericAxis(horizontal As Boolean) As XElement

@@ -10,13 +10,13 @@ Namespace ExcelOps
             Dim horizontal = _chart.Groups(0).Horizontal
             Dim bands = _cartesianBands
             Dim axisGroups = bands.GroupBy(Function(band) _chart.Axis(band.Group, "valAx")).ToArray()
-            Dim primaryCategory = _chart.Axis(_chart.Groups(0), "catAx")
+            Dim primaryCategory = _chart.CategoryAxis(_chart.Groups(0))
             Dim categoryReversed = Value(Child(primaryCategory, "scaling"), "orientation") = "maxMin"
             Dim valueScales = axisGroups.Select(Function(group) New AxisScale(group.Key, group.ToArray(), If(horizontal, _plot.Width, _plot.Height))).ToArray()
             Dim onTicks = Not bands.Any(Function(band) band.Group.Kind = "barChart") AndAlso
                 Value(axisGroups(0).Key, "crossBetween", "midCat") = "midCat"
             For axisIndex = 0 To axisGroups.Length - 1
-                Dim categoryAxis = _chart.Axis(axisGroups(axisIndex).First().Group, "catAx")
+                Dim categoryAxis = _chart.CategoryAxis(axisGroups(axisIndex).First().Group)
                 Dim reverse = Value(Child(categoryAxis, "scaling"), "orientation") = "maxMin"
                 DrawValueAxis(axisGroups(axisIndex).Key, valueScales(axisIndex), horizontal, axisIndex = 0,
                               CategoryCrossing(categoryAxis, horizontal, reverse, onTicks))
@@ -32,6 +32,8 @@ Namespace ExcelOps
                         DrawBars(band, scale, seriesOffset, horizontal, categoryReversed)
                     Case "lineChart", "areaChart"
                         DrawLines(band, scale, seriesOffset, categoryReversed, onTicks)
+                    Case "stockChart"
+                        DrawStock(band.Group, scale, seriesOffset, categoryReversed, onTicks)
                 End Select
                 seriesOffset += band.Group.Series.Length
             Next
@@ -112,19 +114,29 @@ Namespace ExcelOps
             End If
             If labelPosition <> "none" Then
                 Dim available = If(horizontal, _plot.Height, _plot.Width)
-                Dim stepSize = Math.Max(1, IntValue(axis, "tickLblSkip", CInt(Math.Ceiling((size + 2) / Math.Max(0.01, available) * _chart.Count))))
-                For index = 0 To _chart.Count - 1 Step stepSize
-                    Dim point = CategoryPosition(index, horizontal, reversed, onTicks)
-                    If horizontal Then
-                        Label(coordinate + If(far, 5, -5), point + size * 0.33, Category(index), If(far, "start", "end"), size, color)
-                    Else
-                        Dim align = If(_categoryLabelAngle = 0, "middle", If((_categoryLabelAngle < 0) Xor far, "end", "start"))
-                        Label(point, coordinate + If(far, -5, size + 4), Category(index), align, size, color, _categoryLabelAngle)
-                    End If
-                Next
-                If Not horizontal AndAlso Not Enabled(axis, "noMultiLvlLbl") Then DrawCategoryLevels(coordinate, reversed, onTicks, size, color, far)
+                If _dateScale Is Nothing Then
+                    Dim stepSize = Math.Max(1, IntValue(axis, "tickLblSkip", CInt(Math.Ceiling((size + 2) / Math.Max(0.01, available) * _chart.Count))))
+                    For index = 0 To _chart.Count - 1 Step stepSize
+                        DrawCategoryLabel(CategoryPosition(index, horizontal, reversed, onTicks), coordinate, Category(index), horizontal, far, size, color)
+                    Next
+                    If Not horizontal AndAlso Not Enabled(axis, "noMultiLvlLbl") Then DrawCategoryLevels(coordinate, reversed, onTicks, size, color, far)
+                Else
+                    For Each tick In _dateScale.Ticks(available)
+                        Dim point = CategoryCoordinate(_dateScale.Ratio(tick), horizontal, reversed)
+                        DrawCategoryLabel(point, coordinate, FormatNumber(tick, DateAxisFormat()), horizontal, far, size, color)
+                    Next
+                End If
             End If
             DrawAxisTitle(axis, Not horizontal, far)
+        End Sub
+
+        Private Sub DrawCategoryLabel(point As Double, coordinate As Double, text As String, horizontal As Boolean, far As Boolean, size As Double, color As String)
+            If horizontal Then
+                Label(coordinate + If(far, 5, -5), point + size * 0.33, text, If(far, "start", "end"), size, color)
+            Else
+                Dim align = If(_categoryLabelAngle = 0, "middle", If((_categoryLabelAngle < 0) Xor far, "end", "start"))
+                Label(point, coordinate + If(far, -5, size + 4), text, align, size, color, _categoryLabelAngle)
+            End If
         End Sub
 
         Private Sub DrawCategoryLevels(coordinate As Double, reversed As Boolean, onTicks As Boolean, size As Double, color As String, far As Boolean)
@@ -162,7 +174,7 @@ Namespace ExcelOps
                 Dim stroke = _chart.Fill(strokeStyle, "none")
                 Dim strokeWidth = If(Number(CStr(strokeStyle?.Attribute("w"))), 9525) / 9525
                 For index = 0 To _chart.Count - 1
-                    If Not band.Upper(i)(index).HasValue Then Continue For
+                    If Not band.Upper(i)(index).HasValue OrElse Not scale.CanPlot(band.Upper(i)(index).Value) Then Continue For
                     Dim category = BarCenter(band.Group, i, index, horizontal, reversed)
                     Dim extent = BarWidth(band.Group, horizontal)
                     Dim origin = ValuePosition(band.Lower(i)(index), scale, horizontal)
@@ -179,7 +191,8 @@ Namespace ExcelOps
 
         Private Function BarWidth(group As Group, horizontal As Boolean) As Double
             Dim gap = Math.Max(0, Math.Min(500, IntValue(group.Xml, "gapWidth", 150))) / 100.0
-            Return If(horizontal, _plot.Height, _plot.Width) / Math.Max(1, _chart.Count) /
+            Dim slot = If(_dateScale Is Nothing, 1.0 / Math.Max(1, _chart.Count), _dateScale.Slot)
+            Return If(horizontal, _plot.Height, _plot.Width) * slot /
                 (1 + If(group.Stacked, 0, (group.Series.Length - 1) * (1 - BarOverlap(group))) + gap)
         End Function
 
@@ -204,7 +217,7 @@ Namespace ExcelOps
                 Dim segment As New List(Of (X As Double, Y As Double, Baseline As Double))
                 For index = 0 To _chart.Count - 1
                     Dim point = band.Upper(i)(index)
-                    If Not point.HasValue AndAlso blanks <> "zero" Then
+                    If Not scale.CanPlot(If(point, band.Lower(i)(index))) OrElse (Not point.HasValue AndAlso blanks <> "zero") Then
                         If blanks <> "span" Then
                             DrawSegment(segment, color, area, strokeWidth, lineStyle, Enabled(series.Xml, "smooth"))
                             segment.Clear()
@@ -222,7 +235,7 @@ Namespace ExcelOps
                 If markerStyle = "none" Then Continue For
                 For index = 0 To _chart.Count - 1
                     Dim point = band.Upper(i)(index)
-                    If Not point.HasValue AndAlso blanks <> "zero" Then Continue For
+                    If Not scale.CanPlot(If(point, band.Lower(i)(index))) OrElse (Not point.HasValue AndAlso blanks <> "zero") Then Continue For
                     DrawMarker(marker, markerStyle, CategoryPosition(index, False, reversed, onTicks),
                                ValuePosition(If(point, band.Lower(i)(index)), scale, False), color)
                 Next
@@ -295,6 +308,7 @@ Namespace ExcelOps
         Private Function CategoryCrossing(axis As XElement, horizontal As Boolean, reversed As Boolean, onTicks As Boolean) As Double?
             Dim position = Number(Value(axis, "crossesAt"))
             If position.HasValue AndAlso _chart.Count > 0 Then
+                If _dateScale IsNot Nothing Then Return CategoryCoordinate(Math.Max(0, Math.Min(1, _dateScale.Ratio(position.Value))), horizontal, reversed)
                 Dim index = CInt(Math.Max(1.0, Math.Min(_chart.Count, position.Value))) - 1
                 Return CategoryPosition(index, horizontal, reversed, onTicks)
             End If
@@ -306,6 +320,11 @@ Namespace ExcelOps
 
         Private Function CategoryPosition(index As Integer, horizontal As Boolean, reversed As Boolean, onTicks As Boolean) As Double
             Dim ratio = If(onTicks AndAlso _chart.Count > 1, index / (_chart.Count - 1.0), (index + 0.5) / Math.Max(1, _chart.Count))
+            If _dateScale IsNot Nothing Then ratio = _dateScale.Ratio(_dateScale.Serial(index))
+            Return CategoryCoordinate(ratio, horizontal, reversed)
+        End Function
+
+        Private Function CategoryCoordinate(ratio As Double, horizontal As Boolean, reversed As Boolean) As Double
             If reversed Then ratio = 1 - ratio
             Return If(horizontal, _plot.Bottom - _plot.Height * ratio, _plot.Left + _plot.Width * ratio)
         End Function
@@ -369,6 +388,7 @@ Namespace ExcelOps
             Private ReadOnly _maximum As Double
             Private ReadOnly _unit As Double
             Private ReadOnly _reversed As Boolean
+            Private ReadOnly _logBase As Double
             Friend ReadOnly Percent As Boolean
 
             Friend Sub New(axis As XElement, bands As CartesianGroup(), dimension As Double)
@@ -377,23 +397,43 @@ Namespace ExcelOps
             End Sub
 
             Friend Sub New(axis As XElement, values As IEnumerable(Of Double?), dimension As Double, Optional normalized As Boolean = False)
-                Dim minimum = 0.0
-                Dim maximum = 0.0
+                Dim scaling = Child(axis, "scaling")
+                _logBase = Number(Value(scaling, "logBase")).GetValueOrDefault()
+                If Child(scaling, "logBase") IsNot Nothing AndAlso (_logBase < 2 OrElse _logBase > 1000) Then
+                    Throw New NotSupportedException("The logarithmic axis base must be between 2 and 1000.")
+                End If
+                If _logBase > 0 AndAlso normalized Then Throw New NotSupportedException("A percentage-stacked chart cannot use a logarithmic value axis.")
+                _reversed = Value(scaling, "orientation") = "maxMin"
+                Dim minimum = If(_logBase = 0, 0.0, Double.PositiveInfinity)
+                Dim maximum = If(_logBase = 0, 0.0, Double.NegativeInfinity)
                 For Each point In values
-                    If Not point.HasValue Then Continue For
-                    minimum = Math.Min(minimum, point.Value)
-                    maximum = Math.Max(maximum, point.Value)
+                    If Not point.HasValue OrElse Not CanPlot(point.Value) Then Continue For
+                    Dim transformed = ToAxisUnits(point.Value)
+                    minimum = Math.Min(minimum, transformed)
+                    maximum = Math.Max(maximum, transformed)
                 Next
                 Percent = normalized
                 If Percent Then
                     minimum = If(minimum < 0, -1, 0)
                     maximum = If(maximum > 0 OrElse minimum = 0, 1, 0)
                 End If
-                Dim scaling = Child(axis, "scaling")
-                Dim explicitMin = Number(Value(scaling, "min"))
-                Dim explicitMax = Number(Value(scaling, "max"))
+                Dim explicitMin = ReadBound(scaling, "min")
+                Dim explicitMax = ReadBound(scaling, "max")
+                If _logBase > 0 Then
+                    If Double.IsPositiveInfinity(minimum) Then minimum = If(explicitMax, 1) - 1
+                    If Double.IsNegativeInfinity(maximum) Then maximum = If(explicitMin, minimum) + 1
+                    minimum = Math.Floor(minimum)
+                    maximum = Math.Ceiling(maximum)
+                End If
                 minimum = If(explicitMin, minimum)
                 maximum = If(explicitMax, maximum)
+                If maximum <= minimum AndAlso _logBase > 0 AndAlso Not (explicitMin.HasValue AndAlso explicitMax.HasValue) Then
+                    If explicitMax.HasValue Then
+                        minimum = maximum - 1
+                    Else
+                        maximum = minimum + 1
+                    End If
+                End If
                 If maximum <= minimum Then
                     If explicitMin.HasValue AndAlso explicitMax.HasValue Then Throw New NotSupportedException("The value axis minimum must be less than its maximum.")
                     If explicitMax.HasValue Then
@@ -403,33 +443,62 @@ Namespace ExcelOps
                     End If
                 End If
                 Dim target = Math.Max(2, Math.Min(10, Math.Floor(dimension / 43)))
-                _unit = If(Number(Value(axis, "majorUnit")), NiceUnit((maximum - minimum) / target))
+                _unit = If(_logBase > 0, 1, If(Number(Value(axis, "majorUnit")), NiceUnit((maximum - minimum) / target)))
                 If _unit <= 0 OrElse Double.IsInfinity(_unit) OrElse Double.IsNaN(_unit) Then Throw New NotSupportedException("The value axis scale exceeds the SVG renderer's numeric range.")
                 _minimum = If(explicitMin.HasValue OrElse Percent, minimum, Math.Floor(minimum / _unit) * _unit)
                 _maximum = If(explicitMax.HasValue OrElse Percent, maximum, Math.Ceiling(maximum / _unit) * _unit)
                 If Double.IsInfinity(_maximum - _minimum) Then Throw New NotSupportedException("The value axis scale exceeds the SVG renderer's numeric range.")
-                _reversed = Value(scaling, "orientation") = "maxMin"
+                If _logBase > 0 AndAlso (Math.Pow(_logBase, _minimum) <= 0 OrElse Double.IsInfinity(Math.Pow(_logBase, _maximum))) Then
+                    Throw New NotSupportedException("The logarithmic value axis bounds exceed the SVG renderer's numeric range.")
+                End If
             End Sub
+
+            Private Function ReadBound(scaling As XElement, name As String) As Double?
+                Dim raw = Number(Value(scaling, name))
+                If Not raw.HasValue Then Return Nothing
+                If Not CanPlot(raw.Value) Then Throw New NotSupportedException("Logarithmic axis bounds must be positive.")
+                Return ToAxisUnits(raw.Value)
+            End Function
+
+            Friend Function CanPlot(value As Double) As Boolean
+                Return _logBase = 0 OrElse value > 0
+            End Function
+
+            Private Function ToAxisUnits(value As Double) As Double
+                Return If(_logBase = 0, value, Math.Log(value, _logBase))
+            End Function
 
             Friend Function CrossingValue(axis As XElement) As Double
                 Dim explicitValue = Number(Value(axis, "crossesAt"))
                 Dim mode = Value(axis, "crosses")
-                Dim position = If(explicitValue, If(mode = "max", _maximum, If(mode = "min", _minimum, 0)))
-                Return Math.Min(_maximum, Math.Max(_minimum, position))
+                Dim position = If(explicitValue.HasValue AndAlso CanPlot(explicitValue.GetValueOrDefault()), ToAxisUnits(explicitValue.GetValueOrDefault()),
+                                  If(mode = "max", _maximum, If(mode = "min" OrElse _logBase > 0, _minimum, 0)))
+                position = Math.Min(_maximum, Math.Max(_minimum, position))
+                Return If(_logBase = 0, position, Math.Pow(_logBase, position))
             End Function
 
             Friend Function Contains(value As Double) As Boolean
-                Return value >= _minimum AndAlso value <= _maximum
+                If Not CanPlot(value) Then Return False
+                Dim position = ToAxisUnits(value)
+                Return position >= _minimum AndAlso position <= _maximum
             End Function
 
             Friend Function Ratio(value As Double) As Double
-                Dim position = (value - _minimum) / (_maximum - _minimum)
+                Dim position = If(CanPlot(value), (ToAxisUnits(value) - _minimum) / (_maximum - _minimum), 0)
                 ' Keep clipped elements within representable SVG coordinates for explicit axis limits.
                 position = Math.Max(-2, Math.Min(3, position))
                 Return If(_reversed, 1 - position, position)
             End Function
 
             Friend Iterator Function Ticks() As IEnumerable(Of Double)
+                If _logBase > 0 Then
+                    Dim first = CInt(Math.Ceiling(_minimum - 0.000000001))
+                    Dim last = CInt(Math.Floor(_maximum + 0.000000001))
+                    For exponent = first To last
+                        Yield Math.Pow(_logBase, exponent)
+                    Next
+                    Return
+                End If
                 Dim count = (_maximum - _minimum) / _unit
                 If count > 1000 Then Throw New NotSupportedException("The value axis has more than 1,000 major tick intervals.")
                 For index = 0 To CInt(Math.Floor(count + 0.0000001))

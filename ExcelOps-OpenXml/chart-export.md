@@ -29,13 +29,24 @@ File.WriteAllBytes("trend." + chartSheet.FileExtension, chartSheet.ToArray());
 | Engine | Backend | Formats | Requirements |
 | --- | --- | --- | --- |
 | Open XML | `EngineDefault` or `OpenXmlSvg` | SVG by default. Accepts `svg` and `.svg` case-insensitively. | Existing Open XML runtime. |
+| Open XML with the optional Skia encoder | `EngineDefault` or `OpenXmlSvg` | PNG, JPEG and WebP. | `CompuMaster.Excel.OpenXml.Raster` with SVG and native Skia dependencies. |
 | Other ExcelOps engines | Encoded API base implementation | Unsupported unless an engine implements it. | The existing image APIs remain engine-specific. |
 
-An incompatible backend, chart type or format raises `NotSupportedException`. The Open XML SVG backend rejects `png` and other raster formats. Format selection is independent of the HTML output mode.
+An incompatible backend, chart type or format raises `NotSupportedException`. Format selection is independent of the HTML output mode. The SVG path uses the existing Open XML dependencies. To request a raster format, reference the optional `CompuMaster.Excel.OpenXml.Raster` project or package and supply its encoder.
+
+```csharp
+var image = workbook.ExportChartSheet("Trend", new ChartExportOptions
+{
+    Backend = ChartRenderBackend.OpenXmlSvg,
+    Format = "png",
+    RasterEncoder = new SkiaChartRasterEncoder()
+});
+File.WriteAllBytes("trend." + image.FileExtension, image.ToArray());
+```
 
 Microsoft Excel provides the native reference through `Chart.Export`. Its output depends on installed Excel graphics filters. [Microsoft documentation](https://learn.microsoft.com/en-us/office/vba/api/excel.chart.export)
 
-SkiaSharp with an SVG adapter is a candidate for an opt-in raster backend. SkiaSharp needs native assets and may require system font configuration. Avalonia also uses platform-specific graphics dependencies. The current static export requires no UI services. Raster backend testing is pending. [SkiaSharp packages](https://github.com/mono/SkiaSharp/blob/main/documentation/dev/packages.md) · [Avalonia supported platforms](https://docs.avaloniaui.net/docs/supported-platforms)
+The optional encoder uses Svg.Skia and SkiaSharp. It needs the native asset for the deployment platform and may require system font configuration. Avalonia also uses platform-specific graphics dependencies. The static renderer and encoder use no UI services. [SkiaSharp packages](https://github.com/mono/SkiaSharp/blob/main/documentation/dev/packages.md) · [Avalonia supported platforms](https://docs.avaloniaui.net/docs/supported-platforms)
 
 ## HTML
 
@@ -71,15 +82,26 @@ Set `ChartRendering` with `Embed` or `Files`. The workbook sheet-type and visibi
 | Combination | Columns with lines on a shared or separate value scale. | Synthetic secondary-axis labels and SVG geometry. |
 | Pie and doughnut | 2-D slices and rings, first-slice angle, explosion and basic data labels. | Synthetic slices and chart-sheet export. |
 | Scatter and bubble | Separate numeric X and Y axes, scatter markers and straight or smoothed lines, bubble size by area or width. One group, with multiple series. | Synthetic irregular X spacing, line styles and bubble size ratios. |
-| Remaining classic 2-D | Radar, stock and the special pie subtypes are pending. | No rendering coverage. |
-| Classic 3-D | 3-D column, bar, line, area, pie and surface are pending. | Explicit rejection of a 3-D chart in a synthetic workbook. |
-| Modern ChartEx | Histogram, Pareto, waterfall, box and whisker, treemap, sunburst, funnel, filled map and their variants are pending. | No rendering coverage. |
+| Radar | Line, marked and filled radar with category spokes and major grid rings. | Synthetic paths and markers. |
+| Stock | High-low-close and open-high-low-close. A separate bar group can carry volume. | Synthetic wicks, closing marks and candle bodies. |
+| Split pie | Pie of Pie and Bar of Pie. Supports saved position, value, percentage and custom splits. | Synthetic secondary slices and bar segments. |
+| Classic 3-D and surface | Projected bar and column shapes, line and area ribbons, extruded pie slices, surface mesh, wireframe and top-down color contours. | Synthetic 3-D faces, contour bands and worksheet dimensions. |
+| Modern ChartEx | Histogram, Pareto, waterfall, box and whisker, treemap, sunburst and funnel. | Synthetic distributions, hierarchy proportions, worksheet references, cached data and HTML export. |
+| Filled map | Numeric or categorical color data with explicitly supplied local polygon boundaries. | Synthetic map regions and color scale. |
 
 Microsoft describes the chart families and variant names in its chart catalog. [Available chart types in Office](https://support.microsoft.com/en-us/excel/available-chart-types-in-office)
 
+ChartEx reads saved levels or direct local worksheet references. Excel-generated names such as `_xlchart.v1.14` can point to a rectangular hierarchy. For example, a treemap can use two text columns for parent and leaf names and a third column for sizing. The renderer approximates automatic histogram bin widths, treemap subdivision and default ChartEx styling. Use an explicit histogram bin width or count when the binning must be reproducible.
+
+Three-dimensional charts use the saved rotation, depth, perspective and right-angle settings in a software projection. For example, a cone-to-maximum column retains a wider tip when its value falls short of the axis limit. Lighting, overlapping faces, contour colors and placement approximate Excel's scene. Use the Excel native exporter when the exact 3-D appearance is required.
+
+For a filled map, set `ChartExportOptions.MapRegionSource` to an `IChartMapRegionSource` that resolves workbook labels to local projected polygon rings. For example, a region source can resolve a country and state from a local GIS dataset. Use one common coordinate system for all regions. Excel's opaque provider cache and its map viewport are engine-specific. Open XML uses the supplied geometry and rejects unresolved regions. [Microsoft ChartEx geography](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-odrawxml/5e722ee2-d933-454f-8198-8490cbf17e77)
+
+Classic date axes use serial dates to place points at calendar intervals, including gaps between dates. They accept day, month and year tick units and workbook-specific date systems. The renderer approximates Excel's automatic date bounds and requires one valid date per plotted category. Logarithmic value axes use the saved base and skip nonpositive values. Percentage stacking requires a linear axis.
+
 Open XML uses saved chart data when available. For example, a series with a saved `numCache` renders the values in that cache even after a source cell is edited. A missing cache can read a direct single-row or single-column local A1 reference from the workbook. Formula cells require saved or available cell results. Linked workbooks, dynamic source expressions and uncached multi-level categories require Excel to refresh the chart data and save the file first.
 
-The SVG layout supports common titles, legends, axis bounds, crossings and value number formats, category rotations, multi-level category labels and basic solid DrawingML or workbook theme colors. It approximates automatic tick intervals and text measurements. Known gaps include Excel chart-style presets, arbitrary text formatting and manual positions, gradient and pattern fills, marker pictures, Excel's automatic bubble radius and shaded bubble effects, data-label collision handling and leader lines, date and logarithmic axes, trendlines, error bars, and chart drawing layers. For example, Excel may choose a different value-axis interval for the same range. Save explicit minimum, maximum and major unit values when the scale must remain fixed. A headless SVG is a portable representation of supported features. Exact visual equivalence with Excel has not been established.
+The SVG layout supports common titles, legends, axis bounds, crossings and value number formats, category rotations, multi-level category labels and basic solid DrawingML or workbook theme colors. It approximates automatic tick intervals and text measurements. Known gaps include Excel chart-style presets, arbitrary text formatting and manual positions, gradient and pattern fills, marker pictures, Excel's automatic bubble radius and shaded bubble effects, data-label collision handling and leader lines, trendlines, error bars, and chart drawing layers. For example, Excel may choose a different value-axis interval for the same range. Save explicit minimum, maximum and major unit values when the scale must remain fixed. A headless SVG is a portable representation of supported features. Exact visual equivalence with Excel has not been established.
 
 The automated SVG and HTML contract tests use synthetic workbooks and run without Excel or a browser. They have been run on Windows under .NET 8 and .NET Framework 4.8. A separate Windows Excel reference workbook checked the embedded scatter and bubble charts and a scatter chart sheet. The chart sheet SVG and native PNG agreed on the outer dimensions. The embedded pair measured matching horizontal coordinate ratios after normalizing the plot areas. Default plot dimensions still differed. Linux execution of the chart tests is pending.
 

@@ -21,6 +21,14 @@ Namespace ExcelOps
         ''' <summary>Gets or sets the requested format alias or file extension.</summary>
         ''' <value>A case-insensitive alias such as <c>svg</c> or <c>.png</c>. Nothing uses the backend's default format.</value>
         Public Property Format As String
+
+        ''' <summary>Gets or sets the optional raster encoder for a vector rendering backend.</summary>
+        ''' <value>Nothing leaves the available formats to the selected renderer.</value>
+        Public Property RasterEncoder As IChartRasterEncoder
+
+        ''' <summary>Gets or sets the local boundary source for filled map charts.</summary>
+        ''' <value>Nothing uses the capabilities of the selected renderer.</value>
+        Public Property MapRegionSource As IChartMapRegionSource
     End Class
 
     ''' <summary>Controls how chart images are included in HTML.</summary>

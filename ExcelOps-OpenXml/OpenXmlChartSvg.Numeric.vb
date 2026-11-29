@@ -71,7 +71,7 @@ Namespace ExcelOps
                 For point = 0 To series.Values.Length - 1
                     Dim x = NumericX(series, point)
                     Dim y = series.Values(point)
-                    If Not x.HasValue OrElse Not y.HasValue Then
+                    If Not x.HasValue OrElse Not y.HasValue OrElse Not xScale.CanPlot(x.Value) OrElse Not yScale.CanPlot(y.Value) Then
                         If showLine AndAlso Not span Then
                             DrawSegment(segment, color, False, stroke, lineStyle, smooth)
                             segment.Clear()
@@ -109,7 +109,7 @@ Namespace ExcelOps
                     Dim x = NumericX(series, point)
                     Dim y = series.Values(point)
                     Dim magnitude = BubbleMagnitude(series.Sizes(point), allowNegative)
-                    If Not x.HasValue OrElse Not y.HasValue OrElse magnitude <= 0 Then Continue For
+                    If Not x.HasValue OrElse Not y.HasValue OrElse magnitude <= 0 OrElse Not xScale.CanPlot(x.Value) OrElse Not yScale.CanPlot(y.Value) Then Continue For
                     Dim ratio = magnitude / largest
                     Dim radius = maxRadius * If(scaleArea, Math.Sqrt(ratio), ratio)
                     Dim fallback = If(Enabled(group.Xml, "varyColors"), _chart.Accent(point), color)
