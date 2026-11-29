@@ -1,4 +1,5 @@
 ﻿Imports System.IO
+Imports System.IO.Compression
 Imports System.Text
 Imports System.Xml.Linq
 Imports CompuMaster.Excel.ExcelOps
@@ -73,12 +74,16 @@ Partial Public Class OpenXmlExcelOpsTest
         Dim input = Path.Combine(_directory, "preview.xlsx")
         Dim saved = Path.Combine(_directory, "preview-reset.xlsx")
         WriteChartCacheFixture(input)
+        Dim previewPaths As String()
+        Dim actualPicturePath As String
         Using document = SpreadsheetDocument.Open(input, True)
             Dim drawing = document.WorkbookPart.WorksheetParts.Single().DrawingsPart
             Dim chart = drawing.AddNewPart(Of ExtendedChartPart)("rIdSyntheticExtended")
             Dim chartPreview = AddCacheFixtureImage(chart, "rIdSyntheticChartPreview")
-            AddCacheFixtureImage(drawing, "rIdSyntheticDrawingPreview")
-            AddCacheFixtureImage(drawing, "rIdSyntheticPicture")
+            Dim drawingPreview = AddCacheFixtureImage(drawing, "rIdSyntheticDrawingPreview")
+            Dim storedPicture = AddCacheFixtureImage(drawing, "rIdSyntheticPicture")
+            previewPaths = {chartPreview.Uri.OriginalString.TrimStart("/"c), drawingPreview.Uri.OriginalString.TrimStart("/"c)}
+            actualPicturePath = storedPicture.Uri.OriginalString.TrimStart("/"c)
             Dim xdr As XNamespace = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"
             Dim a As XNamespace = "http://schemas.openxmlformats.org/drawingml/2006/main"
             Dim r As XNamespace = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -132,6 +137,12 @@ Partial Public Class OpenXmlExcelOpsTest
                         [Is].EqualTo({"rIdSyntheticPicture"}))
             Assert.That(drawing.WorksheetDrawing.Descendants(Of AlternateContentChoice)().Count(), [Is].EqualTo(1))
             Assert.That(drawing.WorksheetDrawing.Descendants(Of AlternateContentFallback)(), [Is].Empty)
+        End Using
+        Using compressed = File.OpenRead(saved), package As New ZipArchive(compressed)
+            For Each preview In previewPaths
+                Assert.That(package.GetEntry(preview), [Is].Null, preview)
+            Next
+            Assert.That(package.GetEntry(actualPicturePath), [Is].Not.Null)
         End Using
         Assert.That(File.ReadAllBytes(input), [Is].EqualTo(original))
     End Sub
