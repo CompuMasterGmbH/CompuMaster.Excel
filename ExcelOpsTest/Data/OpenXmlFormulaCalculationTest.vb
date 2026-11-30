@@ -665,6 +665,110 @@ Public Class OpenXmlFormulaCalculationTest
         End Try
     End Sub
 
+    ' Expected values were recorded from Excel Range.Table in all three orientations.
+    <TestCase(False)>
+    <TestCase(True)>
+    Public Sub RecalculatesDataTableScenariosWithoutChangingInputs(automaticExceptTables As Boolean)
+        Dim options = OpenXmlFormulaCalculationTest.Options()
+        options.CalculateOnCellEdit = True
+        Dim bytes = CreateDataTableWorkbook(automaticExceptTables)
+        Dim output = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") & ".xlsx")
+        Try
+            Using workbook As New OpenXmlExcelDataOperations(bytes, options)
+                workbook.RecalculateAll()
+
+                Dim expected As (Address As String, Value As Double)() = {
+                    ("B3", 14.0), ("C3", 16.0), ("D3", 18.0),
+                    ("B4", 4.0), ("C4", 8.0), ("D4", 12.0),
+                    ("B9", 14.0), ("C9", 4.0), ("B10", 16.0), ("C10", 8.0), ("B11", 18.0), ("C11", 12.0),
+                    ("B16", 14.0), ("C16", 18.0), ("B17", 17.0), ("C17", 21.0),
+                    ("H1", 10.0), ("H2", 4.0), ("H3", 32.0), ("H4", 40.0), ("B19", 48.0)
+                }
+                For Each item In expected
+                    Assert.That(ReadResult(workbook, item.Address), [Is].EqualTo(item.Value), item.Address)
+                Next
+
+                workbook.WriteCellValue(SheetName, 1, 7, 6)
+                Assert.That(ReadResult(workbook, "H3"), [Is].EqualTo(38.0))
+                Assert.That(ReadResult(workbook, "C3"), [Is].EqualTo(If(automaticExceptTables, 16.0, 22.0)))
+                Assert.That(ReadResult(workbook, "B19"), [Is].EqualTo(If(automaticExceptTables, 48.0, 66.0)))
+
+                workbook.ResetCellValueFromFormulaCell(SheetName, 2, 1)
+                Assert.That(workbook.HasMissingCachedFormulaResult(SheetName, 2, 2), [Is].True)
+                Assert.That(ReadResult(workbook, "C3", FormulaCalculationMode.CalculateIfMissing), [Is].EqualTo(22.0))
+                Assert.That(ReadResult(workbook, "H1"), [Is].EqualTo(10.0))
+                Assert.That(ReadResult(workbook, "H2"), [Is].EqualTo(6.0))
+                Assert.That(ReadResult(workbook, "H3"), [Is].EqualTo(38.0))
+                workbook.SaveCopyAs(output, recalculateWorkbook:=False, SaveOptionsForDisabledCalculationEngines.NoReset)
+            End Using
+
+            Using reopened As New OpenXmlExcelDataOperations(output, OpenMode.OpenExistingFile, OpenXmlFormulaCalculationTest.Options())
+                Assert.That(ReadResult(reopened, "C3"), [Is].EqualTo(22.0))
+                Assert.That(ReadResult(reopened, "C17"), [Is].EqualTo(21.0))
+            End Using
+            Using file = SpreadsheetDocument.Open(output, False)
+                Dim sheet = file.WorkbookPart.Workbook.Sheets.Elements(Of Sheet)().First()
+                Dim part = DirectCast(file.WorkbookPart.GetPartById(sheet.Id.Value), WorksheetPart)
+                Dim groups = part.Worksheet.Descendants(Of CellFormula)().Where(
+                    Function(formula) If(formula.FormulaType?.Value, CellFormulaValues.Normal) = CellFormulaValues.DataTable).ToArray()
+                Assert.That(groups.Select(Function(formula) formula.Reference.Value).ToArray(),
+                            [Is].EqualTo({"B3:D4", "B9:C11", "B16:C17"}))
+                Assert.That(groups(2).R2.Value, [Is].EqualTo("H2"))
+            End Using
+        Finally
+            If File.Exists(output) Then File.Delete(output)
+        End Try
+    End Sub
+
+    Private Shared Function CreateDataTableWorkbook(automaticExceptTables As Boolean) As Byte()
+        Dim original = CreateWorkbook()
+        Using stream As New MemoryStream()
+            stream.Write(original, 0, original.Length)
+            Using file = SpreadsheetDocument.Open(stream, True)
+                Dim sheets = file.WorkbookPart.Workbook.Sheets.Elements(Of Sheet)().ToArray()
+                Dim grid = DirectCast(file.WorkbookPart.GetPartById(sheets(0).Id.Value), WorksheetPart)
+                Dim input = DirectCast(file.WorkbookPart.GetPartById(sheets(1).Id.Value), WorksheetPart)
+                input.Worksheet = New Worksheet(New SheetData(
+                    New Row(DataTableTestCell("B1", "Grid!H1*2")) With {.RowIndex = 1UI}))
+                grid.Worksheet = New Worksheet(New SheetData(
+                    New Row(DataTableTestCell("H1", 10)) With {.RowIndex = 1UI},
+                    New Row(DataTableTestCell("B2", 1), DataTableTestCell("C2", 2), DataTableTestCell("D2", 3),
+                            DataTableTestCell("H2", 4)) With {.RowIndex = 2UI},
+                    New Row(DataTableTestCell("A3", "H3"), DataTableTestAnchor("B3", "B3:D4", True),
+                            DataTableTestCell("H3", "'Input''s data'!B1+3*H2")) With {.RowIndex = 3UI},
+                    New Row(DataTableTestCell("A4", "H4"), DataTableTestCell("H4", "H1*H2")) With {.RowIndex = 4UI},
+                    New Row(DataTableTestCell("B8", "H3"), DataTableTestCell("C8", "H4")) With {.RowIndex = 8UI},
+                    New Row(DataTableTestCell("A9", 1), DataTableTestAnchor("B9", "B9:C11", False)) With {.RowIndex = 9UI},
+                    New Row(DataTableTestCell("A10", 2)) With {.RowIndex = 10UI},
+                    New Row(DataTableTestCell("A11", 3)) With {.RowIndex = 11UI},
+                    New Row(DataTableTestCell("A15", "H3"), DataTableTestCell("B15", 1),
+                            DataTableTestCell("C15", 3)) With {.RowIndex = 15UI},
+                    New Row(DataTableTestCell("A16", 4), DataTableTestAnchor("B16", "B16:C17", True, "H2")) With {.RowIndex = 16UI},
+                    New Row(DataTableTestCell("A17", 5)) With {.RowIndex = 17UI},
+                    New Row(DataTableTestCell("B19", "SUM(B3:D3)")) With {.RowIndex = 19UI}))
+                If automaticExceptTables Then
+                    file.WorkbookPart.Workbook.CalculationProperties = New CalculationProperties With {.CalculationMode = CalculateModeValues.AutoNoTable}
+                End If
+            End Using
+            Return stream.ToArray()
+        End Using
+    End Function
+
+    Private Shared Function DataTableTestCell(address As String, value As Integer) As Cell
+        Return New Cell With {.CellReference = address, .CellValue = New CellValue(value.ToString(CultureInfo.InvariantCulture))}
+    End Function
+
+    Private Shared Function DataTableTestCell(address As String, formula As String) As Cell
+        Return New Cell With {.CellReference = address, .CellFormula = New CellFormula(formula)}
+    End Function
+
+    Private Shared Function DataTableTestAnchor(address As String, output As String, rowInput As Boolean, Optional second As String = Nothing) As Cell
+        Return New Cell With {.CellReference = address, .CellFormula = New CellFormula With {
+            .FormulaType = CellFormulaValues.DataTable, .Reference = output, .DataTableRow = rowInput, .R1 = "H1",
+            .DataTable2D = second IsNot Nothing, .R2 = second
+        }}
+    End Function
+
     <Test>
     Public Sub RejectsObstructedFixedArrayWithoutWritingCaches()
         Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(arrayFormula:=True), Options())

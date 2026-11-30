@@ -29,11 +29,13 @@ Namespace ExcelOps
             Friend ReadOnly TargetRow As Integer
             Friend ReadOnly TargetColumn As Integer
             Friend ReadOnly FixedSize As Boolean
+            Friend ReadOnly DataTable As Boolean
             Friend Obstructed As Boolean
 
             Friend Sub New(anchor As Cell, shift As StructuralShift, Optional fixedSize As Boolean = False)
                 Dim area = ReadStructuralRange(anchor.CellFormula.Reference?.Value)
                 Me.FixedSize = fixedSize
+                DataTable = If(anchor.CellFormula.FormulaType?.Value, CellFormulaValues.Normal) = CellFormulaValues.DataTable
                 First = area.First
                 Last = area.Last
                 Dim cell = ReadSharedCellAddress(anchor)

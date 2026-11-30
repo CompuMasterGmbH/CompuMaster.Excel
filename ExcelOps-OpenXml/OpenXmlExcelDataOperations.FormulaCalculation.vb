@@ -141,13 +141,19 @@ Namespace ExcelOps
                 Me.New(owner, New CalculationRun(owner, session, owner, sourcePath))
             End Sub
 
-            Private Sub New(owner As OpenXmlExcelDataOperations, run As CalculationRun)
+            Private Sub New(owner As OpenXmlExcelDataOperations, run As CalculationRun, Optional source As FormulaCalculation = Nothing)
                 _owner = owner
                 _run = run
                 _usesIteration = IterationSettings(owner).Enabled
                 Dim compatibility = owner.WorkbookPart.Workbook.Descendants(Of WorkbookTextVersion)().FirstOrDefault()
                 _unicodeTextPositions = If(compatibility?.SetVersion?.Value, 1UI) >= 2UI
                 run.Workbooks.Add(owner, Me)
+                If source IsNot Nothing Then
+                    For Each item In source._worksheets
+                        _worksheets.Add(item.Key, New WorksheetSnapshot(item.Value))
+                    Next
+                    Return
+                End If
                 For Each sheet In owner.WorkbookSheets()
                     Dim part = TryCast(owner.WorkbookPart.GetPartById(sheet.Id.Value), WorksheetPart)
                     If part IsNot Nothing Then _worksheets.Add(sheet.Name.Value, New WorksheetSnapshot(owner.FormulaCellMetadata, sheet.Name.Value, part))
@@ -264,6 +270,8 @@ Namespace ExcelOps
                 Dim worksheet As WorksheetSnapshot = Nothing
                 If Not _worksheets.TryGetValue(sheetName, worksheet) Then Return New FormulaError("#REF!")
                 Dim location As New FormulaLocation(_owner, worksheet.Name, rowIndex, columnIndex)
+                Dim substitution As Object = Nothing
+                If _run.DataTableInputs IsNot Nothing AndAlso _run.DataTableInputs.TryGetValue(location, substitution) Then Return substitution
                 If trackRead AndAlso _run.TrackDependencies Then RecordPrecedent(New FormulaPrecedent(location, rowIndex, columnIndex))
                 Dim cell As Cell = Nothing
                 worksheet.Cells.TryGetValue((rowIndex, columnIndex), cell)
@@ -286,12 +294,8 @@ Namespace ExcelOps
                    _owner.IsGroupedFormulaCell(worksheet.Part, worksheet.Name, rowIndex, columnIndex, formulaDefinition, includeShared:=False) Then
                     Throw UnsupportedFormula(worksheet.Name, rowIndex, columnIndex, formulaDefinition?.Text, "Grouped, array and data-table formulas are outside the supported calculation scope.")
                 End If
-                If formulaDefinition Is Nothing Then
-                    If cell?.DataType?.Value = CellValues.Error Then Return New FormulaError(_owner.ReadStoredFormulaError(cell))
-                    Dim value = _owner.ReadCellValue(worksheet.Name, rowIndex, columnIndex, cell)
-                    If TypeOf value Is Double Then Return FiniteNumber(DirectCast(value, Double))
-                    If TypeOf value Is DateTime Then Return ToExcelDateSerial(DirectCast(value, DateTime))
-                    Return value
+                If formulaDefinition Is Nothing OrElse (spill IsNot Nothing AndAlso spill.DataTable AndAlso UsesSavedDataTableResults) Then
+                    Return ReadStoredCalculationValue(worksheet.Name, rowIndex, columnIndex, cell)
                 End If
 
                 _owner.EnsureCalculationEnabled()
@@ -334,8 +338,9 @@ Namespace ExcelOps
                         formula = _owner.ResolveSharedFormulaText(formulaDefinition, worksheet.SharedFormulas.Value, worksheet.Name,
                                                                   rowIndex, columnIndex, Nothing, allowSpillReferences:=True)
                     End If
-                    Dim expression = FormulaParser.Parse(formula)
-                    Dim value = EvaluateExpression(expression, address)
+                    Dim value = If(spill IsNot Nothing AndAlso spill.DataTable,
+                        EvaluateDataTable(worksheet, spill, formulaDefinition),
+                        EvaluateExpression(FormulaParser.Parse(formula), address))
                     If TypeOf value Is FormulaLambda Then value = New FormulaError(CalcErrorCode)
                     If value Is MissingLambdaArgument Then value = Nothing
                     Dim result As Object
@@ -420,6 +425,14 @@ Namespace ExcelOps
                                                        reason As String, Optional inner As Exception = Nothing) As FormulaComplexityNotSupportedException
                 Dim address As New ExcelCell(sheetName, rowIndex, columnIndex, ExcelCell.ValueTypes.All)
                 Return New FormulaComplexityNotSupportedException(address, formula, address.Address(True) & ": " & reason, inner)
+            End Function
+
+            Private Function ReadStoredCalculationValue(sheetName As String, rowIndex As Integer, columnIndex As Integer, cell As Cell) As Object
+                If cell?.DataType?.Value = CellValues.Error Then Return New FormulaError(_owner.ReadStoredFormulaError(cell))
+                Dim value = _owner.ReadCellValue(sheetName, rowIndex, columnIndex, cell)
+                If TypeOf value Is Double Then Return FiniteNumber(DirectCast(value, Double))
+                If TypeOf value Is DateTime Then Return ToExcelDateSerial(DirectCast(value, DateTime))
+                Return value
             End Function
 
             Private Shared Sub WriteCachedResult(cell As Cell, value As Object)
@@ -563,6 +576,8 @@ Namespace ExcelOps
                 Friend ResolvingRoot As Boolean
                 Friend CalledUserCode As Boolean
                 Friend ReadOnly LocalTime As Lazy(Of DateTime)
+                Friend ReadOnly DataTableInputs As IReadOnlyDictionary(Of FormulaLocation, Object)
+                Friend AutomaticAfterEdit As Boolean
 
                 Friend ReadOnly TrackDependencies As Boolean
                 Friend ReadOnly Frames As New Stack(Of FormulaDependencies)
@@ -582,6 +597,13 @@ Namespace ExcelOps
                     TrackDependencies = copyWorkbook Is Nothing AndAlso (owner.LoadOptions.CalculateOnCellEdit OrElse
                         (session IsNot Nothing AndAlso session.Workbooks.Values.OfType(Of OpenXmlExcelDataOperations)().
                             Any(Function(workbook) workbook.LoadOptions.CalculateOnCellEdit)))
+                End Sub
+                Friend Sub New(parent As CalculationRun, inputs As IReadOnlyDictionary(Of FormulaLocation, Object))
+                    Session = parent.Session
+                    CopyWorkbook = parent.CopyWorkbook
+                    CopySourcePath = parent.CopySourcePath
+                    LocalTime = parent.LocalTime
+                    DataTableInputs = inputs
                 End Sub
             End Class
 
@@ -617,6 +639,19 @@ Namespace ExcelOps
                             part.TableDefinitionParts.Any(Function(tablePart) HasRowFilterCriteria(tablePart.Table?.AutoFilter)))
                     _spillAnchors = New Lazy(Of Dictionary(Of (RowIndex As Integer, ColumnIndex As Integer), SpillArea))(
                         Function() ReadCalculatedArrayRanges(metadata, Cells.Values).ToDictionary(Function(item) (item.First.Row, item.First.Column)))
+                End Sub
+
+                Friend Sub New(source As WorksheetSnapshot)
+                    Name = source.Name
+                    Part = source.Part
+                    TransitionEvaluation = source.TransitionEvaluation
+                    _cells = source._cells
+                    _addresses = source._addresses
+                    _addressesOrderedByRow = source._addressesOrderedByRow
+                    _spillAnchors = source._spillAnchors
+                    HasActiveRowFilter = source.HasActiveRowFilter
+                    HiddenRows = source.HiddenRows
+                    SharedFormulas = source.SharedFormulas
                 End Sub
 
                 Friend Sub SetCell(address As (RowIndex As Integer, ColumnIndex As Integer), cell As Cell)

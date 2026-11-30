@@ -23,9 +23,12 @@ Namespace ExcelOps
         Private Shared Iterator Function ReadCalculatedArrayRanges(metadata As Metadata, cells As IEnumerable(Of Cell)) As IEnumerable(Of SpillArea)
             For Each cell In cells
                 Dim formula = cell.CellFormula
-                If If(formula?.FormulaType?.Value, CellFormulaValues.Normal) <> CellFormulaValues.Array OrElse
-                    formula.Reference Is Nothing Then Continue For
-                If IsDynamicFormulaAnchor(metadata, cell) Then
+                Dim kind = If(formula?.FormulaType?.Value, CellFormulaValues.Normal)
+                If kind <> CellFormulaValues.Array AndAlso kind <> CellFormulaValues.DataTable Then Continue For
+                If formula.Reference Is Nothing Then Continue For
+                If kind = CellFormulaValues.DataTable Then
+                    Yield New SpillArea(cell, Nothing, fixedSize:=True)
+                ElseIf IsDynamicFormulaAnchor(metadata, cell) Then
                     Yield New SpillArea(cell, Nothing)
                 ElseIf formula.Reference.Value.Contains(":"c) Then
                     Dim group As New SpillArea(cell, Nothing, fixedSize:=True)
@@ -74,6 +77,12 @@ Namespace ExcelOps
                 Else
                     owner = worksheet.SpillAnchors.Values.FirstOrDefault(Function(spill) spill.Contains(row, column))
                     If owner Is Nothing Then Return False
+                    If owner.DataTable AndAlso UsesSavedDataTableResults Then
+                        Dim stored As Cell = Nothing
+                        worksheet.Cells.TryGetValue(coordinates, stored)
+                        value = ReadStoredCalculationValue(worksheet.Name, row, column, stored)
+                        Return True
+                    End If
                     ReadCell(worksheet.Name, owner.First.Row, owner.First.Column)
                     If worksheet.SpillChildren.TryGetValue(coordinates, owner) Then
                         value = If(worksheet.SpillResults(owner).At(row - owner.First.Row, column - owner.First.Column), 0.0)
@@ -88,7 +97,8 @@ Namespace ExcelOps
                 ' A saved dynamic anchor can return a scalar or an error after its inputs change.
                 Dim matrix = TryCast(result, FormulaMatrix)
                 If spill.FixedSize Then
-                    matrix = ResizeFixedArray(spill, AsMatrix(result))
+                    matrix = AsMatrix(result)
+                    If matrix.Rows <> spill.Height OrElse matrix.Columns <> spill.Width Then matrix = ResizeFixedArray(spill, matrix)
                 ElseIf matrix Is Nothing AndAlso TypeOf result Is FormulaArea AndAlso IsMultiValue(result) Then
                     matrix = AsMatrix(result)
                 End If
