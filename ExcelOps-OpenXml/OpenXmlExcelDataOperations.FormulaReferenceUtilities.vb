@@ -251,10 +251,30 @@ Namespace ExcelOps
                     If parts.Length <= 2 AndAlso TryRowColumnCoordinates(parts(0), formulaCell, first) AndAlso
                         TryRowColumnCoordinates(parts(parts.Length - 1), formulaCell, last) Then Return MakeArea(sourceSheet, first, last, Nothing, sourceWorkbook)
                 End If
-                If Not IsValidDefinedNameToken(address) Then Return New FormulaError("#REF!")
                 If sourceWorkbook IsNot Nothing Then Return New FormulaError("#REF!")
-                Dim definition = EvaluateDefinedName(address, If(qualifier = "", Nothing, sourceSheet), formulaCell)
+                Dim qualifiedSheet = If(qualifier = "", Nothing, sourceSheet)
+                Dim table = IndirectTableReference(address, qualifiedSheet, formulaCell)
+                If table IsNot Nothing Then Return table
+                If Not IsValidDefinedNameToken(address) Then Return New FormulaError("#REF!")
+                Dim definition = EvaluateDefinedName(address, qualifiedSheet, formulaCell)
                 Return If(TryCast(definition, FormulaArea), CObj(New FormulaError("#REF!")))
+            End Function
+
+            Private Function IndirectTableReference(address As String, sheet As String, formulaCell As ExcelCell) As FormulaArea
+                Dim opening = address.IndexOf("["c)
+                If opening <= 0 Then Return Nothing
+                Dim name = address.Substring(0, opening)
+                If Not IsValidDefinedNameToken(name) Then Return Nothing
+                Dim reference As StructuredTableReference
+                Try
+                    If ReadTableSelector(address, opening) <> address.Length Then Return Nothing
+                    reference = StructuredTableReference.Parse(address.Substring(opening))
+                Catch ex As NotSupportedException
+                    Return Nothing
+                End Try
+                ' Text-based row specifiers depend on Excel's localized formula vocabulary.
+                If reference.Rows <> TableRows.Unspecified Then Return Nothing
+                Return TryCast(EvaluateStructuredReference(name, reference, sheet, formulaCell), FormulaArea)
             End Function
 
             Private Shared Function TryA1Coordinates(text As String, ByRef result As (Row As Integer, Column As Integer)) As Boolean

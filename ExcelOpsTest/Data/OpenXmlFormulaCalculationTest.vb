@@ -182,6 +182,32 @@ Public Class OpenXmlFormulaCalculationTest
     End Sub
 
     <Test>
+    Public Sub IndirectResolvesLocalTableColumnsFromText()
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(tableSheetName:="Data"), Options())
+            workbook.WriteCellValue(SheetName, 0, 1, "Equipe[Amount]")
+            Dim cases As (Formula As String, Expected As Object)() = {
+                ("SUM(INDIRECT(B1))", 30.0),
+                ("COUNTIF(INDIRECT(B1),"">=15"")", 1.0),
+                ("SUM(INDIRECT(""Equipe[Amount]"",FALSE))", 30.0),
+                ("SUM(INDIRECT(""Equipe[[Amount]:[Tax]]""))", 33.0),
+                ("SUM(INDIRECT(""Equipe[]""))", 47.0),
+                ("SUM(INDIRECT("" Equipe[Amount] ""))", "#REF!"),
+                ("SUM(INDIRECT(""Equipe[Amount]+1""))", "#REF!"),
+                ("SUM(INDIRECT(""Equipe[missing]""))", "#REF!"),
+                ("SUM(INDIRECT(""Equipe[#Headers]""))", "#REF!")
+            }
+            For index = 0 To cases.Length - 1
+                workbook.WriteCellFormula(SheetName, index, 2, cases(index).Formula, False)
+            Next
+            workbook.RecalculateAll()
+            For index = 0 To cases.Length - 1
+                Assert.That(ReadResult(workbook, ExcelCell.LocalCellAddress(index, 2)),
+                            [Is].EqualTo(cases(index).Expected), cases(index).Formula)
+            Next
+        End Using
+    End Sub
+
+    <Test>
     Public Sub StructuredReferencesUseAnOpenLinkedTableAndItsTotals()
         Const sourceName As String = "table-source.xlsx"
         Dim session As New ExcelFormulaSession()
