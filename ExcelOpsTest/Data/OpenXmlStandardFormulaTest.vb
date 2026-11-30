@@ -296,6 +296,20 @@ Public Class OpenXmlStandardFormulaTest
         End Using
     End Sub
 
+    <TestCase("16/9=1.77777777777778", True)>
+    <TestCase("16/9>=1.77777777777778", True)>
+    <TestCase("16/9<1.77777777777778", False)>
+    <TestCase("0.1+0.2=0.3", True)>
+    <TestCase("1+4E-15=1", True)>
+    <TestCase("1+5E-15=1", False)>
+    <TestCase("0.999999999999999=1", False)>
+    <TestCase("0=1E-16", False)>
+    Public Sub ComparisonOperatorsUseExcelNumericPrecision(formula As String, expected As Boolean)
+        Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, Options())
+            AssertResult(workbook, formula, expected)
+        End Using
+    End Sub
+
     <Test>
     Public Sub VlookupReadsSparseWholeColumnsWithoutLosingSourceRowPositions()
         Using workbook As New OpenXmlExcelDataOperations(DateWorkbook(False, includeInputs:=True), Options())

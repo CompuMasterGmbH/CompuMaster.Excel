@@ -1,6 +1,4 @@
-﻿Imports System.Globalization
-
-Namespace ExcelOps
+﻿Namespace ExcelOps
 
     Partial Public Class OpenXmlExcelDataOperations
 
@@ -104,7 +102,7 @@ Namespace ExcelOps
                 If TypeOf first Is Double AndAlso TypeOf second Is Double Then
                     Dim left = DirectCast(first, Double)
                     Dim right = DirectCast(second, Double)
-                    Return left = right OrElse left.ToString("G15", CultureInfo.InvariantCulture) = right.ToString("G15", CultureInfo.InvariantCulture)
+                    Return WorksheetNumbersEqual(left, right)
                 End If
                 Return EvaluateComparison("=", first, second)
             End Function

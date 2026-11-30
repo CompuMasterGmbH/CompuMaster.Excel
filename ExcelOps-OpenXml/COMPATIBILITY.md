@@ -69,6 +69,8 @@ on `ExcelDataOperationsBase`.
 | `TEXT(DATE(2031,3,9),"MMM")` | Returns `Mrz` as in German Excel. Lowercase `mmm` formats minutes and returns `00` for this serial. |
 | `FORMULATEXT(A1)`, with `SUM(1.5,2)` in A1 | Returns the localized text `=SUMME(1,5;2)`. `LookupCellFormula` still reads the stored formula `SUM(1.5,2)`. |
 
+Worksheet comparison operators use Excel's 15-significant-digit numeric comparison. For example, `=16/9=1.77777777777778` returns TRUE. `=0=1E-16` returns FALSE because the comparison still distinguishes a small nonzero value from zero.
+
 Open XML selects the first available evaluation culture in this order.
 
 1. The `formulaEvaluationCulture` argument on the Open XML constructor for a file path, byte array or stream.

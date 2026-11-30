@@ -38,7 +38,7 @@ Namespace ExcelOps
                             first = NumberValue(first)
                             second = NumberValue(second)
                         End If
-                        Return EvaluateComparison(operation, first, second)
+                        Return EvaluateComparison(operation, first, second, worksheetPrecision:=True)
                 End Select
 
                 Dim left = NumberValue(first, coerceDateText:=True)
@@ -460,7 +460,14 @@ Namespace ExcelOps
                 Return Convert.ToString(value, ConversionCulture)
             End Function
 
-            Private Shared Function EvaluateComparison(operation As String, first As Object, second As Object) As Boolean
+            Private Shared Function WorksheetNumbersEqual(first As Double, second As Double) As Boolean
+                If first = second Then Return True
+                If Math.Abs(first - second) > Math.Max(Math.Abs(first), Math.Abs(second)) * 1.0E-14 Then Return False
+                Return first.ToString("G15", CultureInfo.InvariantCulture) = second.ToString("G15", CultureInfo.InvariantCulture)
+            End Function
+
+            Private Shared Function EvaluateComparison(operation As String, first As Object, second As Object,
+                                                       Optional worksheetPrecision As Boolean = False) As Boolean
                 If first Is Nothing Then first = ComparableBlank(second)
                 If second Is Nothing Then second = ComparableBlank(first)
                 Dim firstType = ComparisonRank(first)
@@ -469,7 +476,9 @@ Namespace ExcelOps
                 If firstType <> secondType Then
                     comparison = firstType.CompareTo(secondType)
                 ElseIf firstType = 0 Then
-                    comparison = DirectCast(first, Double).CompareTo(DirectCast(second, Double))
+                    Dim left = DirectCast(first, Double)
+                    Dim right = DirectCast(second, Double)
+                    comparison = If(worksheetPrecision AndAlso WorksheetNumbersEqual(left, right), 0, left.CompareTo(right))
                 ElseIf firstType = 1 Then
                     comparison = String.Compare(DirectCast(first, String), DirectCast(second, String), StringComparison.OrdinalIgnoreCase)
                 Else
