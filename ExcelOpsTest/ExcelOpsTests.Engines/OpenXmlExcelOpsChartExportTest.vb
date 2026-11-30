@@ -158,6 +158,16 @@ Partial Public Class OpenXmlExcelOpsTest
     End Sub
 
     <Test>
+    Public Sub OpenXmlChartExport_FormatsZeroOnAScientificAxis()
+        Using workbook = ChartExportWorkbook("scatter-scientific")
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+            Dim labels = svg.Elements(SvgNs + "text").Select(Function(node) node.Value)
+            Assert.That(labels, Does.Contain("0.00E+00"))
+            Assert.That(labels, Does.Contain("1.20E+01"))
+        End Using
+    End Sub
+
+    <Test>
     Public Sub OpenXmlChartExport_AxisCoordinatesRespectDateGapsAndLogarithms()
         For Each kind In {"dated-line", "log-line"}
             Using workbook = ChartExportWorkbook(kind)
@@ -639,9 +649,20 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
+    <Test>
+    Public Sub OpenXmlChartExport_SkipsChartsCollapsedByHiddenRows()
+        Using workbook = ChartExportWorkbook("clustered", collapsedCompanion:=True)
+            Assert.That(workbook.ExportWorksheetCharts("Data"), Has.Count.EqualTo(1))
+            Dim options As New HtmlSheetExportOptions With {.ChartOutputMode = HtmlChartOutputMode.Embed}
+            Dim html = workbook.ExportSheetToHtml("Data", options).ToString()
+            Assert.That(Regex.Matches(html, "data:image/svg\+xml").Count, [Is].EqualTo(1))
+        End Using
+    End Sub
+
     Private Shared Function ChartExportWorkbook(group As String, Optional withoutCache As Boolean = False,
                                                 Optional anchorKind As String = "absoluteAnchor", Optional widthPixels As Integer = 480,
-                                                Optional heightPixels As Integer = 320) As OpenXmlExcelDataOperations
+                                                Optional heightPixels As Integer = 320,
+                                                Optional collapsedCompanion As Boolean = False) As OpenXmlExcelDataOperations
         Using output As New MemoryStream()
             Using document = SpreadsheetDocument.Create(output, SpreadsheetDocumentType.Workbook)
                 Dim book = document.AddWorkbookPart()
@@ -652,14 +673,14 @@ Partial Public Class OpenXmlExcelOpsTest
                 Dim data As New SheetData(
                     New Row(ValueCell("A1", 5)) With {.RowIndex = 1UI},
                     New Row(ValueCell("A2", -2)) With {.RowIndex = 2UI},
-                    New Row(ValueCell("A3", 9)) With {.RowIndex = 3UI})
+                    New Row(ValueCell("A3", 9)) With {.RowIndex = 3UI, .Hidden = collapsedCompanion})
                 area.Worksheet = New Worksheet(data, New Drawing() With {.Id = area.GetIdOfPart(areaDrawing)})
                 tab.Chartsheet = New Chartsheet(New Drawing() With {.Id = tab.GetIdOfPart(tabDrawing)})
                 book.Workbook = New Workbook(New Sheets(
                     New Sheet() With {.Name = "Data", .Id = book.GetIdOfPart(area), .SheetId = 1UI},
                     New Sheet() With {.Name = "Chart tab", .Id = book.GetIdOfPart(tab), .SheetId = 2UI}))
                 AddChartFixturePart(areaDrawing, group, (widthPixels * 9525L).ToString(CultureInfo.InvariantCulture),
-                                    (heightPixels * 9525L).ToString(CultureInfo.InvariantCulture), withoutCache, anchorKind)
+                                    (heightPixels * 9525L).ToString(CultureInfo.InvariantCulture), withoutCache, anchorKind, collapsedCompanion)
                 AddChartFixturePart(tabDrawing, group, "5486400", "3657600", withoutCache, "absoluteAnchor")
             End Using
             Return New OpenXmlExcelDataOperations(output.ToArray(), New ExcelDataOperationsOptions(WriteProtectionMode.ReadOnly) With {.DisableInitialCalculation = True})
@@ -667,7 +688,7 @@ Partial Public Class OpenXmlExcelOpsTest
     End Function
 
     Private Shared Sub AddChartFixturePart(drawing As DrawingsPart, group As String, width As String, height As String,
-                                           withoutCache As Boolean, anchorKind As String)
+                                           withoutCache As Boolean, anchorKind As String, Optional collapsedCompanion As Boolean = False)
         Dim chart = drawing.AddNewPart(Of ChartPart)()
         Dim chartRelation = drawing.GetIdOfPart(chart)
         Dim extent = $"<xdr:ext cx='{width}' cy='{height}'/>"
@@ -681,13 +702,18 @@ Partial Public Class OpenXmlExcelOpsTest
             Case Else
                 anchor = "<xdr:pos x='609600' y='381000'/>" & extent
         End Select
-        Dim drawingText =
-            $"<xdr:wsDr xmlns:xdr='http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing' xmlns:a='http://schemas.openxmlformats.org/drawingml/2006/main' xmlns:c='http://schemas.openxmlformats.org/drawingml/2006/chart' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>" &
-            $"<xdr:{anchorKind}>{anchor}<xdr:graphicFrame macro=''>" &
+        Dim frame = "<xdr:graphicFrame macro=''>" &
             "<xdr:nvGraphicFramePr><xdr:cNvPr id='2' name='Chart 1'/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>" &
             $"<xdr:xfrm><a:off x='0' y='0'/><a:ext cx='{width}' cy='{height}'/></xdr:xfrm><a:graphic>" &
             $"<a:graphicData uri='http://schemas.openxmlformats.org/drawingml/2006/chart'><c:chart r:id='{chartRelation}'/></a:graphicData>" &
-            $"</a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:{anchorKind}></xdr:wsDr>"
+            "</a:graphic></xdr:graphicFrame><xdr:clientData/>"
+        Dim drawingText =
+            "<xdr:wsDr xmlns:xdr='http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing' xmlns:a='http://schemas.openxmlformats.org/drawingml/2006/main' xmlns:c='http://schemas.openxmlformats.org/drawingml/2006/chart' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>"
+        If collapsedCompanion Then
+            Dim finish = "<xdr:to><xdr:col>8</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>3</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>"
+            drawingText &= $"<xdr:twoCellAnchor>{start}{finish}{frame.Replace("id='2' name='Chart 1'", "id='3' name='Collapsed chart'")}</xdr:twoCellAnchor>"
+        End If
+        drawingText &= $"<xdr:{anchorKind}>{anchor}{frame}</xdr:{anchorKind}></xdr:wsDr>"
         Using input As New MemoryStream(Encoding.UTF8.GetBytes(drawingText))
             drawing.FeedData(input)
         End Using
@@ -807,16 +833,18 @@ Partial Public Class OpenXmlExcelOpsTest
                 plotLayout = $"<c:layout><c:manualLayout>{target}<c:xMode val='{positionMode}'/><c:yMode val='{positionMode}'/>" &
                     $"<c:wMode val='{sizeMode}'/><c:hMode val='{sizeMode}'/><c:x val='{x}'/><c:y val='{y}'/><c:w val='{w}'/><c:h val='{h}'/></c:manualLayout></c:layout>"
                 primary = $"<c:barChart><c:barDir val='col'/><c:grouping val='clustered'/>{first}{second}<c:axId val='1'/><c:axId val='2'/></c:barChart>"
-            Case "scatter-marker", "scatter-lineMarker", "scatter-smoothMarker", "bubble-area", "bubble-w"
+            Case "scatter-marker", "scatter-lineMarker", "scatter-smoothMarker", "scatter-scientific", "bubble-area", "bubble-w"
                 Dim kindAndStyle = group.Split("-"c)
                 Dim tag = kindAndStyle(0) & "Chart"
-                Dim style = If(kindAndStyle(0) = "scatter", $"<c:scatterStyle val='{kindAndStyle(1)}'/>", "")
+                Dim scatterStyle = If(group = "scatter-scientific", "marker", kindAndStyle(1))
+                Dim style = If(kindAndStyle(0) = "scatter", $"<c:scatterStyle val='{scatterStyle}'/>", "")
                 Dim sizes = If(kindAndStyle(0) = "bubble", $"<c:bubbleSize>{NumericFixturePoints({1, 4, 9})}</c:bubbleSize>", "")
                 Dim bubbleScale = If(kindAndStyle(0) = "bubble", $"<c:sizeRepresents val='{kindAndStyle(1)}'/>", "")
                 Dim series = $"<c:ser><c:idx val='0'/><c:order val='0'/><c:xVal>{NumericFixturePoints({1, 2, 10})}</c:xVal>" &
                     $"<c:yVal>{NumericFixturePoints({4, 8, 5})}</c:yVal>{sizes}</c:ser>"
                 primary = $"<c:{tag}>{style}{series}{bubbleScale}<c:axId val='1'/><c:axId val='2'/></c:{tag}>"
-                axes = "<c:valAx><c:axId val='1'/><c:scaling><c:max val='12'/></c:scaling><c:axPos val='b'/><c:crossAx val='2'/></c:valAx>" &
+                Dim numberFormat = If(group = "scatter-scientific", "<c:numFmt formatCode='0.00E+00' sourceLinked='0'/>", "")
+                axes = $"<c:valAx><c:axId val='1'/><c:scaling><c:max val='12'/></c:scaling><c:axPos val='b'/>{numberFormat}<c:crossAx val='2'/></c:valAx>" &
                     "<c:valAx><c:axId val='2'/><c:scaling><c:max val='12'/></c:scaling><c:axPos val='l'/><c:crossAx val='1'/></c:valAx>"
             Case "dated-line", "log-line"
                 Dim dataSeries = FixtureSeries("Trend", 0, {1, 10, 100})

@@ -344,7 +344,12 @@ Namespace ExcelOps
                 parsed = New NumberFormat(format)
                 _numberFormats.Add(format, parsed)
             End If
-            Return parsed.Format(value, CultureInfo.InvariantCulture, _date1904)
+            Try
+                Return parsed.Format(value, CultureInfo.InvariantCulture, _date1904)
+            Catch ex As OverflowException When value = 0
+                ' ExcelNumberFormat cannot determine the exponent of zero in scientific formats.
+                Return value.ToString(format, CultureInfo.InvariantCulture)
+            End Try
         End Function
 
         Private Shared Function Measure(value As String, size As Double) As Double

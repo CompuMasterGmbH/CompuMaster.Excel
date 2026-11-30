@@ -76,7 +76,9 @@ Namespace ExcelOps
                 Dim properties = anchor.Descendants(DrawingNamespace + "cNvPr").FirstOrDefault()
                 Dim name = If(CStr(properties?.Attribute("name")), If(grid Is Nothing, sheetName, $"Chart {result.Count + 1}"))
                 Try
-                    Dim rectangle = ReadChartAnchor(anchor, grid)
+                    Dim bounds = ReadChartAnchor(anchor, grid)
+                    If Not bounds.HasValue Then Continue For
+                    Dim rectangle = bounds.Value
                     If viewport.HasValue AndAlso Not rectangle.Intersects(viewport.Value) Then Continue For
                     Dim extendedLinks = charts.Where(Function(item) item.Name.Namespace = OpenXmlExtendedChart.ChartExNamespace).ToArray()
                     Dim selected = If(extendedLinks.Length > 0, extendedLinks, charts)
@@ -144,7 +146,7 @@ Namespace ExcelOps
             Return New XmlReaderSettings With {.DtdProcessing = DtdProcessing.Prohibit, .XmlResolver = Nothing}
         End Function
 
-        Private Shared Function ReadChartAnchor(anchor As XElement, grid As ChartGrid) As ChartRectangle
+        Private Shared Function ReadChartAnchor(anchor As XElement, grid As ChartGrid) As ChartRectangle?
             Dim extent = anchor.Element(DrawingNamespace + "ext")
             Dim width = If(CType(extent?.Attribute("cx"), Long?), 0L)
             Dim height = If(CType(extent?.Attribute("cy"), Long?), 0L)
@@ -159,6 +161,8 @@ Namespace ExcelOps
                 If finish IsNot Nothing Then
                     width = ReadChartMarker(finish, "col", grid.Columns.Value) - x
                     height = ReadChartMarker(finish, "row", grid.Rows.Value) - y
+                    ' Hidden rows or columns can collapse an otherwise valid two-cell chart anchor.
+                    If (width = 0 AndAlso height >= 0) OrElse (height = 0 AndAlso width >= 0) Then Return Nothing
                 End If
             End If
             If width <= 0 OrElse height <= 0 Then
