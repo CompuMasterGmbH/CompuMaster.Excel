@@ -156,10 +156,15 @@ Namespace ExcelOps
                                                          calculate As Func(Of Object(), Object),
                                                          Optional checkErrors As Boolean = True) As Object
                 Dim matrices = arguments.Select(Function(argument) AsMatrix(EvaluateExpression(argument, formulaCell))).ToArray()
+                Return BroadcastMatrices(matrices, calculate, checkErrors)
+            End Function
+
+            Private Shared Function BroadcastMatrices(matrices As FormulaMatrix(), calculate As Func(Of Object(), Object),
+                                                     checkErrors As Boolean) As Object
                 Dim rows = matrices.Max(Function(matrix) matrix.Rows)
                 Dim columns = matrices.Max(Function(matrix) matrix.Columns)
                 Dim results = AllocateMatrixValues(rows, columns)
-                Dim values(arguments.Count - 1) As Object
+                Dim values(matrices.Length - 1) As Object
                 For row = 0 To rows - 1
                     For column = 0 To columns - 1
                         For index = 0 To matrices.Length - 1

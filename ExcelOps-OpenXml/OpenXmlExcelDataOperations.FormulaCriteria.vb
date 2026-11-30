@@ -23,7 +23,9 @@ Namespace ExcelOps
                     Return New FormulaError("#VALUE!")
                 End If
 
-                Dim ranges As New List(Of (Area As FormulaArea, Matches As Predicate(Of Object)))
+                Dim ranges As New List(Of (Area As FormulaArea, Matches As Predicate(Of Object)))(criterionCount)
+                Dim arrayCriteria = If(_run.ArrayEvaluation, New FormulaMatrix(criterionCount - 1) {}, Nothing)
+                Dim hasArrayCriteria = False
                 Dim firstArea As FormulaArea = Nothing
                 For index = 0 To criterionCount - 1
                     Dim argumentIndex = firstCriterion + index * 2
@@ -33,8 +35,16 @@ Namespace ExcelOps
                     If area Is Nothing Then Return New FormulaError("#VALUE!")
                     If firstArea Is Nothing Then firstArea = area
                     If Not SameSize(firstArea, area) Then Return New FormulaError("#VALUE!")
-                    Dim value = Scalar(EvaluateExpression(arguments(argumentIndex + 1), formulaCell))
-                    ranges.Add((area, MakeCriterion(value)))
+                    Dim value = EvaluateExpression(arguments(argumentIndex + 1), formulaCell)
+                    If arrayCriteria IsNot Nothing AndAlso IsMultiValue(value) Then
+                        arrayCriteria(index) = AsMatrix(value)
+                        ranges.Add((area, Nothing))
+                        hasArrayCriteria = True
+                    Else
+                        Dim scalarValue = Scalar(value)
+                        ranges.Add((area, MakeCriterion(scalarValue)))
+                        If arrayCriteria IsNot Nothing Then arrayCriteria(index) = AsMatrix(scalarValue)
+                    End If
                 Next
 
                 Dim amounts As FormulaArea = Nothing
@@ -57,6 +67,21 @@ Namespace ExcelOps
                     End If
                 End If
 
+                If hasArrayCriteria Then
+                    Return BroadcastMatrices(arrayCriteria,
+                        Function(values)
+                            Dim matching = ranges.Select(Function(range, index) (Area:=range.Area,
+                                Matches:=If(range.Matches, MakeCriterion(values(index))))).ToList()
+                            Return AggregateCriteria(name, matching, amounts)
+                        End Function, checkErrors:=False)
+                End If
+                Return AggregateCriteria(name, ranges, amounts)
+            End Function
+
+            Private Function AggregateCriteria(name As String, ranges As List(Of (Area As FormulaArea, Matches As Predicate(Of Object))),
+                                               amounts As FormulaArea) As Object
+                Dim firstArea = ranges(0).Area
+                Dim countOnly = amounts Is Nothing
                 Dim columns = firstArea.LastColumn - firstArea.FirstColumn + 1
                 Dim size = CLng(firstArea.LastRow - firstArea.FirstRow + 1) * columns
                 Dim count As Long

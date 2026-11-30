@@ -347,8 +347,18 @@ Namespace ExcelOps
                 If Not ResolveReference(area)._worksheets.ContainsKey(area.Sheet) Then Return New FormulaError("#REF!")
 
                 Select Case name
-                    Case "ROW" : Return CDbl(area.FirstRow + 1)
-                    Case "COLUMN" : Return CDbl(area.FirstColumn + 1)
+                    Case "ROW", "COLUMN"
+                        Dim vertical = name = "ROW"
+                        Dim first = If(vertical, area.FirstRow, area.FirstColumn)
+                        Dim count = If(vertical, area.LastRow, area.LastColumn) - first + 1
+                        If Not _run.ArrayEvaluation OrElse count = 1 Then Return CDbl(first + 1)
+                        Dim rows = If(vertical, count, 1)
+                        Dim columns = If(vertical, 1, count)
+                        Dim positions = AllocateMatrixValues(rows, columns)
+                        For index = 0 To positions.Length - 1
+                            positions(index) = CDbl(first + index + 1)
+                        Next
+                        Return New FormulaMatrix(rows, columns, positions)
                     Case "ROWS" : Return CDbl(area.LastRow - area.FirstRow + 1)
                     Case Else : Return CDbl(area.LastColumn - area.FirstColumn + 1)
                 End Select

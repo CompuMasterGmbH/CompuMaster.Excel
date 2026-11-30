@@ -75,22 +75,26 @@ Namespace ExcelOps
                                                   formulaCell As ExcelCell) As Object
                 If name = "CONCATENATE" Then
                     If arguments.Count = 0 Then Return New FormulaError("#VALUE!")
-                    Dim combined As New StringBuilder()
-                    For Each argument In arguments
-                        Dim item = Scalar(EvaluateExpression(argument, formulaCell))
-                        If TypeOf item Is FormulaError Then Return item
-                        combined.Append(TextValue(item))
-                        If combined.Length > 32767 Then Return New FormulaError("#VALUE!")
-                    Next
-                    Return combined.ToString()
+                    Return EvaluateTextArguments(arguments, formulaCell, AddressOf ConcatenateScalarValues)
                 End If
 
                 Dim minimum = If(name = "MID", 3, 1)
                 Dim maximum = If(name = "LEFT" OrElse name = "RIGHT", 2, minimum)
                 If arguments.Count < minimum OrElse arguments.Count > maximum Then Return New FormulaError("#VALUE!")
-                Dim value = Scalar(EvaluateExpression(arguments(0), formulaCell))
-                If TypeOf value Is FormulaError Then Return value
-                Dim contents = TextValue(value)
+                Return EvaluateTextArguments(arguments, formulaCell, Function(values) TextFunctionValue(name, values))
+            End Function
+
+            Private Function ConcatenateScalarValues(values As Object()) As Object
+                Dim combined As New StringBuilder()
+                For Each item In values
+                    combined.Append(TextValue(item))
+                    If combined.Length > MaximumTextLength Then Return New FormulaError("#VALUE!")
+                Next
+                Return combined.ToString()
+            End Function
+
+            Private Function TextFunctionValue(name As String, values As Object()) As Object
+                Dim contents = TextValue(values(0))
                 Select Case name
                     Case "TRIM" : Return DuplicateSpaces.Replace(contents.Trim(" "c), " ")
                     Case "UPPER" : Return contents.ToUpperInvariant()
@@ -101,13 +105,13 @@ Namespace ExcelOps
                 Dim position As Double = 0.0
                 Dim length As Double = 1.0
                 If name = "MID" Then
-                    Dim start = NumberValue(Scalar(EvaluateExpression(arguments(1), formulaCell)))
+                    Dim start = NumberValue(values(1))
                     If TypeOf start Is FormulaError Then Return start
                     position = Math.Truncate(DirectCast(start, Double)) - 1.0
                     If position < 0.0 Then Return New FormulaError("#VALUE!")
                 End If
-                If arguments.Count >= 2 Then
-                    Dim amount = NumberValue(Scalar(EvaluateExpression(arguments(arguments.Count - 1), formulaCell)))
+                If values.Length >= 2 Then
+                    Dim amount = NumberValue(values(values.Length - 1))
                     If TypeOf amount Is FormulaError Then Return amount
                     length = Math.Truncate(DirectCast(amount, Double))
                     If length < 0.0 Then Return New FormulaError("#VALUE!")
