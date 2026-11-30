@@ -11,7 +11,7 @@ Namespace ExcelOps
 
         Private NotInheritable Class FormulaParser
             Private Shared ReadOnly TokenPattern As New Regex(
-                "\G\s*(""(?:[^""]|"""")*""|'(?:[^']|'')*'|#REF!(?:\$?[A-Z]{1,3}(?:\$?[1-9][0-9]{0,6})?|\$?[1-9][0-9]{0,6})(?![A-Z0-9_.$])|#[A-Z0-9/?!._]+|(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?|\[[0-9]+\][A-Z_][A-Z0-9_.$]*|\$[1-9][0-9]{0,6}|\$?[A-Z_][A-Z0-9_.$]*|<=|>=|<>|[=<>+\-*/^&%(),:!{};])",
+                "\G\s*(""(?:[^""]|"""")*""|'(?:[^']|'')*'|#REF!(?:\$?[A-Z]{1,3}(?:\$?[1-9][0-9]{0,6})?|\$?[1-9][0-9]{0,6})(?![A-Z0-9_.$])|#(?:NULL!|DIV/0!|VALUE!|REF!|NAME\?|NUM!|N/A|GETTING_DATA|SPILL!|CALC!)(?![A-Z0-9_.$])|#[A-Z0-9/?!._]+|(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?|\[[0-9]+\](?:[\p{L}_][\p{L}\p{M}0-9_.$]*|(?=!))|\$[1-9][0-9]{0,6}|\$?[\p{L}_][\p{L}\p{M}0-9_.$]*|<=|>=|<>|[=<>+\-*/^&%(),:!{};@])",
                 RegexOptions.IgnoreCase Or RegexOptions.CultureInvariant)
             Private Shared ReadOnly CellAddressPattern As New Regex("^\$?[A-Z]{1,3}\$?[1-9][0-9]{0,6}$",
                 RegexOptions.IgnoreCase Or RegexOptions.CultureInvariant)
@@ -20,6 +20,7 @@ Namespace ExcelOps
             Private Shared ReadOnly UnsupportedSheetCharacters As Char() = {"["c, "]"c, ":"c}
             Private Shared ReadOnly CatalogFunctionNames As New Lazy(Of HashSet(Of String))(AddressOf ReadCatalogFunctionNames)
             Private ReadOnly _tokens As New List(Of String)
+            Private ReadOnly _spaceBeforeToken As New HashSet(Of Integer)
             Private ReadOnly _tokenStarts As List(Of Integer)
             Private ReadOnly _storagePrefixes As SortedDictionary(Of Integer, String)
             Private _position As Integer
@@ -40,7 +41,17 @@ Namespace ExcelOps
                 Dim offset = 0
                 While offset < formula.Length
                     Dim token = TokenPattern.Match(formula, offset)
-                    If Not token.Success Then Throw New NotSupportedException("Unsupported formula syntax at character " & (offset + 1).ToString(CultureInfo.InvariantCulture) & ".")
+                    If Not token.Success Then
+                        Dim start = SkipWhitespace(formula, offset)
+                        If start >= formula.Length OrElse formula(start) <> "["c Then
+                            Throw New NotSupportedException("Unsupported formula syntax at character " & (start + 1).ToString(CultureInfo.InvariantCulture) & ".")
+                        End If
+                        offset = ReadTableSelector(formula, start)
+                        _tokens.Add(formula.Substring(start, offset - start))
+                        _tokenStarts?.Add(start)
+                        Continue While
+                    End If
+                    If token.Groups(1).Index > offset Then _spaceBeforeToken.Add(_tokens.Count)
                     _tokens.Add(token.Groups(1).Value)
                     If _storagePrefixes IsNot Nothing Then _tokenStarts.Add(token.Groups(1).Index)
 
@@ -102,7 +113,8 @@ Namespace ExcelOps
             Private Function ParseExpression(minimumPrecedence As Integer) As FormulaExpression
                 If Not HasFormulaStackSpace() Then Throw New NotSupportedException("The nested formula expression exceeds the supported parsing depth.", New InsufficientExecutionStackException())
                 Dim left = ParsePrimary()
-                While Match("(")
+                While Current = "(" AndAlso Not _spaceBeforeToken.Contains(_position)
+                    Consume()
                     Dim callable = left
                     Dim arguments = ParseArguments()
                     left = Function(calculation, formulaCell) calculation.InvokeFormulaLambda(
@@ -110,23 +122,37 @@ Namespace ExcelOps
                 End While
                 Do
                     Dim operation = Current
-                    Dim precedence = OperatorPrecedence(operation)
+                    Dim implicitIntersection = IsSpaceIntersection(operation)
+                    Dim precedence = If(implicitIntersection, 7, OperatorPrecedence(operation))
                     If precedence < minimumPrecedence Then Exit Do
-                    Consume()
-                    If operation = "%" Then
+                    If Not implicitIntersection Then Consume()
+                    If implicitIntersection Then
+                        Dim first = left
+                        Dim second = ParseExpression(precedence + 1)
+                        left = Function(calculation, formulaCell) calculation.EvaluateReferenceIntersection(first, second, formulaCell)
+                    ElseIf operation = "%" Then
                         left = UnaryExpression(operation, left)
                     Else
                         Dim right = ParseExpression(precedence + 1)
-                        left = BinaryExpression(operation, left, right)
+                        left = If(operation = ":", RangeExpression(left, right), BinaryExpression(operation, left, right))
                     End If
                 Loop
                 Return left
+            End Function
+
+            Private Function IsSpaceIntersection(token As String) As Boolean
+                If token Is Nothing OrElse Not _spaceBeforeToken.Contains(_position) Then Return False
+                Return token = "(" OrElse token(0) = "'"c OrElse token(0) = "$"c OrElse token(0) = "_"c OrElse Char.IsLetter(token(0))
             End Function
 
             Private Function ParsePrimary() As FormulaExpression
                 Dim tokenIndex = _position
                 Dim token = Consume()
                 If token = "+" OrElse token = "-" Then Return UnaryExpression(token, ParseExpression(7))
+                If token = "@" Then
+                    Dim argument = ParseExpression(7)
+                    Return Function(calculation, formulaCell) calculation.ImplicitIntersection(calculation.EvaluateExpression(argument, formulaCell), formulaCell)
+                End If
                 If token = "(" Then
                     Dim inner = ParseExpression(1)
                     If Not Match(",") Then
@@ -157,27 +183,47 @@ Namespace ExcelOps
                     Dim callback As New FormulaLambda(NativeLambdaName(token))
                     Return Function(calculation, formulaCell) callback
                 End If
-                If Match("!") Then
-                    Dim sheetName = token
-                    If token(0) = "'"c Then
-                        sheetName = token.Substring(1, token.Length - 2).Replace("''", "'")
+                If Current = ":" AndAlso _position + 2 < _tokens.Count AndAlso _tokens(_position + 2) = "!" AndAlso
+                    Not CellAddressPattern.IsMatch(token) AndAlso Not token.StartsWith("[", StringComparison.Ordinal) Then
+                    Consume()
+                    Dim lastToken = Consume()
+                    Expect("!")
+                    Dim reference = ParseThreeDimensionalReference(UnquoteSheetName(token), UnquoteSheetName(lastToken))
+                    If token(0) = "'"c AndAlso lastToken(0) = "'"c Then
+                        Return Function(calculation, formulaCell) New FormulaError("#NAME?")
                     End If
+                    Return reference
+                End If
+                If Match("!") Then
+                    Dim sheetName = UnquoteSheetName(token)
                     Dim workbookIndex As Integer? = Nothing
                     If sheetName.StartsWith("[", StringComparison.Ordinal) Then
                         Dim close = sheetName.IndexOf("]"c)
                         Dim index As Integer
-                        If close < 2 OrElse Not Integer.TryParse(sheetName.Substring(1, close - 1), NumberStyles.None, CultureInfo.InvariantCulture, index) OrElse index < 1 Then
+                        If close < 2 OrElse Not Integer.TryParse(sheetName.Substring(1, close - 1), NumberStyles.None, CultureInfo.InvariantCulture, index) Then
                             Throw New NotSupportedException("The external reference must use a workbook index from the XLSX package.")
                         End If
-                        workbookIndex = index
                         sheetName = sheetName.Substring(close + 1)
+                        If index > 0 Then
+                            workbookIndex = index
+                        ElseIf sheetName.Length = 0 Then
+                            Dim name = Consume()
+                            Return Function(calculation, formulaCell) calculation.EvaluateDefinedName(name, Nothing, formulaCell, workbookScopeOnly:=True)
+                        End If
                     End If
-                    If sheetName.Length = 0 OrElse sheetName.IndexOfAny(UnsupportedSheetCharacters) >= 0 Then
+                    Dim separator = sheetName.IndexOf(":"c)
+                    If separator >= 0 AndAlso Not workbookIndex.HasValue Then
+                        Return ParseThreeDimensionalReference(sheetName.Substring(0, separator), sheetName.Substring(separator + 1))
+                    End If
+                    If (sheetName.Length = 0 AndAlso Not workbookIndex.HasValue) OrElse sheetName.IndexOfAny(UnsupportedSheetCharacters) >= 0 Then
                         Throw New NotSupportedException("Unsupported worksheet name or 3-D reference.")
                     End If
-                    Return ParseReferenceOrName(sheetName, Consume(), workbookIndex)
+                    Return ParseReferenceOrName(If(sheetName.Length = 0, Nothing, sheetName), Consume(), workbookIndex)
                 End If
-                If Match("(") Then
+                If token(0) = "["c Then Return ParseTableReference(Nothing, token, Nothing, Nothing)
+                If IsTableSelector(Current) Then Return ParseTableReference(token, Consume(), Nothing, Nothing)
+                If Current = "(" AndAlso (Not CellAddressPattern.IsMatch(token) OrElse Not _spaceBeforeToken.Contains(_position)) Then
+                    Consume()
                     If token.Equals("LET", StringComparison.OrdinalIgnoreCase) OrElse
                         token.Equals("_xlfn.LET", StringComparison.OrdinalIgnoreCase) Then Return ParseLet()
                     If token.Equals("LAMBDA", StringComparison.OrdinalIgnoreCase) OrElse
@@ -201,6 +247,27 @@ Namespace ExcelOps
                 Return ParseReferenceOrName(Nothing, token, Nothing)
             End Function
 
+            Private Shared Function UnquoteSheetName(token As String) As String
+                Return If(token(0) = "'"c, token.Substring(1, token.Length - 2).Replace("''", "'"), token)
+            End Function
+
+            Private Function ParseThreeDimensionalReference(firstSheet As String, lastSheet As String) As FormulaExpression
+                If firstSheet.Length = 0 OrElse lastSheet.Length = 0 OrElse
+                    firstSheet.IndexOfAny(UnsupportedSheetCharacters) >= 0 OrElse lastSheet.IndexOfAny(UnsupportedSheetCharacters) >= 0 Then
+                    Throw New NotSupportedException("Unsupported sheet range in a 3-D reference.")
+                End If
+                Dim token = Consume()
+                If IsBrokenReference(token) Then Return BrokenReferenceExpression()
+                Dim reference = If(CellAddressPattern.IsMatch(token), ParseReference(firstSheet, token, Nothing),
+                                   TryParseWholeAxis(firstSheet, token, Nothing))
+                If reference Is Nothing Then Throw New NotSupportedException("A 3-D reference requires a cell or range address.")
+                Return Function(calculation, formulaCell)
+                           Dim result = calculation.EvaluateExpression(reference, formulaCell)
+                           If TypeOf result Is FormulaError Then Return result
+                           Return calculation.EvaluateThreeDimensionalReference(firstSheet, lastSheet, DirectCast(result, FormulaArea))
+                       End Function
+            End Function
+
             Private Function ParseArrayConstant() As FormulaExpression
                 Dim values As New List(Of Object)
                 Dim rows = 0
@@ -217,7 +284,7 @@ Namespace ExcelOps
                 Loop While Match(";")
                 Expect("}")
                 Dim matrix As New FormulaMatrix(rows, columns, values.ToArray())
-                Return Function(calculation, formulaCell) matrix
+                Return Function(calculation, formulaCell) calculation.EvaluateArrayConstant(matrix)
             End Function
 
             Private Function ReadArrayConstantElement() As Object
@@ -250,7 +317,7 @@ Namespace ExcelOps
             Private Shared Function ReadErrorLiteral(token As String) As FormulaError
                 Dim code = token.ToUpperInvariant()
                 Select Case code
-                    Case "#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A", "#GETTING_DATA"
+                    Case "#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A", "#GETTING_DATA", SpillErrorCode, CalcErrorCode
                         Return New FormulaError(code)
                     Case Else
                         Throw New NotSupportedException("Unsupported Excel error literal " & token & ".")
@@ -302,11 +369,25 @@ Namespace ExcelOps
 
             Private Function ParseReferenceOrName(sheetName As String, token As String, workbookIndex As Integer?) As FormulaExpression
                 If IsBrokenReference(token) Then Return BrokenReferenceExpression()
+                If IsTableSelector(Current) Then Return ParseTableReference(token, Consume(), sheetName, workbookIndex)
+                If workbookIndex.HasValue AndAlso sheetName Is Nothing Then
+                    Throw New NotSupportedException("External defined names are outside the supported calculation scope.")
+                End If
                 If CellAddressPattern.IsMatch(token) Then Return ParseReference(sheetName, token, workbookIndex)
                 Dim wholeAxis = TryParseWholeAxis(sheetName, token, workbookIndex)
                 If wholeAxis IsNot Nothing Then Return wholeAxis
                 If workbookIndex.HasValue Then Throw New NotSupportedException("External defined names are outside the supported calculation scope.")
                 Return Function(calculation, formulaCell) calculation.EvaluateDefinedName(token, sheetName, formulaCell)
+            End Function
+
+            Private Shared Function IsTableSelector(token As String) As Boolean
+                Return token IsNot Nothing AndAlso token(0) = "["c AndAlso token(token.Length - 1) = "]"c
+            End Function
+
+            Private Shared Function ParseTableReference(name As String, selector As String, sheetName As String,
+                                                         workbookIndex As Integer?) As FormulaExpression
+                Dim reference = StructuredTableReference.Parse(selector)
+                Return Function(calculation, formulaCell) calculation.EvaluateStructuredReference(name, reference, sheetName, formulaCell, workbookIndex)
             End Function
 
             Private Function TryParseWholeAxis(sheetName As String, first As String, workbookIndex As Integer?) As FormulaExpression
@@ -334,10 +415,15 @@ Namespace ExcelOps
             Private Function ParseReference(sheetName As String, first As String, workbookIndex As Integer?) As FormulaExpression
                 Dim start = ParseAddress(first)
                 Dim finish = start
-                If Match(":") Then
-                    Dim last = Consume()
-                    If IsBrokenReference(last) Then Return Function(calculation, formulaCell) New FormulaError("#REF!")
-                    finish = ParseAddress(last)
+                If Current = ":" AndAlso _position + 1 < _tokens.Count Then
+                    Dim last = _tokens(_position + 1)
+                    Dim after = If(_position + 2 < _tokens.Count, _tokens(_position + 2), Nothing)
+                    If IsBrokenReference(last) OrElse (CellAddressPattern.IsMatch(last) AndAlso after <> "!" AndAlso
+                        (after <> "(" OrElse _spaceBeforeToken.Contains(_position + 2)) AndAlso Not IsTableSelector(after)) Then
+                        _position += 2
+                        If IsBrokenReference(last) Then Return Function(calculation, formulaCell) New FormulaError("#REF!")
+                        finish = ParseAddress(last)
+                    End If
                 End If
                 Return Function(calculation, formulaCell) New FormulaArea(If(sheetName, formulaCell.SheetName), start, finish, workbookIndex)
             End Function
@@ -382,6 +468,10 @@ Namespace ExcelOps
                     AddStoragePrefix(nameIndex, "_xlpm.")
                 End If
                 Return Function(calculation, formulaCell) calculation.EvaluateFunction(name, arguments, formulaCell, binding)
+            End Function
+
+            Friend Shared Function IsCatalogFunction(name As String) As Boolean
+                Return CatalogFunctionNames.Value.Contains(name)
             End Function
 
             Private Shared Function ReadCatalogFunctionNames() As HashSet(Of String)
@@ -436,15 +526,22 @@ Namespace ExcelOps
                 _localNames = If(outer Is Nothing, New Dictionary(Of String, Object)(StringComparer.OrdinalIgnoreCase),
                                  New Dictionary(Of String, Object)(outer, StringComparer.OrdinalIgnoreCase))
                 Dim parameters As New List(Of Object)
+                Dim requiredParameterCount = 0
+                Const optionalPrefix As String = "_xlop."
                 Dim names As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
                 Try
                     While _position + 1 < _tokens.Count AndAlso _tokens(_position + 1) = ","
                         Dim nameIndex = _position
-                        Dim name = LocalName(Consume())
+                        Dim token = Consume()
+                        Dim optionalParameter = token.StartsWith(optionalPrefix, StringComparison.OrdinalIgnoreCase)
+                        Dim name = If(optionalParameter, token.Substring(optionalPrefix.Length), LocalName(token))
                         If Not IsValidDefinedNameToken(name) OrElse CellAddressPattern.IsMatch(name) OrElse
                             name.Equals("TRUE", StringComparison.OrdinalIgnoreCase) OrElse name.Equals("FALSE", StringComparison.OrdinalIgnoreCase) OrElse
                             Not names.Add(name) Then Throw New NotSupportedException("Unsupported or repeated LAMBDA parameter " & name & ".")
-                        AddStoragePrefix(nameIndex, "_xlpm.")
+                        If Not optionalParameter Then
+                            requiredParameterCount = parameters.Count + 1
+                            AddStoragePrefix(nameIndex, "_xlpm.")
+                        End If
                         Expect(",")
                         Dim key As New Object()
                         parameters.Add(key)
@@ -452,19 +549,23 @@ Namespace ExcelOps
                     End While
                     Dim body = ParseExpression(1)
                     Expect(")")
-                    Return Function(calculation, formulaCell) calculation.CaptureFormulaLambda(parameters, body)
+                    Return Function(calculation, formulaCell) calculation.CaptureFormulaLambda(parameters, requiredParameterCount, body)
                 Finally
                     _localNames = outer
                 End Try
             End Function
 
             Private Shared Function UnaryExpression(operation As String, argument As FormulaExpression) As FormulaExpression
-                Return Function(calculation, formulaCell) calculation.EvaluateUnary(operation, calculation.EvaluateExpression(argument, formulaCell))
+                Return Function(calculation, formulaCell) calculation.EvaluateUnary(operation, calculation.EvaluateOperatorOperand(argument, formulaCell))
+            End Function
+
+            Private Shared Function RangeExpression(left As FormulaExpression, right As FormulaExpression) As FormulaExpression
+                Return Function(calculation, formulaCell) calculation.EvaluateReferenceRange(left, right, formulaCell)
             End Function
 
             Private Shared Function BinaryExpression(operation As String, left As FormulaExpression, right As FormulaExpression) As FormulaExpression
                 Return Function(calculation, formulaCell) calculation.EvaluateBinary(operation,
-                    calculation.EvaluateExpression(left, formulaCell), calculation.EvaluateExpression(right, formulaCell),
+                    calculation.EvaluateOperatorOperand(left, formulaCell), calculation.EvaluateOperatorOperand(right, formulaCell),
                     adjustCancellation:=calculation.IsAtCellExpressionRoot)
             End Function
 
@@ -476,6 +577,7 @@ Namespace ExcelOps
                     Case "*", "/" : Return 4
                     Case "^" : Return 5
                     Case "%" : Return 6
+                    Case ":" : Return 8
                     Case Else : Return 0
                 End Select
             End Function

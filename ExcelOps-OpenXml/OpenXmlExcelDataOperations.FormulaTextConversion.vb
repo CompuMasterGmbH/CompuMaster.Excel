@@ -150,7 +150,7 @@ Namespace ExcelOps
 
                 Dim text = TextValue(value)
                 text = If(discardSpaces, text.Replace(" ", ""), text.Trim())
-                Dim number = ReadWorksheetNumber(text, decimalSeparator, groupSeparator, discardSpaces)
+                Dim number = ReadWorksheetNumber(text, decimalSeparator, groupSeparator, discardSpaces, allowSingleWideGroup:=Not discardSpaces)
                 If number.HasValue Then Return number.Value
                 Dim serial = ReadDateTimeText(text)
                 If serial.HasValue Then Return serial.Value
@@ -158,7 +158,7 @@ Namespace ExcelOps
             End Function
 
             Private Function ReadWorksheetNumber(text As String, decimalSeparator As String, groupSeparator As String,
-                                                 looseGrouping As Boolean) As Double?
+                                                 looseGrouping As Boolean, Optional allowSingleWideGroup As Boolean = False) As Double?
                 Dim percentCount As Integer
                 While text.EndsWith("%", StringComparison.Ordinal)
                     percentCount += 1
@@ -197,7 +197,9 @@ Namespace ExcelOps
                 Dim suffix = If(decimalIndex < 0, "", text.Substring(decimalIndex + 1))
                 If groupSeparator.Length > 0 Then
                     If suffix.Contains(groupSeparator) Then Return Nothing
-                    If Not looseGrouping AndAlso Not HasValidValueGroups(grouped, groupSeparator) Then Return Nothing
+                    If Not looseGrouping AndAlso Not HasValidValueGroups(grouped, groupSeparator, allowSingleWideGroup AndAlso decimalIndex < 0) Then
+                        Return Nothing
+                    End If
                     grouped = grouped.Replace(groupSeparator, "")
                 End If
                 Dim normalized = If(decimalIndex < 0, grouped, grouped & "." & suffix)
@@ -210,7 +212,7 @@ Namespace ExcelOps
                 Return If(negative, -parsed, parsed) / Math.Pow(100.0, percentCount)
             End Function
 
-            Private Function HasValidValueGroups(text As String, separator As String) As Boolean
+            Private Function HasValidValueGroups(text As String, separator As String, allowSingleWideGroup As Boolean) As Boolean
                 Dim exponentIndex = text.IndexOfAny({"E"c, "e"c})
                 If exponentIndex >= 0 AndAlso text.Substring(exponentIndex).Contains(separator) Then Return False
                 Dim integerPart = If(exponentIndex >= 0, text.Substring(0, exponentIndex), text)
@@ -219,6 +221,9 @@ Namespace ExcelOps
                 Dim sizes = ConversionCulture.NumberFormat.NumberGroupSizes
                 If sizes.Length = 0 Then Return False
                 Dim size = sizes(0)
+                If allowSingleWideGroup AndAlso groups.Length = 2 AndAlso size > 0 AndAlso groups(1).Length > size Then
+                    Return groups(0).Length >= 1 AndAlso groups(0).Length <= size AndAlso groups(0)(0) <> "0"c
+                End If
                 For index = groups.Length - 1 To 1 Step -1
                     If size = 0 OrElse groups(index).Length <> size Then Return False
                     size = sizes(Math.Min(groups.Length - index, sizes.Length - 1))

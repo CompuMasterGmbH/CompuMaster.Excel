@@ -28,6 +28,8 @@ Namespace ExcelOps
                              "TRANSLATE", "DETECTLANGUAGE", "STOCKHISTORY", "CALL", "REGISTER.ID"
                             Throw New NotSupportedException("The function " & invariantName & " is not yet implemented by the Open XML calculation engine.")
                     End Select
+                    If If(_run.OfflineCache?.Compatibility.HasFlag(OpenXmlCalculationCompatibility.ExcelWorksheetErrors), False) AndAlso
+                        Not FormulaParser.IsCatalogFunction(invariantName) Then Return New FormulaError("#NAME?")
                     Throw New NotSupportedException("The function " & name & " is outside the supported calculation scope.")
                 End If
 
@@ -64,7 +66,7 @@ Namespace ExcelOps
                     Dim result = WorkbookApplicationCallback.Invoke(Function() registration.Implementation(context, Array.AsReadOnly(values)))
                     If result.Kind = ExcelFormulaValueKind.Error Then Return New FormulaError(DirectCast(result.Value, String))
                     Return result.Value
-                Catch ex As Exception When Not TypeOf ex Is CircularReferenceException AndAlso
+                Catch ex As Exception When Not TypeOf ex Is CircularReferenceException AndAlso Not TypeOf ex Is PreserveCircularFormulas AndAlso
                                            Not TypeOf ex Is FormulaComplexityNotSupportedException AndAlso
                                            Not TypeOf ex Is FeatureDisabledException
                     Throw New InvalidOperationException("The custom formula function " & name & " failed.", ex)

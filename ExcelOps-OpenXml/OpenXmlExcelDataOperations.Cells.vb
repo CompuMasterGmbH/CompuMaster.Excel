@@ -148,9 +148,11 @@ Namespace ExcelOps
             Using LockWorkbookOperation()
                 Dim cell = GetCell(sheetName, rowIndex, columnIndex)
                 If cell?.CellFormula IsNot Nothing Then Return IsMissingFormulaResult(cell)
-                If cell?.CellValue IsNot Nothing OrElse cell?.InlineString IsNot Nothing OrElse FormulaCellMetadata Is Nothing Then Return False
-                Dim cells = GetSheetData(GetWorksheetPart(sheetName)).Descendants(Of Cell)().Where(AddressOf IsMissingFormulaResult)
-                Return ReadDynamicSpills(FormulaCellMetadata, cells).Any(Function(spill) spill.Contains(rowIndex, columnIndex))
+                If cell?.CellValue IsNot Nothing OrElse cell?.InlineString IsNot Nothing Then Return False
+                Dim part = GetWorksheetPart(sheetName)
+                If Not IsGroupedFormulaCell(part, sheetName, rowIndex, columnIndex, Nothing, includeShared:=False) Then Return False
+                Dim cells = GetSheetData(part).Descendants(Of Cell)()
+                Return ReadCalculatedArrayRanges(FormulaCellMetadata, cells).Any(Function(spill) spill.Contains(rowIndex, columnIndex))
             End Using
         End Function
 
@@ -191,7 +193,8 @@ Namespace ExcelOps
         End Function
 
 
-        Private Function ReadCellValue(sheetName As String, rowIndex As Integer, columnIndex As Integer, cell As Cell) As Object
+        Private Function ReadCellValue(sheetName As String, rowIndex As Integer, columnIndex As Integer, cell As Cell,
+                                       Optional sharedStrings As SharedStringItem() = Nothing) As Object
             If cell Is Nothing Then Return Nothing
             Dim value = cell.CellValue?.Text
             Dim dataType = If(cell.DataType?.Value, CellValues.Number)
@@ -202,7 +205,9 @@ Namespace ExcelOps
             If value Is Nothing Then Return Nothing
             If dataType = CellValues.SharedString Then
                 Dim stringIndex = Integer.Parse(value, CultureInfo.InvariantCulture)
-                Dim item = WorkbookPart.SharedStringTablePart?.SharedStringTable?.Elements(Of SharedStringItem)().ElementAtOrDefault(stringIndex)
+                Dim item = If(sharedStrings Is Nothing,
+                    WorkbookPart.SharedStringTablePart?.SharedStringTable?.Elements(Of SharedStringItem)().ElementAtOrDefault(stringIndex),
+                    sharedStrings.ElementAtOrDefault(stringIndex))
                 If item Is Nothing Then Throw New FormatException("The cell refers to a missing shared string.")
                 Return DecodeText(item)
             End If

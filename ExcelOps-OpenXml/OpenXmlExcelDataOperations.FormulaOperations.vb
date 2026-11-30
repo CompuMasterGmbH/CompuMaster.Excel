@@ -10,10 +10,9 @@ Namespace ExcelOps
                 If operation = "+" Then Return If(IsMultiValue(operand), AsMatrix(operand), Scalar(operand))
                 If IsMultiValue(operand) Then
                     Dim matrix = AsMatrix(operand)
-                    Return New FormulaMatrix(matrix.Rows, matrix.Columns,
-                        matrix.Values.Select(Function(item) EvaluateUnary(operation, item)).ToArray())
+                    Return MapArrayValues(matrix, Function(item) EvaluateUnary(operation, item))
                 End If
-                Dim value = NumberValue(Scalar(operand))
+                Dim value = NumberValue(Scalar(operand), coerceDateText:=True)
                 If TypeOf value Is FormulaError Then Return value
                 Dim number = DirectCast(value, Double)
                 Select Case operation
@@ -29,17 +28,22 @@ Namespace ExcelOps
                 first = Scalar(first)
                 second = Scalar(second)
                 If TypeOf first Is FormulaError Then Return first
-                If TypeOf second Is FormulaError Then Return second
                 Select Case operation
                     Case "&"
+                        If TypeOf second Is FormulaError Then Return second
                         Return TextValue(first) & TextValue(second)
                     Case "=", "<>", "<", "<=", ">", ">="
-                        Return EvaluateComparison(operation, first, second)
+                        If TypeOf second Is FormulaError Then Return second
+                        If _run.TransitionEvaluation AndAlso (Not TypeOf first Is String OrElse Not TypeOf second Is String) Then
+                            first = NumberValue(first)
+                            second = NumberValue(second)
+                        End If
+                        Return EvaluateComparison(operation, first, second, worksheetPrecision:=True)
                 End Select
 
-                Dim left = NumberValue(first)
-                Dim right = NumberValue(second)
+                Dim left = NumberValue(first, coerceDateText:=True)
                 If TypeOf left Is FormulaError Then Return left
+                Dim right = NumberValue(second, coerceDateText:=True)
                 If TypeOf right Is FormulaError Then Return right
                 Dim a = DirectCast(left, Double)
                 Dim b = DirectCast(right, Double)
@@ -53,9 +57,27 @@ Namespace ExcelOps
                     Case "^"
                         If a = 0.0 AndAlso b < 0.0 Then Return New FormulaError("#DIV/0!")
                         If a = 0.0 AndAlso b = 0.0 Then Return New FormulaError("#NUM!")
-                        Return FiniteNumber(Math.Pow(a, b))
+                        If a < 0.0 AndAlso b <> 0.0 AndAlso Math.Abs(b) < 1.0 Then
+                            Dim reciprocal = Math.Abs(1.0 / b)
+                            Dim degree = Math.Round(reciprocal)
+                            If degree Mod 2.0 = 1.0 AndAlso WorksheetNumbersEqual(reciprocal, degree) Then
+                                Return FiniteNumber(-Math.Pow(-a, b))
+                            End If
+                        End If
+                        If a > 0.0 AndAlso Math.Truncate(b) <> b Then
+                            If b = 0.5 Then Return FiniteNumber(Math.Sqrt(a))
+                            If b = -0.5 Then Return FiniteNumber(1.0 / Math.Sqrt(a))
+                            Return FiniteNumber(WorksheetExponential(b * Math.Log(a)))
+                        End If
+                        Return FiniteNumber(CompoundFactor(a, b))
                     Case Else : Throw New NotSupportedException("Unsupported binary operator " & operation & ".")
                 End Select
+            End Function
+
+            Private Function AbsoluteValue(value As Object) As Object
+                Dim operand = NumberValue(value, coerceDateText:=True)
+                If TypeOf operand Is FormulaError Then Return operand
+                Return Math.Abs(DirectCast(operand, Double))
             End Function
 
             Private Shared Function AddWithCancellationAdjustment(first As Double, second As Double) As Double
@@ -91,13 +113,14 @@ Namespace ExcelOps
                 Select Case name
                     Case "ABS"
                         If arguments.Count <> 1 Then Return New FormulaError("#VALUE!")
-                        Dim operand = NumberValue(Scalar(EvaluateExpression(arguments(0), formulaCell)))
-                        If TypeOf operand Is FormulaError Then Return operand
-                        Return Math.Abs(DirectCast(operand, Double))
+                        Return EvaluateScalarOrArrayArgument(arguments(0), formulaCell, AddressOf AbsoluteValue)
                     Case "RTD", "_XLFN.RTD"
                         Return EvaluateRegisteredFunction(name, arguments, formulaCell)
                     Case "GETPIVOTDATA"
                         Return EvaluatePivotData(arguments, formulaCell)
+                    Case "_XLFN.SINGLE"
+                        If arguments.Count <> 1 Then Return New FormulaError("#VALUE!")
+                        Return ImplicitIntersection(EvaluateExpression(arguments(0), formulaCell), formulaCell)
                     Case "ISREF"
                         If arguments.Count <> 1 Then Return New FormulaError("#VALUE!")
                         Dim reference = TryCast(EvaluateExpression(arguments(0), formulaCell), FormulaArea)
@@ -144,7 +167,13 @@ Namespace ExcelOps
                         Return EvaluateTextConversion(name.ToUpperInvariant().Replace("_XLFN.", ""), arguments, formulaCell)
                     Case "TEXTBEFORE", "_XLFN.TEXTBEFORE", "TEXTAFTER", "_XLFN.TEXTAFTER", "TEXTSPLIT", "_XLFN.TEXTSPLIT"
                         Return EvaluateTextDelimiterFunction(name.ToUpperInvariant().Replace("_XLFN.", ""), arguments, formulaCell)
-                    Case "CONCAT", "_XLFN.CONCAT", "TEXTJOIN", "_XLFN.TEXTJOIN"
+                    Case "CONCAT"
+                        ' Excel treats an unprefixed CONCAT in the stored formula as an unregistered function.
+                        If If(_run.OfflineCache?.Compatibility.HasFlag(OpenXmlCalculationCompatibility.ExcelWorksheetErrors), False) Then
+                            Return New FormulaError("#NAME?")
+                        End If
+                        Return EvaluateTextJoin(name, arguments, formulaCell)
+                    Case "_XLFN.CONCAT", "TEXTJOIN", "_XLFN.TEXTJOIN"
                         Return EvaluateTextJoin(name.ToUpperInvariant().Replace("_XLFN.", ""), arguments, formulaCell)
                     Case "REGEXTEST", "_XLFN.REGEXTEST", "REGEXEXTRACT", "_XLFN.REGEXEXTRACT", "REGEXREPLACE", "_XLFN.REGEXREPLACE"
                         Return EvaluateRegexFunction(name.ToUpperInvariant().Replace("_XLFN.", ""), arguments, formulaCell)
@@ -336,8 +365,18 @@ Namespace ExcelOps
                 If Not ResolveReference(area)._worksheets.ContainsKey(area.Sheet) Then Return New FormulaError("#REF!")
 
                 Select Case name
-                    Case "ROW" : Return CDbl(area.FirstRow + 1)
-                    Case "COLUMN" : Return CDbl(area.FirstColumn + 1)
+                    Case "ROW", "COLUMN"
+                        Dim vertical = name = "ROW"
+                        Dim first = If(vertical, area.FirstRow, area.FirstColumn)
+                        Dim count = If(vertical, area.LastRow, area.LastColumn) - first + 1
+                        If Not _run.ArrayEvaluation OrElse count = 1 Then Return CDbl(first + 1)
+                        Dim rows = If(vertical, count, 1)
+                        Dim columns = If(vertical, 1, count)
+                        Dim positions = AllocateMatrixValues(rows, columns)
+                        For index = 0 To positions.Length - 1
+                            positions(index) = CDbl(first + index + 1)
+                        Next
+                        Return New FormulaMatrix(rows, columns, positions)
                     Case "ROWS" : Return CDbl(area.LastRow - area.FirstRow + 1)
                     Case Else : Return CDbl(area.LastColumn - area.FirstColumn + 1)
                 End Select
@@ -353,16 +392,20 @@ Namespace ExcelOps
                 Dim maximum As Double = Double.NegativeInfinity
                 Dim count As Integer
                 Dim firstError As FormulaError = Nothing
+                Dim firstArgumentError As FormulaError = Nothing
                 For Each argument In arguments
                     Dim value = EvaluateExpression(argument, formulaCell)
                     Dim collection = TypeOf value Is FormulaArea OrElse TypeOf value Is FormulaMatrix OrElse TypeOf value Is FormulaReferenceUnion
-                    For Each item In ReferenceArgumentValues(value)
+                    For Each item In AggregateArgumentValues(name, value)
                         If collection AndAlso
                             Not TypeOf item Is Double AndAlso Not TypeOf item Is FormulaError Then Continue For
-                        If item Is Nothing AndAlso name <> "COUNT" Then Continue For
-                        Dim number = NumberValue(item)
+                        If item Is Nothing AndAlso name = "PRODUCT" Then Continue For
+                        Dim number = NumberValue(item, coerceDateText:=Not collection)
                         If TypeOf number Is FormulaError Then
-                            If name <> "COUNT" AndAlso firstError Is Nothing Then firstError = DirectCast(number, FormulaError)
+                            If name <> "COUNT" Then
+                                If firstError Is Nothing Then firstError = DirectCast(number, FormulaError)
+                                If Not collection AndAlso firstArgumentError Is Nothing Then firstArgumentError = DirectCast(number, FormulaError)
+                            End If
                             Continue For
                         End If
                         Dim numeric = DirectCast(number, Double)
@@ -376,7 +419,8 @@ Namespace ExcelOps
                     Next
                 Next
 
-                If firstError IsNot Nothing Then Return firstError
+                ' Excel reports an error in an argument before errors read from the referenced cells.
+                If firstArgumentError IsNot Nothing OrElse firstError IsNot Nothing Then Return If(firstArgumentError, firstError)
                 Select Case name
                     Case "SUM" : Return FiniteNumber(AddWithCancellationAdjustment(previousSum, lastNumber))
                     Case "PRODUCT" : Return If(count = 0, 0.0, FiniteNumber(product))
@@ -387,6 +431,23 @@ Namespace ExcelOps
                     Case "MAX" : Return If(count = 0, 0.0, maximum)
                     Case Else : Return CDbl(count)
                 End Select
+            End Function
+
+            Private Iterator Function AggregateArgumentValues(name As String, value As Object) As IEnumerable(Of Object)
+                Dim matrix = TryCast(value, FormulaMatrix)
+                If matrix?.StoredRows Is Nothing Then
+                    For Each item In ReferenceArgumentValues(value)
+                        Yield item
+                    Next
+                    Return
+                End If
+                For Each item In matrix.StoredValuesAndBlankRuns()
+                    If item.Repetitions > 1 AndAlso TypeOf item.Value Is Double AndAlso
+                        name <> "MIN" AndAlso name <> "MAX" AndAlso (name <> "SUM" OrElse DirectCast(item.Value, Double) <> 0) Then
+                        Throw New NotSupportedException("This aggregate requires a bounded array for repeated numeric results.")
+                    End If
+                    Yield item.Value
+                Next
             End Function
 
             Private Shared Function NormalizeWorksheetUnderflow(number As Double) As Double
@@ -404,13 +465,27 @@ Namespace ExcelOps
                 End Get
             End Property
 
-            Private Function NumberValue(value As Object) As Object
+            Private Function NumberValue(value As Object, Optional coerceDateText As Boolean = False) As Object
                 If value Is Nothing OrElse value Is MissingLambdaArgument Then Return 0.0
                 If TypeOf value Is FormulaError OrElse TypeOf value Is Double Then Return value
                 If TypeOf value Is Boolean Then Return If(DirectCast(value, Boolean), 1.0, 0.0)
                 If TypeOf value Is String Then
+                    If _run.TransitionEvaluation Then Return 0.0
                     Dim parsed As Double
-                    If Double.TryParse(DirectCast(value, String), NumberStyles.Float, ConversionCulture, parsed) Then Return FiniteNumber(parsed)
+                    Dim text = DirectCast(value, String)
+                    If Double.TryParse(text, NumberStyles.Float, ConversionCulture, parsed) Then Return FiniteNumber(parsed)
+                    Dim format = ConversionCulture.NumberFormat
+                    If coerceDateText OrElse
+                        (format.NumberGroupSeparator.Length > 0 AndAlso text.Contains(format.NumberGroupSeparator)) Then
+                        Dim formattedNumber = ReadWorksheetNumber(text.Trim(), format.NumberDecimalSeparator,
+                                                                  format.NumberGroupSeparator, looseGrouping:=False, allowSingleWideGroup:=True)
+                        If formattedNumber.HasValue Then Return formattedNumber.Value
+                    End If
+                    ' Excel accepts trailing whitespace for date and time text in arithmetic. Leading whitespace requires VALUE or DATEVALUE.
+                    If coerceDateText AndAlso text.Length > 0 AndAlso Not Char.IsWhiteSpace(text(0)) Then
+                        Dim serial = ReadDateTimeText(text.TrimEnd())
+                        If serial.HasValue Then Return serial.Value
+                    End If
                     Return New FormulaError("#VALUE!")
                 End If
                 Throw New NotSupportedException("The referenced value type is outside the supported calculation scope.")
@@ -422,11 +497,21 @@ Namespace ExcelOps
                     If ConversionCulture.TwoLetterISOLanguageName = "de" Then Return If(DirectCast(value, Boolean), "WAHR", "FALSCH")
                     Return If(DirectCast(value, Boolean), "TRUE", "FALSE")
                 End If
-                If TypeOf value Is Double Then Return DirectCast(value, Double).ToString("G15", ConversionCulture)
+                If TypeOf value Is Double Then
+                    Dim number = DirectCast(value, Double)
+                    Return If(number = 0.0, "0", number.ToString("G15", ConversionCulture))
+                End If
                 Return Convert.ToString(value, ConversionCulture)
             End Function
 
-            Private Shared Function EvaluateComparison(operation As String, first As Object, second As Object) As Boolean
+            Private Shared Function WorksheetNumbersEqual(first As Double, second As Double) As Boolean
+                If first = second Then Return True
+                If Math.Abs(first - second) > Math.Max(Math.Abs(first), Math.Abs(second)) * 1.0E-14 Then Return False
+                Return first.ToString("G15", CultureInfo.InvariantCulture) = second.ToString("G15", CultureInfo.InvariantCulture)
+            End Function
+
+            Private Shared Function EvaluateComparison(operation As String, first As Object, second As Object,
+                                                       Optional worksheetPrecision As Boolean = False) As Boolean
                 If first Is Nothing Then first = ComparableBlank(second)
                 If second Is Nothing Then second = ComparableBlank(first)
                 Dim firstType = ComparisonRank(first)
@@ -435,7 +520,9 @@ Namespace ExcelOps
                 If firstType <> secondType Then
                     comparison = firstType.CompareTo(secondType)
                 ElseIf firstType = 0 Then
-                    comparison = DirectCast(first, Double).CompareTo(DirectCast(second, Double))
+                    Dim left = DirectCast(first, Double)
+                    Dim right = DirectCast(second, Double)
+                    comparison = If(worksheetPrecision AndAlso WorksheetNumbersEqual(left, right), 0, left.CompareTo(right))
                 ElseIf firstType = 1 Then
                     comparison = String.Compare(DirectCast(first, String), DirectCast(second, String), StringComparison.OrdinalIgnoreCase)
                 Else

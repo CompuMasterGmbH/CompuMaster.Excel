@@ -184,6 +184,22 @@
                     Return Math.Max(0.0, Math.Min(1.0, StandardNormalProbability(normal) - correction))
                 End If
 
+                If x >= shape + 1.0 AndAlso x <= 700.0 AndAlso shape <= 8.5 AndAlso shape Mod 1.0 = 0.5 Then
+                    ' Recurrence from Gamma(1/2) is exact for half-integer shapes and avoids the log-gamma approximation.
+                    Dim root = Math.Sqrt(x)
+                    Dim tail = PositiveErrorComplement(root)
+                    If shape > 0.5 Then
+                        Dim term = 1.0
+                        Dim series = term
+                        For current = 1.5 To shape - 1.0
+                            term *= x / current
+                            series += term
+                        Next
+                        tail += TwiceInverseSquareRootPi * root * Math.Exp(-x) * series
+                    End If
+                    Return If(upperTail, tail, 1.0 - tail)
+                End If
+
                 Dim prefix = GammaLogPrefix(shape, x)
                 If x < shape + 1.0 Then
                     Dim term = 1.0

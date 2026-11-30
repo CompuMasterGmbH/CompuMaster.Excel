@@ -23,10 +23,11 @@
 
                 Dim factorial = name = "FACT" OrElse name = "FACTDOUBLE"
                 If arguments.Count <> If(factorial, 1, 2) Then Return New FormulaError("#VALUE!")
-                Dim firstInput = EvaluateExpression(arguments(0), formulaCell)
+                Dim firstInput = If(name = "FACTDOUBLE", EvaluateExpression(arguments(0), formulaCell),
+                                   EvaluateLiftableArgument(arguments(0), formulaCell))
                 If name = "FACTDOUBLE" AndAlso TypeOf firstInput Is FormulaArea AndAlso IsMultiValue(firstInput) Then Return New FormulaError("#VALUE!")
                 Dim first = AsMatrix(firstInput)
-                Dim second = AsMatrix(If(factorial, 0.0, EvaluateExpression(arguments(1), formulaCell)))
+                Dim second = AsMatrix(If(factorial, 0.0, EvaluateLiftableArgument(arguments(1), formulaCell)))
                 Dim rows = Math.Max(first.Rows, second.Rows)
                 Dim columns = Math.Max(first.Columns, second.Columns)
                 Dim values = AllocateMatrixValues(rows, columns)

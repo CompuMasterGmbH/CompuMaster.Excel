@@ -10,11 +10,11 @@ Namespace ExcelOps
             Private Shared ReadOnly DuplicateSpaces As New Regex(" {2,}", RegexOptions.CultureInvariant)
 
             Private Function ReadNumbers(arguments As IReadOnlyList(Of FormulaExpression), formulaCell As ExcelCell,
-                                         ByRef values As Double()) As FormulaError
+                                         ByRef values As Double(), Optional coerceDateText As Boolean = False) As FormulaError
                 values = New Double(arguments.Count - 1) {}
                 Dim failure As FormulaError = Nothing
                 For index = 0 To arguments.Count - 1
-                    Dim item = NumberValue(Scalar(EvaluateExpression(arguments(index), formulaCell)))
+                    Dim item = NumberValue(Scalar(EvaluateExpression(arguments(index), formulaCell)), coerceDateText)
                     If TypeOf item Is FormulaError Then
                         failure = If(failure, DirectCast(item, FormulaError))
                     Else
@@ -34,9 +34,27 @@ Namespace ExcelOps
                     Case Else
                         If arguments.Count <> 2 Then Return New FormulaError("#VALUE!")
                 End Select
+                If _run.ArrayEvaluation Then
+                    Return BroadcastReferenceArguments(arguments, formulaCell, Function(inputs) NumericArrayValue(name, inputs),
+                                                       checkErrors:=False)
+                End If
                 Dim values As Double() = Nothing
-                Dim failure = ReadNumbers(arguments, formulaCell, values)
+                Dim failure = ReadNumbers(arguments, formulaCell, values, coerceDateText:=True)
                 If failure IsNot Nothing Then Return failure
+                Return NumericFunctionValue(name, values)
+            End Function
+
+            Private Function NumericArrayValue(name As String, inputs As Object()) As Object
+                Dim values(inputs.Length - 1) As Double
+                For index = 0 To inputs.Length - 1
+                    Dim input = NumberValue(inputs(index), coerceDateText:=True)
+                    If TypeOf input Is FormulaError Then Return input
+                    values(index) = DirectCast(input, Double)
+                Next
+                Return NumericFunctionValue(name, values)
+            End Function
+
+            Private Function NumericFunctionValue(name As String, values As Double()) As Object
                 Dim number = values(0)
                 Select Case name
                     Case "INT" : Return Math.Floor(number)
@@ -68,29 +86,42 @@ Namespace ExcelOps
                     Case "ROUNDUP" : scaled = Math.Sign(scaled) * Math.Ceiling(Math.Abs(scaled))
                     Case Else : scaled = Math.Truncate(scaled)
                 End Select
-                Return FiniteNumber(scaled * scale)
+                ' Dividing by the positive power of ten avoids a second rounding from a fractional scale.
+                Dim rounded = If(decimals > 0.0, scaled / Math.Pow(10.0, decimals), scaled * scale)
+                If Math.Abs(scaled) >= 1.0E15 Then
+                    Dim normalized As Double
+                    If Double.TryParse(rounded.ToString("G15", CultureInfo.InvariantCulture), NumberStyles.Float,
+                                       CultureInfo.InvariantCulture, normalized) AndAlso Not Double.IsInfinity(normalized) Then
+                        rounded = normalized
+                    End If
+                End If
+                Return FiniteNumber(rounded)
             End Function
 
             Private Function EvaluateTextFunction(name As String, arguments As IReadOnlyList(Of FormulaExpression),
                                                   formulaCell As ExcelCell) As Object
                 If name = "CONCATENATE" Then
                     If arguments.Count = 0 Then Return New FormulaError("#VALUE!")
-                    Dim combined As New StringBuilder()
-                    For Each argument In arguments
-                        Dim item = Scalar(EvaluateExpression(argument, formulaCell))
-                        If TypeOf item Is FormulaError Then Return item
-                        combined.Append(TextValue(item))
-                        If combined.Length > 32767 Then Return New FormulaError("#VALUE!")
-                    Next
-                    Return combined.ToString()
+                    Return EvaluateTextArguments(arguments, formulaCell, AddressOf ConcatenateScalarValues)
                 End If
 
                 Dim minimum = If(name = "MID", 3, 1)
                 Dim maximum = If(name = "LEFT" OrElse name = "RIGHT", 2, minimum)
                 If arguments.Count < minimum OrElse arguments.Count > maximum Then Return New FormulaError("#VALUE!")
-                Dim value = Scalar(EvaluateExpression(arguments(0), formulaCell))
-                If TypeOf value Is FormulaError Then Return value
-                Dim contents = TextValue(value)
+                Return EvaluateTextArguments(arguments, formulaCell, Function(values) TextFunctionValue(name, values))
+            End Function
+
+            Private Function ConcatenateScalarValues(values As Object()) As Object
+                Dim combined As New StringBuilder()
+                For Each item In values
+                    combined.Append(TextValue(item))
+                    If combined.Length > MaximumTextLength Then Return New FormulaError("#VALUE!")
+                Next
+                Return combined.ToString()
+            End Function
+
+            Private Function TextFunctionValue(name As String, values As Object()) As Object
+                Dim contents = TextValue(values(0))
                 Select Case name
                     Case "TRIM" : Return DuplicateSpaces.Replace(contents.Trim(" "c), " ")
                     Case "UPPER" : Return contents.ToUpperInvariant()
@@ -101,13 +132,13 @@ Namespace ExcelOps
                 Dim position As Double = 0.0
                 Dim length As Double = 1.0
                 If name = "MID" Then
-                    Dim start = NumberValue(Scalar(EvaluateExpression(arguments(1), formulaCell)))
+                    Dim start = NumberValue(values(1))
                     If TypeOf start Is FormulaError Then Return start
                     position = Math.Truncate(DirectCast(start, Double)) - 1.0
                     If position < 0.0 Then Return New FormulaError("#VALUE!")
                 End If
-                If arguments.Count >= 2 Then
-                    Dim amount = NumberValue(Scalar(EvaluateExpression(arguments(arguments.Count - 1), formulaCell)))
+                If values.Length >= 2 Then
+                    Dim amount = NumberValue(values(values.Length - 1))
                     If TypeOf amount Is FormulaError Then Return amount
                     length = Math.Truncate(DirectCast(amount, Double))
                     If length < 0.0 Then Return New FormulaError("#VALUE!")
@@ -129,9 +160,15 @@ Namespace ExcelOps
                 If name = "AND" OrElse name = "OR" OrElse name = "XOR" Then Return CombineLogical(name, arguments, formulaCell)
                 Dim expectsFallback = name = "IFERROR" OrElse name = "IFNA"
                 If arguments.Count <> If(expectsFallback, 2, 1) Then Return New FormulaError("#VALUE!")
-                Dim input = EvaluateExpression(arguments(0), formulaCell)
-                If expectsFallback Then Return EvaluateErrorFallback(name, input, arguments(1), formulaCell)
-                Dim value = Scalar(input)
+                If expectsFallback Then
+                    Dim input = EvaluateExpression(arguments(0), formulaCell)
+                    If Not _run.ArrayEvaluation AndAlso TypeOf input Is FormulaArea Then input = Scalar(input)
+                    Return EvaluateErrorFallback(name, input, arguments(1), formulaCell)
+                End If
+                Return EvaluateScalarOrArrayArgument(arguments(0), formulaCell, Function(value) EvaluateLogicalValue(name, value))
+            End Function
+
+            Private Function EvaluateLogicalValue(name As String, value As Object) As Object
                 Dim failure = TryCast(value, FormulaError)
                 Select Case name
                     Case "ISBLANK" : Return value Is Nothing
@@ -141,7 +178,7 @@ Namespace ExcelOps
                     Case "ISERROR" : Return failure IsNot Nothing
                     Case "ISNA" : Return failure?.Code = "#N/A"
                     Case Else
-                        If TypeOf value Is String Then Return New FormulaError("#VALUE!")
+                        If TypeOf value Is String AndAlso Not _run.TransitionEvaluation Then Return New FormulaError("#VALUE!")
                         Dim truth = NumberValue(value)
                         If TypeOf truth Is FormulaError Then Return truth
                         Return DirectCast(truth, Double) = 0.0
@@ -158,8 +195,13 @@ Namespace ExcelOps
                 End If
 
                 Dim original = AsMatrix(input)
-                If Not original.Values.Any(Function(value) ReplacesFormulaError(value, onlyNotAvailable)) Then Return original
+                Dim candidates = If(original.StoredRows Is Nothing, original.Values.AsEnumerable(),
+                    original.StoredValuesAndBlankRuns().Select(Function(item) item.Value))
+                If Not candidates.Any(Function(value) ReplacesFormulaError(value, onlyNotAvailable)) Then Return original
                 Dim replacement = AsMatrix(EvaluateExpression(fallback, formulaCell))
+                Dim sparse = BroadcastSparseColumn({original, replacement},
+                    Function(operands) If(ReplacesFormulaError(operands(0), onlyNotAvailable), operands(1), operands(0)))
+                If sparse IsNot Nothing Then Return sparse
                 Dim rows = Math.Max(original.Rows, replacement.Rows)
                 Dim columns = Math.Max(original.Columns, replacement.Columns)
                 Dim values = AllocateMatrixValues(rows, columns)
@@ -179,6 +221,7 @@ Namespace ExcelOps
 
             Private Function LogicalOptionValue(value As Object) As Object
                 If TypeOf value Is String Then
+                    If _run.TransitionEvaluation Then Return False
                     Dim text = DirectCast(value, String)
                     If text.Equals(TextValue(True), StringComparison.OrdinalIgnoreCase) Then Return True
                     If text.Equals(TextValue(False), StringComparison.OrdinalIgnoreCase) Then Return False
@@ -192,13 +235,12 @@ Namespace ExcelOps
             Private Function CombineLogical(name As String, arguments As IReadOnlyList(Of FormulaExpression),
                                             formulaCell As ExcelCell) As Object
                 Dim result = name = "AND"
-                Dim exclusive = name = "XOR"
                 Dim found = False
                 Dim firstError As FormulaError = Nothing
                 For Each argument In arguments
-                    Dim value = EvaluateExpression(argument, formulaCell)
+                    Dim value = EvaluateWithIntersectingOperators(argument, formulaCell)
                     Dim area = TryCast(value, FormulaArea)
-                    Dim matrix = If(exclusive, TryCast(value, FormulaMatrix), Nothing)
+                    Dim matrix = TryCast(value, FormulaMatrix)
                     Dim values As IEnumerable(Of Object)
                     If area IsNot Nothing Then
                         values = RangeValues(area)
@@ -209,14 +251,8 @@ Namespace ExcelOps
                     End If
                     For Each item In values
                         If (area IsNot Nothing OrElse matrix IsNot Nothing) AndAlso (item Is Nothing OrElse TypeOf item Is String) Then Continue For
-                        Dim truth As Object
-                        If exclusive Then
-                            truth = LogicalOptionValue(item)
-                            If TypeOf item Is String AndAlso TypeOf truth Is FormulaError Then Continue For
-                        Else
-                            Dim number = If(TypeOf item Is String, New FormulaError("#VALUE!"), NumberValue(item))
-                            truth = If(TypeOf number Is FormulaError, number, DirectCast(number, Double) <> 0.0)
-                        End If
+                        Dim truth = LogicalOptionValue(item)
+                        If TypeOf item Is String AndAlso TypeOf truth Is FormulaError Then Continue For
                         If TypeOf truth Is FormulaError Then
                             firstError = If(firstError, DirectCast(truth, FormulaError))
                             Continue For

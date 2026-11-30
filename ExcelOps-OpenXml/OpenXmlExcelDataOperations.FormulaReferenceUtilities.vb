@@ -27,6 +27,78 @@ Namespace ExcelOps
             Private Shared ReadOnly GermanRowColumn As New Regex("\AZ([1-9][0-9]*|\([+-]?[0-9]+\))?S([1-9][0-9]*|\([+-]?[0-9]+\))?\z",
                 RegexOptions.IgnoreCase Or RegexOptions.CultureInvariant)
             Private Shared ReadOnly UnquotedSheet As New Regex("\A[\p{L}_][\p{L}\p{M}\p{Nd}_.]*\z", RegexOptions.CultureInvariant)
+            Private Shared ReadOnly UnquotedExternalSheet As New Regex(
+                "\A\[[\p{L}\p{M}\p{Nd}_.]+\][\p{L}_][\p{L}\p{M}\p{Nd}_.]*\z", RegexOptions.CultureInvariant)
+            Private Shared Function AsReferenceAreas(value As Object) As IReadOnlyList(Of FormulaArea)
+                Dim singleArea = TryCast(value, FormulaArea)
+                If singleArea IsNot Nothing Then Return {singleArea}
+                Return TryCast(value, FormulaReferenceUnion)?.Areas
+            End Function
+
+            Private Shared Function ReferencesSameWorksheet(first As FormulaArea, second As FormulaArea) As Boolean
+                Return String.Equals(first.Sheet, second.Sheet, StringComparison.OrdinalIgnoreCase) AndAlso
+                    Nullable.Equals(first.WorkbookIndex, second.WorkbookIndex) AndAlso first.SourceWorkbook Is second.SourceWorkbook
+            End Function
+
+            Friend Function EvaluateReferenceRange(left As FormulaExpression, right As FormulaExpression, formulaCell As ExcelCell) As Object
+                Dim leftValue = EvaluateExpression(left, formulaCell)
+                If TypeOf leftValue Is FormulaError Then Return leftValue
+                Dim rightValue = EvaluateExpression(right, formulaCell)
+                If TypeOf rightValue Is FormulaError Then Return rightValue
+                Dim first = AsReferenceAreas(leftValue)
+                Dim second = AsReferenceAreas(rightValue)
+                If first Is Nothing OrElse second Is Nothing Then Return New FormulaError("#VALUE!")
+                Dim areas = first.Concat(second).ToArray()
+                Dim origin = areas(0)
+                If areas.Any(Function(item) Not ReferencesSameWorksheet(origin, item)) Then Return New FormulaError("#VALUE!")
+                Dim start As New ExcelCell(Nothing, areas.Min(Function(item) item.FirstRow), areas.Min(Function(item) item.FirstColumn), ExcelCell.ValueTypes.All)
+                Dim finish As New ExcelCell(Nothing, areas.Max(Function(item) item.LastRow), areas.Max(Function(item) item.LastColumn), ExcelCell.ValueTypes.All)
+                Return New FormulaArea(origin.Sheet, start, finish, origin.WorkbookIndex, origin.SourceWorkbook)
+            End Function
+
+            Friend Function EvaluateReferenceIntersection(left As FormulaExpression, right As FormulaExpression, formulaCell As ExcelCell) As Object
+                Dim leftValue = EvaluateExpression(left, formulaCell)
+                If TypeOf leftValue Is FormulaError Then Return leftValue
+                Dim rightValue = EvaluateExpression(right, formulaCell)
+                If TypeOf rightValue Is FormulaError Then Return rightValue
+                Dim firstAreas = AsReferenceAreas(leftValue)
+                Dim secondAreas = AsReferenceAreas(rightValue)
+                If firstAreas Is Nothing OrElse secondAreas Is Nothing Then Return New FormulaError("#VALUE!")
+                If CLng(firstAreas.Count) * secondAreas.Count > MaxMaterializedReferenceCells Then
+                    Throw New NotSupportedException("The intersection exceeds the limit for reference areas.")
+                End If
+                Dim result As New List(Of FormulaArea)
+                For Each leftArea As FormulaArea In firstAreas
+                    For Each rightArea As FormulaArea In secondAreas
+                        If Not ReferencesSameWorksheet(leftArea, rightArea) Then Continue For
+                        Dim top = Math.Max(leftArea.FirstRow, rightArea.FirstRow)
+                        Dim leftColumn = Math.Max(leftArea.FirstColumn, rightArea.FirstColumn)
+                        Dim bottom = Math.Min(leftArea.LastRow, rightArea.LastRow)
+                        Dim rightColumn = Math.Min(leftArea.LastColumn, rightArea.LastColumn)
+                        If top > bottom OrElse leftColumn > rightColumn Then Continue For
+                        result.Add(SliceArea(leftArea, top - leftArea.FirstRow, leftColumn - leftArea.FirstColumn,
+                                             bottom - leftArea.FirstRow, rightColumn - leftArea.FirstColumn))
+                    Next
+                Next
+                If result.Count = 0 Then Return New FormulaError("#NULL!")
+                If result.Count = 1 Then Return result(0)
+                Return New FormulaReferenceUnion(result)
+            End Function
+
+            Friend Function EvaluateThreeDimensionalReference(firstSheet As String, lastSheet As String, area As FormulaArea) As Object
+                Dim sheets = _owner.WorkbookSheets().Select(Function(sheet) sheet.Name.Value).ToArray()
+                Dim first = Array.FindIndex(sheets, Function(sheet) String.Equals(sheet, firstSheet, StringComparison.OrdinalIgnoreCase))
+                Dim last = Array.FindIndex(sheets, Function(sheet) String.Equals(sheet, lastSheet, StringComparison.OrdinalIgnoreCase))
+                If first < 0 OrElse last < 0 Then Return New FormulaError("#NAME?")
+                Dim start As New ExcelCell(Nothing, area.FirstRow, area.FirstColumn, ExcelCell.ValueTypes.All)
+                Dim finish As New ExcelCell(Nothing, area.LastRow, area.LastColumn, ExcelCell.ValueTypes.All)
+                Dim areas As New List(Of FormulaArea)
+                For index = Math.Min(first, last) To Math.Max(first, last)
+                    If _worksheets.ContainsKey(sheets(index)) Then areas.Add(New FormulaArea(sheets(index), start, finish, Nothing))
+                Next
+                Return New FormulaReferenceUnion(areas)
+            End Function
+
             Friend Function EvaluateReferenceUnion(expressions As IReadOnlyList(Of FormulaExpression), formulaCell As ExcelCell) As Object
                 Dim areas As New List(Of FormulaArea)
                 For Each expression In expressions
@@ -90,7 +162,8 @@ Namespace ExcelOps
                         If TypeOf input Is FormulaError Then Return input
                         Dim area = TryCast(input, FormulaArea)
                         If area Is Nothing Then Return New FormulaError("#VALUE!")
-                        Return BroadcastReferenceArguments(arguments.Skip(1).ToArray(), formulaCell, Function(values) OffsetValue(area, values))
+                        Return BroadcastReferenceArguments(arguments.Skip(1).ToArray(), formulaCell,
+                            Function(values) OffsetValue(area, values), intersectReferences:=True)
                     Case "CHOOSE"
                         Return EvaluateChoose(arguments, formulaCell)
                 End Select
@@ -136,8 +209,17 @@ Namespace ExcelOps
                         If name = "ISFORMULA" Then
                             results(row * columns + column) = cell?.CellFormula IsNot Nothing AndAlso Not IsSpillPlaceholder(cell)
                         Else
-                            Dim formula = cell?.CellFormula?.Text
-                            results(row * columns + column) = If(String.IsNullOrEmpty(formula), CObj(New FormulaError("#N/A")), DisplayFormula(formula))
+                            Dim definition = cell?.CellFormula
+                            Dim kind = If(definition?.FormulaType?.Value, CellFormulaValues.Normal)
+                            Dim formula = definition?.Text
+                            If kind = CellFormulaValues.Shared Then
+                                formula = source._owner.ResolveSharedFormulaText(definition, worksheet.SharedFormulas.Value, worksheet.Name,
+                                    reference.FirstRow + row, reference.FirstColumn + column, Nothing, allowSpillReferences:=True)
+                            End If
+                            Dim legacyScalar = cell?.CellMetaIndex Is Nothing AndAlso
+                                (kind = CellFormulaValues.Normal OrElse kind = CellFormulaValues.Shared)
+                            results(row * columns + column) = If(String.IsNullOrEmpty(formula), CObj(New FormulaError("#N/A")),
+                                                                DisplayFormula(formula, legacyScalar))
                         End If
                     Next
                 Next
@@ -154,12 +236,25 @@ Namespace ExcelOps
 
             Private Function BroadcastReferenceArguments(arguments As IReadOnlyList(Of FormulaExpression), formulaCell As ExcelCell,
                                                          calculate As Func(Of Object(), Object),
-                                                         Optional checkErrors As Boolean = True) As Object
-                Dim matrices = arguments.Select(Function(argument) AsMatrix(EvaluateExpression(argument, formulaCell))).ToArray()
+                                                         Optional checkErrors As Boolean = True,
+                                                         Optional intersectReferences As Boolean = False) As Object
+                Dim matrices = arguments.Select(Function(argument) AsMatrix(If(intersectReferences,
+                    EvaluateLiftableArgument(argument, formulaCell), EvaluateExpression(argument, formulaCell)))).ToArray()
+                Return BroadcastMatrices(matrices, calculate, checkErrors)
+            End Function
+
+            Private Shared Function BroadcastMatrices(matrices As FormulaMatrix(), calculate As Func(Of Object(), Object),
+                                                     checkErrors As Boolean) As Object
+                Dim sparse = BroadcastSparseColumn(matrices,
+                    Function(operands)
+                        Dim failure = If(checkErrors, operands.OfType(Of FormulaError)().FirstOrDefault(), Nothing)
+                        Return If(failure, calculate(operands))
+                    End Function)
+                If sparse IsNot Nothing Then Return sparse
                 Dim rows = matrices.Max(Function(matrix) matrix.Rows)
                 Dim columns = matrices.Max(Function(matrix) matrix.Columns)
                 Dim results = AllocateMatrixValues(rows, columns)
-                Dim values(arguments.Count - 1) As Object
+                Dim values(matrices.Length - 1) As Object
                 For row = 0 To rows - 1
                     For column = 0 To columns - 1
                         For index = 0 To matrices.Length - 1
@@ -207,6 +302,7 @@ Namespace ExcelOps
                 End If
                 If values.Length < 5 OrElse values(4) Is Nothing Then Return address
                 Dim sheet = TextValue(values(4))
+                If UnquotedExternalSheet.IsMatch(sheet) Then Return sheet & "!" & address
                 Dim reserved = If(german, {"WAHR", "FALSCH", "R", "C", "Z", "S"}, {"TRUE", "FALSE", "R", "C"})
                 If sheet <> "" AndAlso (Not UnquotedSheet.IsMatch(sheet) OrElse A1Coordinate.IsMatch(sheet) OrElse
                     EnglishRowColumn.IsMatch(sheet) OrElse GermanRowColumn.IsMatch(sheet) OrElse reserved.Contains(sheet, StringComparer.OrdinalIgnoreCase)) Then
@@ -251,10 +347,30 @@ Namespace ExcelOps
                     If parts.Length <= 2 AndAlso TryRowColumnCoordinates(parts(0), formulaCell, first) AndAlso
                         TryRowColumnCoordinates(parts(parts.Length - 1), formulaCell, last) Then Return MakeArea(sourceSheet, first, last, Nothing, sourceWorkbook)
                 End If
-                If Not IsValidDefinedNameToken(address) Then Return New FormulaError("#REF!")
                 If sourceWorkbook IsNot Nothing Then Return New FormulaError("#REF!")
-                Dim definition = EvaluateDefinedName(address, If(qualifier = "", Nothing, sourceSheet), formulaCell)
+                Dim qualifiedSheet = If(qualifier = "", Nothing, sourceSheet)
+                Dim table = IndirectTableReference(address, qualifiedSheet, formulaCell)
+                If table IsNot Nothing Then Return table
+                If Not IsValidDefinedNameToken(address) Then Return New FormulaError("#REF!")
+                Dim definition = EvaluateDefinedName(address, qualifiedSheet, formulaCell)
                 Return If(TryCast(definition, FormulaArea), CObj(New FormulaError("#REF!")))
+            End Function
+
+            Private Function IndirectTableReference(address As String, sheet As String, formulaCell As ExcelCell) As FormulaArea
+                Dim opening = address.IndexOf("["c)
+                If opening <= 0 Then Return Nothing
+                Dim name = address.Substring(0, opening)
+                If Not IsValidDefinedNameToken(name) Then Return Nothing
+                Dim reference As StructuredTableReference
+                Try
+                    If ReadTableSelector(address, opening) <> address.Length Then Return Nothing
+                    reference = StructuredTableReference.Parse(address.Substring(opening))
+                Catch ex As NotSupportedException
+                    Return Nothing
+                End Try
+                ' Text-based row specifiers depend on Excel's localized formula vocabulary.
+                If reference.Rows <> TableRows.Unspecified Then Return Nothing
+                Return TryCast(EvaluateStructuredReference(name, reference, sheet, formulaCell), FormulaArea)
             End Function
 
             Private Shared Function TryA1Coordinates(text As String, ByRef result As (Row As Integer, Column As Integer)) As Boolean

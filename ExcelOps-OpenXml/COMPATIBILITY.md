@@ -42,8 +42,18 @@ on `ExcelDataOperationsBase`.
 - **Missing and existing results.** Suppose `A1` contains `B1+1`, its saved result is 11, and the application writes 20 to `B1`. In manual mode, `CalculateIfMissing` still reads 11. Use `RecalculateCell("Sheet1", 0, 0)` before reading `A1` to get 21. To calculate after value edits, enable the evaluator and set `CalculateOnCellEdit = True` when opening the workbook in automatic mode.
 - **Floating-point results.** At the outermost addition or subtraction, Open XML follows the reference Excel behavior of returning zero when opposite-signed operands nearly cancel. For example, `=(1+7*2^-52)-1` returns zero, while `=((1+7*2^-52)-1)*1` retains a nonzero residual. The `SUM` function applies the adjustment to its final addition. Division reproduces the intermediate binary rounding measured in the reference Excel build. These rules affect fresh calculation and leave existing cached results intact until recalculation. [Excel floating-point arithmetic](https://learn.microsoft.com/en-us/office/troubleshoot/excel/floating-point-arithmetic-inaccurate-result)
 - **Known calculation limitations.** `AMORDEGRC(1200,DATE(2008,7,1),DATE(2008,12,31),150,0.25,0.15)` raises `FormulaComplexityNotSupportedException` in Open XML. Use a stored Excel result or perform this calculation in Excel. In another known numerical difference, Excel returns `#NUM!` for `CHISQ.INV(0.95,10000000000)` while Open XML returns an estimated quantile. Use the Excel engine when that error behavior is part of the workbook contract. [AMORDEGRC](https://support.microsoft.com/en-us/excel/functions/amordegrc-function) · [CHISQ.INV](https://support.microsoft.com/en-us/excel/functions/chisq-inv-function)
-- **Pivot tables.** `GETPIVOTDATA("Sales",Report!A3,"Region","East")` reads the saved visible aggregate when `Report!A3` identifies a supported worksheet-based pivot table. If the source data changes, refresh the pivot in Excel before handing it back to Open XML. OLAP pivots, grouped-field lookups, and report-filter fields require a compatible pivot engine. [GETPIVOTDATA](https://support.microsoft.com/en-us/excel/functions/getpivotdata-function)
+- **Ordinary formulas that return a range.** For `=Inputs!A1:C1` stored as an ordinary formula in column B, Open XML calculates the value of `Inputs!B1` by implicit intersection. In column D the same formula returns `#VALUE!`. A merged destination uses the address of its anchor cell. A range passed to an aggregate such as `SUM(Inputs!A1:C1)` retains all its cells. Ordinary formulas apply the same rule when a scalar function such as `ABS`, `ACOS`, or `ISNUMBER` receives a direct range argument. The conditions of `IF` and scalar inputs of `VLOOKUP` and `HLOOKUP` also intersect in ordinary formulas. For example, `=ABS(Inputs!A1:C1)` in column B uses `Inputs!B1`. `SUMPRODUCT` evaluates its argument expressions as arrays, so `=SUMPRODUCT(ABS(Inputs!A1:C1))` adds the absolute values of all three cells. A standalone array constant in an ordinary formula, such as `={1,2}`, yields its first element. Store a dynamic-array formula to request spill output. [Excel implicit intersection](https://support.microsoft.com/en-us/office/implicit-intersection-operator-ce3be07b-0101-4450-a24e-c1c999be2b34)
+- **Text functions and criteria arrays.** In a dynamic or legacy array formula, functions such as `LEFT`, `RIGHT`, `EXACT`, and `REPT` evaluate each input position. For example, `=LEFT(A1:A3,1)` produces one result per row. `=COUNTIF(A1:A10,C1:C3)` produces one count per criterion and keeps `A1:A10` as the search range. In array evaluation, `ROW(A1:B3)` returns the row numbers down a column and `COLUMN(A1:B3)` returns the column numbers across a row. Neither reads the cell values. Numeric functions such as `MOD` and `ROUND` also evaluate each array position. For example, `=MOD(A1:A3,2)` returns a remainder for each value. Use a dynamic array to spill the results or put the formula in `SUMPRODUCT` to aggregate them. A single text-array result can contain up to 16,777,216 characters in total. If the result exceeds that limit, evaluate smaller ranges. [Excel array evaluation](https://learn.microsoft.com/en-us/office/vba/excel/concepts/cells-and-ranges/range-formula-vs-formula2) [Excel COUNTIF](https://support.microsoft.com/en-us/excel/get-started/use-the-countif-function-in-microsoft-excel)
+- **Legacy array formulas.** Open XML recalculates Ctrl+Shift+Enter formulas in their saved output range. A one-cell array formula `=ABS(Inputs!A1:A2)` returns the first result. If the same formula is stored in a fixed 3-by-2 output range, each source result fills its row and the third row contains `#N/A`. The stored range remains fixed when input values change. [Excel array formulas](https://support.microsoft.com/en-us/excel/guidelines-and-examples-of-array-formulas)
+- **Date criteria.** Criteria functions interpret date text such as `">=2024-01-02"` as an Excel date serial. For example, `=COUNTIFS(A1:A10,">="&B1,A1:A10,"<="&B2)` counts numeric dates between the bounds when `B1` and `B2` contain ISO date text. Ordered numeric date criteria compare numeric cells. Equality also recognizes matching date text in the range. Date format interpretation follows the workbook's formula evaluation culture. Date and time components also accept date text, for example `=MONTH("2024-01-02")` returns 1 and `=HOUR("18:30:45")` returns 18. [Excel COUNTIFS](https://support.microsoft.com/en-us/excel/functions/countifs-function)
+- **What-If Analysis data tables.** Open XML recalculates existing row-oriented, column-oriented, and two-input data tables. For example, a model formula `=2*H1+3*H2` produces 14 and 18 for substituted values of 1 and 3 in `H1` while `H2` is 4. Each scenario uses its own result cache and the original input cells keep their values. When the workbook uses Automatic Except for Data Tables, after-edit calculation reads the stored table results. Use `RecalculateAll()` to refresh those tables. Models that depend on another data table or iterative calculation need Excel. [Excel data tables](https://learn.microsoft.com/en-us/office/vba/api/excel.range.table)
+- **Structured table references.** Use `=SUM(Sales[Amount])` for the data in one column, `=Sales[@Amount]` for the value in the formula's row, or `=MATCH("Amount",Sales[#Headers],0)` for the header position. References can also select a contiguous range such as `Sales[[Amount]:[Tax]]`. A table name or `Sales[]` refers to its data rows. `=SUM(INDIRECT("Sales[Amount]"))` also resolves the column from text. For a localized row specifier, use a direct formula such as `=ROWS(Sales[#Headers])`. Linked tables require the source workbook in the same formula session. For an unavailable source, recalculate while both workbooks are open or use the saved result. [Excel structured table references](https://support.microsoft.com/en-us/excel/using-structured-references-with-excel-tables)
+- **Pivot tables.** `GETPIVOTDATA("Sales",Report!A3,"Region","East")` reads the saved visible aggregate when `Report!A3` identifies a supported worksheet-based pivot table. If the source data changes, refresh the pivot in Excel before handing it back to Open XML. The engine recognizes numeric months in saved month groups, the saved captions of grouped items and the saved value of a single-selection report filter when the formula asks for that item. Multi-selection report filters and OLAP pivots require a compatible pivot engine. [GETPIVOTDATA](https://support.microsoft.com/en-us/excel/functions/getpivotdata-function)
 - **Linked workbooks.** For a formula such as `'[Rates.xlsx]Sheet1'!A1+1`, open the source and the dependent workbook in the same `ExcelFormulaSession` before recalculation. Open XML resolves the link from the workbooks in that session. A workbook with an unavailable source can still be used with its saved results.
+- **Lotus 1-2-3 transition formula evaluation.** Open XML honors the worksheet property `transitionEvaluation` for arithmetic, comparisons, and implicit numeric and logical argument conversion. With `A1` set to 100 and `B1` set to the text `n/a`, `=SUM(A1:B1)-B1` returns 100 on a worksheet with the setting enabled. The same formula returns `#VALUE!` under standard Excel evaluation. The sheet that contains the formula controls the behavior, including when a reference points to another sheet. Explicit conversions such as `VALUE("12")` still parse the text. For a workbook that must work under either setting, use an explicit fallback if zero is intended, such as `=SUM(A1:B1)-IFERROR(VALUE(B1),0)`. [Excel transition formula evaluation](https://learn.microsoft.com/en-us/office/vba/api/excel.worksheet.transitionexpeval)
+- **Long-term loans.** `=RATE(360,-1000,175000)` calculates a monthly rate of approximately 0.00463160352695248. `=ROUND(RATE(360,-1000,175000)*12,4)` returns 0.0556. The initial guess remains relevant. For this loan a guess of 10 returns `#NUM!`. [RATE](https://support.microsoft.com/en-us/excel/functions/rate-function)
+
+- **Bessel functions.** Open XML follows the worksheet approximation for `BESSELJ` and `BESSELY` in the tested argument range. For example, `=BESSELJ(0,0)` returns approximately 1.00000000283141, and `=BESSELY(0.25,0)` returns approximately -0.9315730314941617. The evaluator uses a general numerical routine for very high orders or very small nonzero arguments with order above one. Results in those cases can differ from Excel. [BESSELJ](https://support.microsoft.com/en-us/excel/functions/besselj-function) [BESSELY](https://support.microsoft.com/en-us/excel/functions/bessely-function)
 
 ### Choose a formula evaluation culture when opening workbooks
 
@@ -56,8 +66,19 @@ on `ExcelDataOperationsBase`.
 | `SUM(1.5,2)` | Returns the numeric value 3.5. The decimal point belongs to the formula syntax. |
 | `"1,5"+0.5` | Returns the numeric value 2. The evaluator reads the quoted value as German number text. |
 | `TRUE&1.5` | Returns `WAHR1,5`. The invariant evaluation culture returns `TRUE1.5`. |
-| `TEXT(DATE(2031,3,9),"MMM")` | Returns `Mrz` as in German Excel. |
+| `AND("WAHR",TRUE)` | Returns TRUE. Direct text arguments use the localized Boolean spellings. Other text is skipped. For example, `AND("example",TRUE)` returns TRUE and `AND("example")` returns `#VALUE!`. |
+| `TEXT(DATE(2031,3,9),"MMM")` | Returns `Mrz` as in German Excel. Lowercase `mmm` formats minutes and returns `00` for this serial. |
+| `TEXT(DATE(2031,3,9),"MM/TT/JJJJ")` | Returns `03/09/2031`. The slash in the mask appears literally in the result. |
+| `TEXT(45658,"d, yyyy")` | Returns `d45658, yyyy`. Use the German tokens `T` and `J` for the day and year. |
+| `TEXT("4/7/2026","0")` | Returns `46207` after interpreting the input as 4 July 2026. Leading whitespace prevents the date conversion. |
 | `FORMULATEXT(A1)`, with `SUM(1.5,2)` in A1 | Returns the localized text `=SUMME(1,5;2)`. `LookupCellFormula` still reads the stored formula `SUM(1.5,2)`. |
+| `FORMULATEXT(A1)`, with `_xlfn.SINGLE(B1:B2)` in A1 | Returns `=@B1:B2`. Similarly, the saved expression `_xlfn.ANCHORARRAY(B1)` uses `B1#` in displayed formula text. |
+
+`NPV` discounts the accumulated value by one period as Excel does. This order can affect the last digits when large positive and negative payments nearly cancel. [Excel NPV](https://support.microsoft.com/en-us/excel/functions/npv-function)
+
+For dated cash flows, `XIRR` follows the reference Excel search precision for positive rates and for negative rates bracketed by the initial guess. For example, `=XIRR({-100,101.2345},{40000,40365})` returns approximately `0.012345001101493839`. When a negative rate lies beyond the first bracket, Open XML uses its own convergence rule and the last digits can differ. For example, `=XIRR({-100,94.2234},{40000,40365},-0.05)` is approximately `-0.057766` in both engines. [Excel XIRR](https://support.microsoft.com/en-us/excel/functions/xirr-function)
+
+Worksheet comparison operators use Excel's 15-significant-digit numeric comparison. For example, `=16/9=1.77777777777778` returns TRUE. `=0=1E-16` returns FALSE because the comparison still distinguishes a small nonzero value from zero.
 
 Open XML selects the first available evaluation culture in this order.
 
@@ -84,6 +105,96 @@ using var workbook = new OpenXmlExcelDataOperations(
 ```
 
 The example evaluates `TRUE&1.5` as `TRUE1.5`. Omit the final argument to use the German session default and get `WAHR1,5`. For a comparison with desktop Excel, check the target Excel language and regional settings, including any separator overrides. See the [engine culture comparison](../README.md#formula-syntax-and-evaluation-culture-by-engine). [Excel separator settings](https://support.microsoft.com/en-gb/excel/change-the-character-used-to-separate-thousands-or-decimals)
+
+Date and time text in arithmetic follows the formula evaluation culture and workbook date system. For example, `=--"1 April 2023"` yields `45017` in the 1900 system and `43555` in the 1904 system. Leading whitespace in date text gives `#VALUE!` in arithmetic. Use `DATEVALUE` for a date string with leading whitespace. Explicit implicit intersection works with `@` and `_xlfn.SINGLE`. For example, `=@A1:A10` in row 3 uses `A3`. [Implicit intersection](https://support.microsoft.com/en-us/excel/implicit-intersection-operator)
+
+The range operator accepts reference-returning expressions such as `=SUM(A1:INDEX(A1:A10,5))` and repeated worksheet qualifiers such as `=SUM(Data!A1:Data!B2)`. Endpoints on different worksheets return `#VALUE!`. [Excel reference operators](https://support.microsoft.com/en-us/excel/using-calculation-operators-in-excel-formulas)
+
+Whole powers use repeated squaring in worksheet formulas, as in the reference Excel build. For example, `=1.06^6` returns the binary value represented by `1.4185191122560006`. Rounding a decimal result such as `=ROUND(125.26,1)` returns the binary value nearest to `125.3`. [Excel ROUND](https://support.microsoft.com/en-us/excel/functions/round-function)
+
+For positive bases, fractional powers use the natural logarithm and exponential. Small exponential arguments are evaluated with extra intermediate precision to reduce rounding differences in formulas that depend on the result. For example, an `EXP` result can affect a later subtraction of nearly equal values. [Excel EXP](https://support.microsoft.com/en-us/excel/functions/exp-function)
+
+In legacy scalar formulas, a reference passed to a scalar argument uses the cell in the formula's row or column. For example, `=COMBIN(B1:B2,2)` in row 2 uses `B2`. Array formulas still evaluate the supplied range element by element. [Excel implicit intersection](https://support.microsoft.com/en-us/excel/implicit-intersection-operator)
+
+A numeric date with a month and four-digit year, such as `=DATEVALUE("02/2025")`, refers to the first day of that month. A negative base accepts an exponent that is the reciprocal of an odd integer. For example, `=POWER(-32,1/5)` returns `-2` and `=POWER(-32,2/5)` returns `#NUM!`.
+
+With precision as displayed enabled, a formula result of `0.00465` formatted as `0.00%` becomes `0.0047` before dependent formulas use it. With full precision enabled, dependent formulas receive the unrounded result.
+
+Approximate `VLOOKUP` and `HLOOKUP` use the stored order in bounded complete key vectors. Sparse offline link data uses the available comparable keys. Sort the keys before using approximate matching. For example, `=VLOOKUP(3,{1,101;2,102;4,104;6,106;3,199;9,109},2,TRUE)` returns `102` in the reference Excel build. To find the exact key in this unsorted range, use `FALSE` in the fourth argument. [Excel VLOOKUP](https://support.microsoft.com/en-us/excel/functions/vlookup-function)
+
+Arithmetic also recognizes grouped numbers, currency symbols and single percent suffixes in the formula evaluation culture. For example, `="12,5%"*8` returns `1` with `de-DE`. In that culture, `=VALUE("2.2025")` returns `22025` and `=DATEVALUE("2.2025")` returns the serial for 1 February 2025. [Excel arithmetic operators](https://support.microsoft.com/en-gb/excel/calculation-operators-and-precedence-in-excel)
+
+The workbook option **Set precision as displayed** applies to supported number, currency, percentage and scientific formats. A formula returning `2.9892` in a cell with the format `0.00` supplies `2.99` to dependent formulas. Date and time serials retain full precision. Fraction formats and display-width effects are outside this calculation behavior. Open XML uses formatted precision when it reads numeric inputs during calculation. Recalculating a workbook preserves existing input cells in the file. [Excel calculation precision](https://support.microsoft.com/en-us/excel/change-formula-recalculation-iteration-or-precision-in-excel)
+
+A workbook-scoped defined name with an explicit current-workbook qualifier, such as `[0]!TaxRate` in the XLSX formula, resolves in the current workbook. [Excel defined-name storage](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oe376/a469e5f5-a102-49bd-9642-8a8e8aaf1623)
+
+### Iterative financial functions
+
+`RATE`, `YIELD` and `ODDFYIELD` can differ from desktop Excel in the last decimal places. The starting estimate and the stopping point in the iteration can affect the returned rate. For example, Open XML solves the coupon price equation by narrowing a bracket. Excel documents a Newton iteration for `YIELD` with more than one coupon period. If a report requires rates rounded to eight decimal places, apply that precision at the reporting boundary, for example `=ROUND(YIELD(DATE(2027,2,1),DATE(2042,1,1),0.055,123.45,100,1,3),8)`. [Excel RATE](https://support.microsoft.com/en-us/excel/functions/rate-function), [Excel YIELD](https://support.microsoft.com/en-us/excel/functions/yield-function), [Excel ODDFYIELD](https://support.microsoft.com/en-us/excel/functions/oddfyield-function)
+
+### External workbook calculation policies
+
+Select a policy when recalculating a workbook, a worksheet or a single cell.
+
+| Policy | Source of external values |
+| --- | --- |
+| `PreferOpenWorkbooks` | Recalculates referenced formulas in a source already open in the same `ExcelFormulaSession`. Uses saved link values for closed sources. This is the enum's default value. |
+| `UseCachedLinkValues` | Uses saved link values even if the source workbook is open. |
+| `OpenLinkedWorkbooks` | Uses open sources and opens linked local workbook files as needed, including transitive sources. A missing local file raises `FileNotFoundException`. |
+
+```csharp
+var uses = workbook.RecalculateAll(OpenXmlExternalReferenceMode.PreferOpenWorkbooks);
+workbook.RecalculateSheet("Summary", OpenXmlExternalReferenceMode.UseCachedLinkValues);
+workbook.RecalculateCell("Summary", 1, 1, OpenXmlExternalReferenceMode.OpenLinkedWorkbooks);
+```
+
+The parameterless `RecalculateAll()` and the other existing signatures retain their strict policy and require live external sources. Excel can ask whether to update links or follow saved refresh and trust settings. `PreferOpenWorkbooks` matches the setup used for comparison with Excel in which refresh of closed sources is disabled. [Excel workbook links](https://support.microsoft.com/en-us/excel/manage-workbook-links)
+
+For `OpenLinkedWorkbooks`, relative paths are resolved from the workbook that contains the link. Open a workbook by file path to resolve its relative links. Automatically opened sources are read-only and close at the end of the calculation. A source opened by the application stays open. Automatic loading supports local file targets. External references assembled with `INDIRECT` still require an open source. Enable automatic opening only for workbooks whose links you trust.
+
+The link cache supports scalar cells, bounded ranges, and sparse range operations such as `VLOOKUP` and `COUNTIF` over entire columns or `HLOOKUP` over entire rows. For example, `=VLOOKUP(32,'[1]Input'!A1:B65536,2,FALSE)` can read just the stored lookup keys when the external sheet cache permits omitted blank cells and contains fewer entries than the lookup column. The report records a sparse range read as `ExternalLinkRange`. It preserves numbers, text, booleans and Excel errors. Excel can omit a blank cell from a saved external worksheet cache. For example, `=ISBLANK('[1]Input'!A1)` returns `TRUE` if `A1` is omitted from a cache for `Input` with no refresh error. The explicit policies report these reads as `ExternalLinkBlank`. A missing sheet cache or an unusable value raises `FormulaComplexityNotSupportedException`. Operations that need external workbook metadata require a live source. The returned report includes dependent results, and the workbook remains marked for recalculation when the run uses cached inputs. [External sheet data](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.externalsheetdata)
+
+In desktop Excel, conditional aggregates such as `COUNTIFS` and `SUMIF` return `#VALUE!` when a required range belongs to a closed workbook. `PreferOpenWorkbooks` follows that behavior. For example, `=SUMIF('[1]Input'!A1:A5,">0")` returns `#VALUE!` if the source is closed. Choose `UseCachedLinkValues` to evaluate it with saved source cells or `OpenLinkedWorkbooks` to evaluate it with live source cells. [Excel closed workbook criteria](https://support.microsoft.com/en-us/excel/how-to-correct-a-value-error-in-the-sumif-sumifs-function)
+
+### Excel worksheet errors and saved circular results
+
+Use the workbook recalculation overload to select the Excel fallbacks explicitly. Set `DisableInitialCalculation = true` when opening a workbook that needs these fallbacks on its first calculation.
+
+```csharp
+var affected = workbook.RecalculateAll(
+    OpenXmlExternalReferenceMode.PreferOpenWorkbooks,
+    OpenXmlCalculationCompatibility.ExcelWorksheetErrors |
+    OpenXmlCalculationCompatibility.PreserveCircularResults);
+```
+
+- `ExcelWorksheetErrors` returns `#REF!` when a closed linked workbook has no usable value, and `#NAME?` for a function name absent from the Excel catalog and the session registrations. For example, `=IFERROR('[1]Input'!A1,"Unavailable")` returns `Unavailable` if the linked value cannot be read. A cataloged function such as `FORECAST.ETS` still raises `FormulaComplexityNotSupportedException` when the engine does not implement it. With `OpenLinkedWorkbooks`, a missing required file still raises `FileNotFoundException`.
+- When Excel reads an XLSX formula containing `CONCAT("a","b")` without its stored prefix, it returns `#NAME?`. The `ExcelWorksheetErrors` option follows that behavior. Write `_xlfn.CONCAT("a","b")` in the XLSX formula to get `ab` in both engines. The default Open XML evaluator also accepts the unprefixed spelling. [Excel CONCAT](https://support.microsoft.com/en-us/excel/functions/concat-function)
+- `PreserveCircularResults` retains caches for formulas in a non-iterative cycle. For example, if `A1` evaluates to 84 with `=IF(D1=0,84,A1+1)` while `D1` is zero, changing `D1` to 1 retains 84. Without a saved value, the engine stores empty text. Clearing formula caches removes the values available to retain. Active workbook iteration still uses the workbook iteration settings. [Excel circular references](https://support.microsoft.com/en-us/excel/remove-or-allow-a-circular-reference-in-excel)
+
+The existing overloads retain their strict handling of missing links and unregistered functions. They still raise `CircularReferenceException` for non-iterative cycles. The report identifies unavailable links, circular formulas with or without retained values, and dependent results. The workbook remains marked for recalculation. To retain the results in an output file, call `SaveCopyAs` with `recalculateWorkbook: false` and `SaveOptionsForDisabledCalculationEngines.NoReset`.
+
+### Whole-column expressions and references across sheets
+
+Common expressions within `MIN`, `MAX`, `MEDIAN`, `SUMPRODUCT`, `LOOKUP`, and `UNIQUE` can evaluate whole columns by processing saved cells and accounting for omitted rows. For example, `=SUMPRODUCT((A:A="Closed")*B:B)` sums the matching amounts without allocating entire columns. A formula that needs a dense result or exceeds the populated-cell limit still raises `FormulaComplexityNotSupportedException`.
+
+Use `=SUM('January Sales:March Sales'!B2)` to include the worksheets between the endpoints in workbook order. Put both sheet names inside a single pair of quotes when either name contains spaces. The space reference operator intersects ranges and unions. For example, `=SUM(A1:C4 B2:D5)` sums `B2:C4`. The range operator accepts unions on the same worksheet. `=SUM((A1,A2):A3)` sums `A1:A3`. [Excel 3-D references](https://support.microsoft.com/en-us/excel/create-a-3-d-reference-to-the-same-cell-range-on-multiple-worksheets)
+
+A saved `_xlfn.ANCHORARRAY(A1)` reference, displayed as `A1#`, can refer to a scalar formula in `A1`. A constant cell still gives `#REF!`. A saved LAMBDA parameter marked `_xlop.` may be omitted. For example, `=LAMBDA(x,_xlop.extra,IF(ISOMITTED(extra),x,extra))(10)` returns 10.
+
+### Reusing a locally saved formula result
+
+Use `RecalculateAllWithCachedExternalReferences(allowSavedFormulaResults: true)` if whole-formula fallback is acceptable when a live source and the required link data are unavailable.
+
+```csharp
+var uses = workbook.RecalculateAllWithCachedExternalReferences(allowSavedFormulaResults: true);
+foreach (var use in uses)
+    Console.WriteLine($"{use.Cell} {use.Source} {use.SourceWorkbook} {use.SourceCell}");
+
+workbook.SaveCopyAs("offline.xlsx", false,
+    ExcelDataOperationsBase.SaveOptionsForDisabledCalculationEngines.NoReset);
+```
+
+For example, if `B2` contains `='[1]Input'!A1+A2`, stored external data lets Open XML recalculate the expression using the current local `A2`. If that link value is absent and `allowSavedFormulaResults` is true, `B2` may reuse its entire saved result. In that case a change to `A2` is also absent from the reused result. A formula like `=B2+1` is freshly evaluated and reported with `B2` as its precedent. The returned report distinguishes those cases. Save and record the report together when the provenance matters. A run that used cached inputs leaves the workbook marked for recalculation with its original sources. [Excel workbook links](https://support.microsoft.com/en-us/excel/manage-workbook-links)
 
 ## Workbook operations and output
 

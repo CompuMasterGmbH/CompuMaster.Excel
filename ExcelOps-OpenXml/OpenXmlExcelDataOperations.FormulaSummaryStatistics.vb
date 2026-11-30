@@ -45,6 +45,19 @@
                     name = "STDEV" OrElse name = "STDEV.S" OrElse name = "STDEVA"
                 If sample AndAlso count < 2 Then Return New FormulaError("#DIV/0!")
 
+                If name = "VAR" OrElse name = "VAR.S" OrElse name = "VARP" OrElse name = "VAR.P" Then
+                    Dim n = CDbl(count)
+                    Dim sum = values.Sum()
+                    Dim squares = values.Sum(Function(value) value * value)
+                    Dim secondMoment = squares / n
+                    Dim meanSquare = (sum * sum) / (n * n)
+                    Dim population = secondMoment - meanSquare
+                    ' Use Excel's direct moments when subtraction loses at most two significant binary digits.
+                    If population > 0.0 AndAlso Not Double.IsInfinity(population) AndAlso population >= secondMoment / 4.0 Then
+                        Return FiniteNumber(If(sample, (squares - (sum * sum) / n) / (n - 1), population))
+                    End If
+                End If
+
                 ' Center the inputs before calculating the mean to preserve small deviations on large offsets.
                 Dim origin = values(0)
                 Dim mean = values.Average(Function(value) value - origin)

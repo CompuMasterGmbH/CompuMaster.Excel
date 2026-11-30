@@ -23,11 +23,13 @@ Namespace ExcelOps
         Private NotInheritable Class SharedFormulaGroup
             Friend ReadOnly First As ReferenceEndpoint
             Friend ReadOnly Last As ReferenceEndpoint
+            Friend ReadOnly Anchor As ReferenceEndpoint
             Friend ReadOnly Formula As String
 
-            Friend Sub New(first As ReferenceEndpoint, last As ReferenceEndpoint, formula As String)
+            Friend Sub New(first As ReferenceEndpoint, last As ReferenceEndpoint, anchor As ReferenceEndpoint, formula As String)
                 Me.First = first
                 Me.Last = last
+                Me.Anchor = anchor
                 Me.Formula = formula
             End Sub
         End Class
@@ -41,10 +43,14 @@ Namespace ExcelOps
                 If String.IsNullOrEmpty(formula.Text) Then Continue For
                 Dim area = ReadStructuralRange(formula.Reference?.Value)
                 Dim anchor = ReadSharedCellAddress(cell)
-                If anchor.Row <> area.First.Row OrElse anchor.Column <> area.First.Column OrElse groups.ContainsKey(formula.SharedIndex.Value) Then
-                    Throw New InvalidDataException("A shared formula has an invalid or duplicate anchor.")
+                If anchor.Row < area.First.Row OrElse anchor.Row > area.Last.Row OrElse
+                   anchor.Column < area.First.Column OrElse anchor.Column > area.Last.Column Then
+                    Throw New InvalidDataException("A shared formula anchor lies outside its group.")
                 End If
-                groups.Add(formula.SharedIndex.Value, New SharedFormulaGroup(area.First, area.Last, formula.Text))
+                If groups.ContainsKey(formula.SharedIndex.Value) Then
+                    Throw New InvalidDataException("A shared formula group has multiple anchors.")
+                End If
+                groups.Add(formula.SharedIndex.Value, New SharedFormulaGroup(area.First, area.Last, anchor, formula.Text))
             Next
             Return groups
         End Function
@@ -57,9 +63,9 @@ Namespace ExcelOps
                 row < group.First.Row OrElse row > group.Last.Row OrElse column < group.First.Column OrElse column > group.Last.Column Then
                 Throw New InvalidDataException("A shared formula cell lies outside its group.")
             End If
-            If row = group.First.Row AndAlso column = group.First.Column Then Return group.Formula
+            If row = group.Anchor.Row AndAlso column = group.Anchor.Column Then Return group.Formula
             Return RewriteFormula(group.Formula, sheetName, sheetName, Nothing, Nothing, False, tableNames,
-                                  copyRowOffset:=row - group.First.Row, copyColumnOffset:=column - group.First.Column,
+                                  copyRowOffset:=row - group.Anchor.Row, copyColumnOffset:=column - group.Anchor.Column,
                                   allowSpillReferences:=allowSpillReferences)
         End Function
 

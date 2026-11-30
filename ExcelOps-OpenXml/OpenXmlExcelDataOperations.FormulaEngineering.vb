@@ -1,6 +1,5 @@
 ﻿Imports System.Globalization
 Imports System.IO
-Imports MathNet.Numerics
 
 Namespace ExcelOps
 
@@ -52,14 +51,14 @@ Namespace ExcelOps
                 Dim rank = DirectCast(n, Double)
                 If rank < 0.0 OrElse ((name = "BESSELK" OrElse name = "BESSELY") AndAlso x <= 0.0) Then Return New FormulaError("#NUM!")
                 rank = Math.Truncate(rank)
-                If x = 0.0 Then Return If(rank = 0.0, 1.0, 0.0)
+                If x = 0.0 AndAlso name <> "BESSELJ" Then Return If(rank = 0.0, 1.0, 0.0)
                 Dim sign = If(x < 0.0 AndAlso rank Mod 2.0 <> 0.0, -1.0, 1.0)
                 Dim magnitude = Math.Abs(x)
                 Select Case name
                     Case "BESSELI" : Return FiniteNumber(sign * ModifiedBesselI(rank, magnitude))
-                    Case "BESSELJ" : Return FiniteNumber(sign * SpecialFunctions.BesselJ(rank, magnitude))
+                    Case "BESSELJ" : Return FiniteNumber(sign * OrdinaryBessel(False, rank, magnitude))
                     Case "BESSELK" : Return FiniteNumber(ModifiedBesselK(rank, magnitude))
-                    Case Else : Return FiniteNumber(SpecialFunctions.BesselY(rank, magnitude))
+                    Case Else : Return FiniteNumber(OrdinaryBessel(True, rank, magnitude))
                 End Select
             End Function
 

@@ -112,6 +112,7 @@ Namespace ExcelOps
             End Sub
 
             Friend Sub RecalculateAfterEdit()
+                _run.AutomaticAfterEdit = True
                 Dim available = If(_run.Session Is Nothing, {_owner},
                     _run.Session.Workbooks.Values.OfType(Of OpenXmlExcelDataOperations)().
                         Where(Function(workbook) Not workbook.IsClosed).ToArray())

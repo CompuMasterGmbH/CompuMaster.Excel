@@ -14,7 +14,7 @@
                 Dim maximum = If(name = "SORTBY", 255, If(name = "UNIQUE", 3, 4))
                 If arguments.Count < minimum OrElse arguments.Count > maximum Then Return New FormulaError("#VALUE!")
 
-                Dim input = EvaluateExpression(arguments(0), formulaCell)
+                Dim input = EvaluateArrayArgument(arguments(0), formulaCell)
                 If TypeOf input Is FormulaError Then Return input
                 Dim matrix = AsMatrix(input)
                 Select Case name
@@ -114,6 +114,7 @@
             End Function
 
             Private Function UniqueMatrix(matrix As FormulaMatrix, byRow As Boolean, exactlyOnce As Boolean) As Object
+                If matrix.StoredRows IsNot Nothing Then Return UniqueSparseColumn(matrix, byRow, exactlyOnce)
                 Dim failure = matrix.Values.OfType(Of FormulaError)().FirstOrDefault()
                 If failure IsNot Nothing Then Return failure
                 Dim comparer As New UniqueSliceComparer(StringComparer.Create(ConversionCulture, ignoreCase:=True))
@@ -135,6 +136,25 @@
 
                 Dim retained = slices.Values.Where(Function(item) Not exactlyOnce OrElse item.Count = 1).
                     Select(Function(item) item.Position).OrderBy(Function(index) index).ToArray()
+                If retained.Length = 0 Then Return New FormulaError(CalcErrorCode)
+                Return SelectMatrixSlices(matrix, retained, byRow)
+            End Function
+
+            Private Function UniqueSparseColumn(matrix As FormulaMatrix, byRow As Boolean, exactlyOnce As Boolean) As Object
+                If Not byRow Then Throw New NotSupportedException("UNIQUE by column requires a bounded array.")
+                Dim comparer As New UniqueSliceComparer(StringComparer.Create(ConversionCulture, ignoreCase:=True))
+                Dim rows As New Dictionary(Of Object(), (Position As Integer, Count As Integer))(comparer)
+                Dim index = 0
+                For Each item In matrix.StoredValuesAndBlankRuns()
+                    If TypeOf item.Value Is FormulaError Then Return item.Value
+                    Dim key As Object() = {NormalizeSortKey(item.Value)}
+                    Dim previous As (Position As Integer, Count As Integer)
+                    rows(key) = If(rows.TryGetValue(key, previous), (previous.Position, previous.Count + item.Repetitions),
+                                   (index, item.Repetitions))
+                    index += item.Repetitions
+                Next
+                Dim retained = rows.Values.Where(Function(item) Not exactlyOnce OrElse item.Count = 1).
+                    Select(Function(item) item.Position).OrderBy(Function(position) position).ToArray()
                 If retained.Length = 0 Then Return New FormulaError(CalcErrorCode)
                 Return SelectMatrixSlices(matrix, retained, byRow)
             End Function
