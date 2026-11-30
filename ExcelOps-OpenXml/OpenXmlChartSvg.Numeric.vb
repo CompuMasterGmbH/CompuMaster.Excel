@@ -4,10 +4,9 @@ Imports CompuMaster.Excel.ExcelOps.OpenXmlChartModel
 Namespace ExcelOps
 
     Friend NotInheritable Partial Class OpenXmlChartSvg
-        Private Function NumericScales(width As Double, height As Double) As (XAxis As XElement, XScale As AxisScale, YAxis As XElement, YScale As AxisScale)
-            Dim group = _chart.Groups(0)
-            Dim xAxis = _chart.NumericAxis(True)
-            Dim yAxis = _chart.NumericAxis(False)
+        Private Function NumericScales(group As Group, width As Double, height As Double) As (XAxis As XElement, XScale As AxisScale, YAxis As XElement, YScale As AxisScale)
+            Dim xAxis = _chart.NumericAxis(True, group)
+            Dim yAxis = _chart.NumericAxis(False, group)
             Dim xValues = group.Series.SelectMany(Function(series) Enumerable.Range(0, series.Values.Length).
                 Select(Function(index) If(series.Values(index).HasValue, NumericX(series, index), Nothing)))
             Dim yValues = group.Series.SelectMany(Function(series) series.Values.
@@ -72,9 +71,8 @@ Namespace ExcelOps
             Return If(index < series.XValues.Length, series.XValues(index), Nothing)
         End Function
 
-        Private Sub DrawNumeric()
-            Dim group = _chart.Groups(0)
-            Dim axes = NumericScales(_plot.Width, _plot.Height)
+        Private Sub DrawNumeric(group As Group)
+            Dim axes = NumericScales(group, _plot.Width, _plot.Height)
             DrawValueAxis(axes.XAxis, axes.XScale, True, False, ValuePosition(axes.YScale.CrossingValue(axes.YAxis), axes.YScale, False))
             DrawValueAxis(axes.YAxis, axes.YScale, False, True, ValuePosition(axes.XScale.CrossingValue(axes.XAxis), axes.XScale, True))
             StartPlotClip()

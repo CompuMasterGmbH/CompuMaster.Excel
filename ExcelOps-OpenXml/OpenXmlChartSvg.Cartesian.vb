@@ -228,7 +228,8 @@ Namespace ExcelOps
                 Dim segment As New List(Of (X As Double, Y As Double, Baseline As Double))
                 For index = 0 To _chart.Count - 1
                     Dim point = band.Upper(i)(index)
-                    If Not scale.CanPlot(If(point, band.Lower(i)(index))) OrElse (Not point.HasValue AndAlso blanks <> "zero") Then
+                    If (_dateScale IsNot Nothing AndAlso Not _dateScale.HasDate(index)) OrElse
+                       Not scale.CanPlot(If(point, band.Lower(i)(index))) OrElse (Not point.HasValue AndAlso blanks <> "zero") Then
                         If blanks <> "span" Then
                             DrawSegment(segment, color, area, strokeWidth, lineStyle, Enabled(series.Xml, "smooth"))
                             segment.Clear()
@@ -246,7 +247,8 @@ Namespace ExcelOps
                 If markerStyle = "none" Then Continue For
                 For index = 0 To _chart.Count - 1
                     Dim point = band.Upper(i)(index)
-                    If Not scale.CanPlot(If(point, band.Lower(i)(index))) OrElse (Not point.HasValue AndAlso blanks <> "zero") Then Continue For
+                    If (_dateScale IsNot Nothing AndAlso Not _dateScale.HasDate(index)) OrElse
+                       Not scale.CanPlot(If(point, band.Lower(i)(index))) OrElse (Not point.HasValue AndAlso blanks <> "zero") Then Continue For
                     DrawMarker(marker, markerStyle, CategoryPosition(index, False, reversed, onTicks),
                                ValuePosition(If(point, band.Lower(i)(index)), scale, False), color)
                 Next
@@ -351,7 +353,7 @@ Namespace ExcelOps
             Friend ReadOnly Lower As Double()()
             Friend ReadOnly Upper As Double?()()
 
-            Friend Sub New(group As Group, count As Integer)
+            Friend Sub New(group As Group, count As Integer, dateScale As DateCategoryScale)
                 Me.Group = group
                 ReDim Lower(group.Series.Length - 1)
                 ReDim Upper(group.Series.Length - 1)
@@ -375,6 +377,7 @@ Namespace ExcelOps
                     ReDim Lower(i)(count - 1)
                     ReDim Upper(i)(count - 1)
                     For index = 0 To count - 1
+                        If dateScale IsNot Nothing AndAlso Not dateScale.HasDate(index) Then Continue For
                         Dim point = group.Series(i).ValueAt(index)
                         If group.Stacked Then Lower(i)(index) = If(point.GetValueOrDefault() >= 0, positive(index), negative(index))
                         If Not point.HasValue Then Continue For

@@ -70,49 +70,55 @@ Namespace ExcelOps
             Dim font = WorkbookPart.ThemePart?.Theme?.ThemeElements?.FontScheme?.MinorFont?.LatinFont?.Typeface?.Value
             Dim date1904 = If(WorkbookPart.Workbook.WorkbookProperties?.Date1904?.Value, False)
             For Each anchor In root.Elements()
-                Dim charts = anchor.Descendants().Where(Function(node) node.Name = OpenXmlChartModel.ChartNamespace + "chart" OrElse
-                    node.Name = OpenXmlExtendedChart.ChartExNamespace + "chart").ToArray()
-                If charts.Length = 0 Then Continue For
+                If Not anchor.Descendants().Any(AddressOf IsChartLink) Then Continue For
                 Dim properties = anchor.Descendants(DrawingNamespace + "cNvPr").FirstOrDefault()
                 Dim name = If(CStr(properties?.Attribute("name")), If(grid Is Nothing, sheetName, $"Chart {result.Count + 1}"))
                 Try
                     Dim bounds = ReadChartAnchor(anchor, grid)
                     If Not bounds.HasValue Then Continue For
-                    Dim rectangle = bounds.Value
-                    If viewport.HasValue AndAlso Not rectangle.Intersects(viewport.Value) Then Continue For
-                    Dim extendedLinks = charts.Where(Function(item) item.Name.Namespace = OpenXmlExtendedChart.ChartExNamespace).ToArray()
-                    Dim selected = If(extendedLinks.Length > 0, extendedLinks, charts)
-                    If selected.Length <> 1 Then Throw New NotSupportedException("Multiple chart frames in the same drawing anchor are not supported.")
-                    Dim relationship = CStr(selected(0).Attribute(RelationshipNamespace + "id"))
-                    Dim related As OpenXmlPart = Nothing
-                    If relationship Is Nothing OrElse Not drawing.TryGetPartById(relationship, related) Then
-                        Throw New InvalidDataException("The chart drawing has no valid chart relationship.")
-                    End If
-                    Dim classicPart = TryCast(related, ChartPart)
-                    Dim extendedPart = TryCast(related, ExtendedChartPart)
-                    If classicPart Is Nothing AndAlso extendedPart Is Nothing Then Throw New InvalidDataException("The relationship target is not a chart part.")
-                    Dim chartSpace As XElement
-                    Using reader = XmlReader.Create(New StringReader(If(classicPart?.ChartSpace?.OuterXml, extendedPart?.ChartSpace?.OuterXml)), ChartXmlSettings())
-                        chartSpace = XElement.Load(reader)
-                    End Using
-                    If palette Is Nothing Then palette = GetThemePalette()
-                    Dim referenceSheet = If(grid Is Nothing, Nothing, sheetName)
-                    Dim svg As Byte()
-                    Dim title As String
-                    If classicPart IsNot Nothing Then
-                        Dim model = New OpenXmlChartModel(chartSpace, palette, Function(formula) ReadChartReference(formula, referenceSheet),
-                                                          Function(id) ReadEmbeddedChartPicture(classicPart, id))
-                        svg = OpenXmlChartSvg.Render(model, name, rectangle.Width, rectangle.Height, If(font, "Calibri"), date1904)
-                        title = model.Title
-                    Else
-                        Dim model = New OpenXmlExtendedChart(chartSpace, Function(formula, levelRows) ReadExtendedChartReference(formula, referenceSheet, levelRows),
-                                                             options?.MapRegionSource)
-                        svg = model.Render(name, rectangle.Width, rectangle.Height, If(font, "Calibri"), palette)
-                        title = model.Title
-                    End If
-                    Dim image As New RenderedChart(svg, "image/svg+xml", "svg", If(String.IsNullOrEmpty(title), name, title))
-                    If format <> "svg" Then image = options.RasterEncoder.Encode(image, format, rectangle.Width, rectangle.Height)
-                    result.Add((image, rectangle))
+                    Dim group = anchor.Element(DrawingNamespace + "grpSp")
+                    Dim frames As IEnumerable(Of (Frame As XElement, Bounds As ChartRectangle)) =
+                        If(group Is Nothing, {(anchor, bounds.Value)}, ReadGroupedChartFrames(group, bounds.Value))
+                    For Each frame In frames
+                        Dim rectangle = frame.Bounds
+                        If viewport.HasValue AndAlso Not rectangle.Intersects(viewport.Value) Then Continue For
+                        Dim frameProperties = frame.Frame.Descendants(DrawingNamespace + "cNvPr").FirstOrDefault()
+                        name = If(CStr(frameProperties?.Attribute("name")), If(grid Is Nothing, sheetName, $"Chart {result.Count + 1}"))
+                        Dim charts = frame.Frame.Descendants().Where(AddressOf IsChartLink).ToArray()
+                        Dim extendedLinks = charts.Where(Function(item) item.Name.Namespace = OpenXmlExtendedChart.ChartExNamespace).ToArray()
+                        Dim selected = If(extendedLinks.Length > 0, extendedLinks, charts)
+                        If selected.Length <> 1 Then Throw New NotSupportedException("Multiple chart frames in the same drawing anchor are not supported.")
+                        Dim relationship = CStr(selected(0).Attribute(RelationshipNamespace + "id"))
+                        Dim related As OpenXmlPart = Nothing
+                        If relationship Is Nothing OrElse Not drawing.TryGetPartById(relationship, related) Then
+                            Throw New InvalidDataException("The chart drawing has no valid chart relationship.")
+                        End If
+                        Dim classicPart = TryCast(related, ChartPart)
+                        Dim extendedPart = TryCast(related, ExtendedChartPart)
+                        If classicPart Is Nothing AndAlso extendedPart Is Nothing Then Throw New InvalidDataException("The relationship target is not a chart part.")
+                        Dim chartSpace As XElement
+                        Using reader = XmlReader.Create(New StringReader(If(classicPart?.ChartSpace?.OuterXml, extendedPart?.ChartSpace?.OuterXml)), ChartXmlSettings())
+                            chartSpace = XElement.Load(reader)
+                        End Using
+                        If palette Is Nothing Then palette = GetThemePalette()
+                        Dim referenceSheet = If(grid Is Nothing, Nothing, sheetName)
+                        Dim svg As Byte()
+                        Dim title As String
+                        If classicPart IsNot Nothing Then
+                            Dim model = New OpenXmlChartModel(chartSpace, palette, Function(formula) ReadChartReference(formula, referenceSheet),
+                                                              Function(id) ReadEmbeddedChartPicture(classicPart, id))
+                            svg = OpenXmlChartSvg.Render(model, name, rectangle.Width, rectangle.Height, If(font, "Calibri"), date1904)
+                            title = model.Title
+                        Else
+                            Dim model = New OpenXmlExtendedChart(chartSpace, Function(formula, levelRows) ReadExtendedChartReference(formula, referenceSheet, levelRows),
+                                                                 options?.MapRegionSource)
+                            svg = model.Render(name, rectangle.Width, rectangle.Height, If(font, "Calibri"), palette)
+                            title = model.Title
+                        End If
+                        Dim image As New RenderedChart(svg, "image/svg+xml", "svg", If(String.IsNullOrEmpty(title), name, title))
+                        If format <> "svg" Then image = options.RasterEncoder.Encode(image, format, rectangle.Width, rectangle.Height)
+                        result.Add((image, rectangle))
+                    Next
                 Catch ex As NotSupportedException
                     Throw New NotSupportedException($"Unable to render chart '{name}' on sheet '{sheetName}': {ex.Message}", ex)
                 End Try
@@ -229,6 +235,10 @@ Namespace ExcelOps
             Dim index = CType(marker?.Element(DrawingNamespace + coordinate), Integer?)
             If Not index.HasValue OrElse index.Value < 0 OrElse index.Value >= positions.Length Then
                 Throw New InvalidDataException("The chart drawing contains an invalid " & coordinate & " marker.")
+            End If
+            If index.Value < positions.Length - 1 AndAlso positions(index.Value) = positions(index.Value + 1) Then
+                ' A hidden cell contributes neither its size nor the stored offset inside it.
+                Return positions(index.Value)
             End If
             Return positions(index.Value) + If(CType(marker.Element(DrawingNamespace + (coordinate & "Off")), Long?), 0L)
         End Function

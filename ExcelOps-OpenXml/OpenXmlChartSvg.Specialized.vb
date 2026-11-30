@@ -101,6 +101,7 @@ Namespace ExcelOps
             Dim closeMarker = Child(closing.Xml, "marker")
             Dim markerStyle = Value(closeMarker, "symbol", "dash")
             For index = 0 To _chart.Count - 1
+                If _dateScale IsNot Nothing AndAlso Not _dateScale.HasDate(index) Then Continue For
                 Dim x = CategoryPosition(index, False, reversed, onTicks)
                 Dim hi = high.ValueAt(index)
                 Dim lo = low.ValueAt(index)

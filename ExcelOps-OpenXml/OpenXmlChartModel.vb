@@ -16,6 +16,7 @@ Namespace ExcelOps
         Friend ReadOnly Plot As XElement
         Friend ReadOnly Palette As String()
         Friend ReadOnly Groups As Group()
+        Friend ReadOnly ScatterOverlay As Group
         Friend ReadOnly Axes As XElement()
         Friend ReadOnly Title As String
         Friend ReadOnly Categories As String()()
@@ -32,7 +33,8 @@ Namespace ExcelOps
             Groups = Plot.Elements().Where(Function(node) node.Name.Namespace = ChartNamespace AndAlso node.Name.LocalName.EndsWith("Chart", StringComparison.Ordinal)).
                 Select(Function(node) New Group(node, readReference)).ToArray()
             If Groups.Length = 0 Then Throw New NotSupportedException("The plot area contains no recognized chart group.")
-            If Groups.Length <> 1 AndAlso Groups.Any(Function(g) g.IsCircular OrElse g.Kind = "radarChart") Then
+            If Groups.Length = 2 AndAlso Groups(0).Kind = "doughnutChart" AndAlso Groups(1).Kind = "scatterChart" Then ScatterOverlay = Groups(1)
+            If ScatterOverlay Is Nothing AndAlso Groups.Length <> 1 AndAlso Groups.Any(Function(g) g.IsCircular OrElse g.Kind = "radarChart") Then
                 Throw New NotSupportedException("A pie, doughnut or radar group cannot be combined with other groups.")
             End If
             If Groups.Length <> 1 AndAlso Groups.Any(Function(group) group.IsSpatial) Then
@@ -41,13 +43,20 @@ Namespace ExcelOps
             If Groups.Any(Function(g) g.Horizontal) AndAlso Groups.Any(Function(g) Not g.Horizontal) Then
                 Throw New NotSupportedException("Mixed horizontal and vertical chart groups are not supported.")
             End If
-            If Groups.Length <> 1 AndAlso Groups.Any(Function(group) group.HasNumericCoordinates) Then
+            If ScatterOverlay Is Nothing AndAlso Groups.Length <> 1 AndAlso Groups.Any(Function(group) group.HasNumericCoordinates) Then
                 Throw New NotSupportedException("Scatter and bubble charts currently require a single chart group.")
             End If
             Axes = Plot.Elements().Where(Function(node) node.Name.Namespace = ChartNamespace AndAlso node.Name.LocalName.EndsWith("Ax", StringComparison.Ordinal)).ToArray()
             If Axes.Any(Function(axis) axis.Name.LocalName <> "catAx" AndAlso axis.Name.LocalName <> "dateAx" AndAlso axis.Name.LocalName <> "valAx" AndAlso
                             (axis.Name.LocalName <> "serAx" OrElse Not Groups(0).IsSpatial)) Then
                 Throw New NotSupportedException("Only category, date and value axes are supported.")
+            End If
+            If ScatterOverlay IsNot Nothing Then
+                Dim xAxis = NumericAxis(True, ScatterOverlay)
+                Dim yAxis = NumericAxis(False, ScatterOverlay)
+                If Not Enabled(xAxis, "delete") OrElse Not Enabled(yAxis, "delete") Then
+                    Throw New NotSupportedException("A scatter overlay on a doughnut chart requires hidden value axes.")
+                End If
             End If
             Dim series = Groups.SelectMany(Function(g) g.Series).ToArray()
             Dim titleElement = Child(Chart, "title")
@@ -57,9 +66,10 @@ Namespace ExcelOps
             ElseIf Child(Chart, "autoTitleDeleted") IsNot Nothing AndAlso Not Enabled(Chart, "autoTitleDeleted") Then
                 Title = seriesTitle
             End If
-            Count = series.Max(Function(s) Math.Max(s.Values.Length, If(s.Categories.Length = 0, 0, s.Categories(0).Length)))
-            Categories = series.OrderByDescending(Function(s) s.Categories.Length).
-                ThenByDescending(Function(s) If(s.Categories.Length = 0, 0, s.Categories(0).Length)).First().Categories
+            Count = series.Select(Function(s) Math.Max(s.Values.Length, If(s.Categories.Length = 0, 0, s.Categories(0).Length))).DefaultIfEmpty().Max()
+            Dim categorySeries = series.OrderByDescending(Function(s) s.Categories.Length).
+                ThenByDescending(Function(s) If(s.Categories.Length = 0, 0, s.Categories(0).Length)).FirstOrDefault()
+            Categories = If(categorySeries?.Categories, Array.Empty(Of String())())
         End Sub
 
         Friend NotInheritable Class Group
@@ -90,7 +100,7 @@ Namespace ExcelOps
                 AxisIds = xml.Elements(ChartNamespace + "axId").Select(Function(id) CStr(id.Attribute("val"))).ToArray()
                 Series = xml.Elements(ChartNamespace + "ser").OrderBy(Function(node) IntValue(node, "order", Integer.MaxValue)).
                     Select(Function(node, index) New SeriesData(node, index, readReference)).ToArray()
-                If Series.Length = 0 Then Throw New NotSupportedException("The chart group contains no series.")
+                If Series.Length = 0 AndAlso Kind <> "lineChart" Then Throw New NotSupportedException("The chart group contains no series.")
                 If IsCircular AndAlso Kind <> "doughnutChart" AndAlso Series.Length <> 1 Then Throw New NotSupportedException("A pie chart must contain one series.")
                 If Kind = "stockChart" AndAlso Series.Length <> 3 AndAlso Series.Length <> 4 Then
                     Throw New NotSupportedException("A stock group must contain high, low and close series, with an optional opening series.")
@@ -153,9 +163,15 @@ Namespace ExcelOps
                     Me.Categories = If(categories.Length = 0, Array.Empty(Of String())(), {categories})
                 Else
                     Dim cache = Child(multiLevel, "multiLvlStrCache")
-                    If cache Is Nothing Then Throw New NotSupportedException("Multi-level categories require a saved chart cache.")
-                    Dim count = ReadPointCount(cache)
-                    Me.Categories = cache.Elements(ChartNamespace + "lvl").Select(Function(level) ReadPoints(level, count)).ToArray()
+                    If cache IsNot Nothing Then
+                        Dim count = ReadPointCount(cache)
+                        Me.Categories = cache.Elements(ChartNamespace + "lvl").Select(Function(level) ReadPoints(level, count)).ToArray()
+                    ElseIf String.Equals(Child(multiLevel, "f")?.Value.Trim(), "#REF!", StringComparison.OrdinalIgnoreCase) Then
+                        ' Excel keeps the cached series values and leaves the broken category labels blank.
+                        Me.Categories = {New String(Values.Length - 1) {}}
+                    Else
+                        Throw New NotSupportedException("Multi-level categories require a saved chart cache.")
+                    End If
                 End If
                 PointStyles = xml.Elements(ChartNamespace + "dPt").ToDictionary(Function(point) IntValue(point, "idx", -1))
             End Sub
@@ -222,8 +238,8 @@ Namespace ExcelOps
             Return If(Axis(group, "catAx"), Axis(group, "dateAx"))
         End Function
 
-        Friend Function NumericAxis(horizontal As Boolean) As XElement
-            Dim referenceIds = Groups(0).AxisIds
+        Friend Function NumericAxis(horizontal As Boolean, group As Group) As XElement
+            Dim referenceIds = group.AxisIds
             Dim axesById = referenceIds.Select(Function(id) Axes.FirstOrDefault(Function(item) Value(item, "axId") = id)).
                 Where(Function(item) item IsNot Nothing AndAlso item.Name = ChartNamespace + "valAx").ToArray()
             Dim known = axesById.FirstOrDefault(Function(axis) If(horizontal, Value(axis, "axPos") = "b" OrElse Value(axis, "axPos") = "t",

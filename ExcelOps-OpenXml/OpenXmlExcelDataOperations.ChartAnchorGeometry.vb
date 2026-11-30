@@ -63,7 +63,8 @@ Namespace ExcelOps
 
         Private Shared Function ReadChartRowPositions(data As SheetData, format As SheetFormatProperties) As Long()
             Const emusPerPixel As Long = 9525
-            Dim defaultPixels = If(If(format?.ZeroHeight?.Value, False), 0L, RowHeightInPixels(If(format?.DefaultRowHeight?.Value, 15.0)))
+            Dim defaultVisibleHeight = If(format?.DefaultRowHeight?.Value, 15.0)
+            Dim defaultPixels = If(If(format?.ZeroHeight?.Value, False), 0L, RowHeightInPixels(defaultVisibleHeight))
             Dim positions(RowCount) As Long
             For i = 1 To RowCount
                 positions(i) = defaultPixels * emusPerPixel
@@ -73,8 +74,8 @@ Namespace ExcelOps
                 rowIndex = CInt(If(row.RowIndex?.Value, CUInt(rowIndex + 1)))
                 If If(row.Hidden?.Value, False) Then
                     positions(rowIndex) = 0
-                ElseIf row.Height IsNot Nothing Then
-                    positions(rowIndex) = RowHeightInPixels(row.Height.Value) * emusPerPixel
+                Else
+                    positions(rowIndex) = RowHeightInPixels(If(row.Height?.Value, defaultVisibleHeight)) * emusPerPixel
                 End If
             Next
             SumChartPositions(positions)

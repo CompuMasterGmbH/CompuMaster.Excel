@@ -187,6 +187,57 @@ Partial Public Class OpenXmlExcelOpsTest
         Next
     End Sub
 
+    <Test>
+    Public Sub OpenXmlChartExport_DateAxisPreservesSparseCategoryIndices()
+        Using workbook = ChartExportWorkbook("dated-line-sparse")
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+            Dim plot = svg.Descendants(SvgNs + "g").Single(Function(node) node.Attribute("clip-path") IsNot Nothing)
+            Dim markers = plot.Elements(SvgNs + "circle").ToArray()
+            Assert.That(markers, Has.Length.EqualTo(3))
+            Dim x = markers.Select(Function(marker) CDbl(marker.Attribute("cx"))).ToArray()
+            Assert.That((x(2) - x(1)) / (x(1) - x(0)), [Is].EqualTo(8).Within(0.01))
+            Dim ticks = svg.Elements(SvgNs + "text").Where(Function(node) CStr(node.Attribute("text-anchor")) = "end").
+                Select(Function(node) Double.Parse(node.Value, CultureInfo.InvariantCulture))
+            Assert.That(ticks.Max(), [Is].LessThan(10))
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub OpenXmlChartExport_BrokenMultilevelCategoryReferenceKeepsCachedBars()
+        Using workbook = ChartExportWorkbook("broken-multilevel")
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+            Dim plot = svg.Descendants(SvgNs + "g").Single(Function(node) node.Attribute("clip-path") IsNot Nothing)
+            Assert.That(plot.Elements(SvgNs + "rect").Count(), [Is].EqualTo(3))
+            Dim labels = svg.Elements(SvgNs + "text").Where(Function(node) CStr(node.Attribute("text-anchor")) = "middle").
+                Select(Function(node) node.Value)
+            Assert.That(labels, Does.Not.Contain("1").And.Not.Contain("2").And.Not.Contain("3"))
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub OpenXmlChartExport_EmptyLineChartSheetRetainsItsFrame()
+        Using workbook = ChartExportWorkbook("empty-line")
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportChartSheet("Chart tab").ToArray()))
+            Assert.That(svg.Elements(SvgNs + "text").Select(Function(node) node.Value), Does.Contain("Example <chart> & totals"))
+            Dim plot = svg.Descendants(SvgNs + "g").Single(Function(node) node.Attribute("clip-path") IsNot Nothing)
+            Assert.That(plot.Elements(), [Is].Empty)
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub OpenXmlChartExport_OverlaysScatterOnDoughnutUsingHiddenAxes()
+        Using workbook = ChartExportWorkbook("doughnut-scatter")
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+            Assert.That(svg.Elements(SvgNs + "path").Count(), [Is].EqualTo(3))
+            Dim clip = svg.Descendants(SvgNs + "clipPath").Single().Element(SvgNs + "rect")
+            Dim plot = svg.Descendants(SvgNs + "g").Single(Function(node) node.Attribute("clip-path") IsNot Nothing)
+            Dim markers = plot.Elements(SvgNs + "circle").ToArray()
+            Assert.That(markers, Has.Length.EqualTo(2))
+            Dim relativeX = markers.Select(Function(marker) (CDbl(marker.Attribute("cx")) - CDbl(clip.Attribute("x"))) / CDbl(clip.Attribute("width"))).ToArray()
+            Assert.That(relativeX, [Is].EqualTo({0.2, 0.8}).Within(0.001))
+        End Using
+    End Sub
+
     <TestCase("column-3d", 12)>
     <TestCase("cylinder-3d", 36)>
     <TestCase("pyramid-3d", 10)>
@@ -659,10 +710,33 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
+    <Test>
+    Public Sub OpenXmlChartExport_UsesDefaultHeightForExplicitVisibleRows()
+        Using workbook = ChartExportWorkbook("clustered", anchorKind:="twoCellAnchor", defaultRowsHidden:=True)
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+            Assert.That(CDbl(svg.Attribute("height")), [Is].EqualTo(20))
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub OpenXmlChartExport_UsesNestedGroupCoordinatesInDrawingOrder()
+        Using workbook = ChartExportWorkbook("clustered", groupedDrawing:=True)
+            Dim charts = workbook.ExportWorksheetCharts("Data").Select(Function(chart) XElement.Parse(Encoding.UTF8.GetString(chart.ToArray()))).ToArray()
+            Assert.That(charts.Select(Function(chart) CDbl(chart.Attribute("width"))), [Is].EqualTo({120.0, 240.0}))
+            Assert.That(charts.Select(Function(chart) CDbl(chart.Attribute("height"))), [Is].EqualTo({80.0, 160.0}))
+            Dim options As New HtmlSheetExportOptions With {.ChartOutputMode = HtmlChartOutputMode.Embed}
+            Dim html = workbook.ExportSheetToHtml("Data", options).ToString()
+            Assert.That(html, Does.Contain("left:64px;top:40px;width:120px;height:80px"))
+            Assert.That(html, Does.Contain("left:304px;top:120px;width:240px;height:160px"))
+        End Using
+    End Sub
+
     Private Shared Function ChartExportWorkbook(group As String, Optional withoutCache As Boolean = False,
                                                 Optional anchorKind As String = "absoluteAnchor", Optional widthPixels As Integer = 480,
                                                 Optional heightPixels As Integer = 320,
-                                                Optional collapsedCompanion As Boolean = False) As OpenXmlExcelDataOperations
+                                                Optional collapsedCompanion As Boolean = False,
+                                                Optional defaultRowsHidden As Boolean = False,
+                                                Optional groupedDrawing As Boolean = False) As OpenXmlExcelDataOperations
         Using output As New MemoryStream()
             Using document = SpreadsheetDocument.Create(output, SpreadsheetDocumentType.Workbook)
                 Dim book = document.AddWorkbookPart()
@@ -675,12 +749,13 @@ Partial Public Class OpenXmlExcelOpsTest
                     New Row(ValueCell("A2", -2)) With {.RowIndex = 2UI},
                     New Row(ValueCell("A3", 9)) With {.RowIndex = 3UI, .Hidden = collapsedCompanion})
                 area.Worksheet = New Worksheet(data, New Drawing() With {.Id = area.GetIdOfPart(areaDrawing)})
+                If defaultRowsHidden Then area.Worksheet.PrependChild(New SheetFormatProperties With {.DefaultRowHeight = 15, .ZeroHeight = True})
                 tab.Chartsheet = New Chartsheet(New Drawing() With {.Id = tab.GetIdOfPart(tabDrawing)})
                 book.Workbook = New Workbook(New Sheets(
                     New Sheet() With {.Name = "Data", .Id = book.GetIdOfPart(area), .SheetId = 1UI},
                     New Sheet() With {.Name = "Chart tab", .Id = book.GetIdOfPart(tab), .SheetId = 2UI}))
                 AddChartFixturePart(areaDrawing, group, (widthPixels * 9525L).ToString(CultureInfo.InvariantCulture),
-                                    (heightPixels * 9525L).ToString(CultureInfo.InvariantCulture), withoutCache, anchorKind, collapsedCompanion)
+                                    (heightPixels * 9525L).ToString(CultureInfo.InvariantCulture), withoutCache, anchorKind, collapsedCompanion, groupedDrawing)
                 AddChartFixturePart(tabDrawing, group, "5486400", "3657600", withoutCache, "absoluteAnchor")
             End Using
             Return New OpenXmlExcelDataOperations(output.ToArray(), New ExcelDataOperationsOptions(WriteProtectionMode.ReadOnly) With {.DisableInitialCalculation = True})
@@ -688,7 +763,8 @@ Partial Public Class OpenXmlExcelOpsTest
     End Function
 
     Private Shared Sub AddChartFixturePart(drawing As DrawingsPart, group As String, width As String, height As String,
-                                           withoutCache As Boolean, anchorKind As String, Optional collapsedCompanion As Boolean = False)
+                                           withoutCache As Boolean, anchorKind As String, Optional collapsedCompanion As Boolean = False,
+                                           Optional groupedDrawing As Boolean = False)
         Dim chart = drawing.AddNewPart(Of ChartPart)()
         Dim chartRelation = drawing.GetIdOfPart(chart)
         Dim extent = $"<xdr:ext cx='{width}' cy='{height}'/>"
@@ -706,14 +782,22 @@ Partial Public Class OpenXmlExcelOpsTest
             "<xdr:nvGraphicFramePr><xdr:cNvPr id='2' name='Chart 1'/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>" &
             $"<xdr:xfrm><a:off x='0' y='0'/><a:ext cx='{width}' cy='{height}'/></xdr:xfrm><a:graphic>" &
             $"<a:graphicData uri='http://schemas.openxmlformats.org/drawingml/2006/chart'><c:chart r:id='{chartRelation}'/></a:graphicData>" &
-            "</a:graphic></xdr:graphicFrame><xdr:clientData/>"
+            "</a:graphic></xdr:graphicFrame>"
         Dim drawingText =
             "<xdr:wsDr xmlns:xdr='http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing' xmlns:a='http://schemas.openxmlformats.org/drawingml/2006/main' xmlns:c='http://schemas.openxmlformats.org/drawingml/2006/chart' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'>"
         If collapsedCompanion Then
             Dim finish = "<xdr:to><xdr:col>8</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>3</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>"
-            drawingText &= $"<xdr:twoCellAnchor>{start}{finish}{frame.Replace("id='2' name='Chart 1'", "id='3' name='Collapsed chart'")}</xdr:twoCellAnchor>"
+            Dim hiddenStart = start.Replace("<xdr:rowOff>0", "<xdr:rowOff>85725")
+            drawingText &= $"<xdr:twoCellAnchor>{hiddenStart}{finish}{frame.Replace("id='2' name='Chart 1'", "id='3' name='Collapsed chart'")}<xdr:clientData/></xdr:twoCellAnchor>"
         End If
-        drawingText &= $"<xdr:{anchorKind}>{anchor}{frame}</xdr:{anchorKind}></xdr:wsDr>"
+        If groupedDrawing Then
+            Dim direct = frame.Replace($"<a:off x='0' y='0'/><a:ext cx='{width}' cy='{height}'/>", "<a:off x='100' y='200'/><a:ext cx='1200' cy='800'/>")
+            Dim nested = frame.Replace($"<a:off x='0' y='0'/><a:ext cx='{width}' cy='{height}'/>", "<a:off x='10' y='20'/><a:ext cx='100' cy='100'/>").
+                Replace("id='2' name='Chart 1'", "id='3' name='Nested chart'")
+            frame = FixtureChartGroup(4, "Outer group", "<a:off x='0' y='0'/><a:ext cx='4800' cy='3200'/><a:chOff x='100' y='200'/><a:chExt cx='4800' cy='3200'/>",
+                direct & FixtureChartGroup(5, "Nested group", "<a:off x='2500' y='1000'/><a:ext cx='2400' cy='1600'/><a:chOff x='10' y='20'/><a:chExt cx='100' cy='100'/>", nested))
+        End If
+        drawingText &= $"<xdr:{anchorKind}>{anchor}{frame}<xdr:clientData/></xdr:{anchorKind}></xdr:wsDr>"
         Using input As New MemoryStream(Encoding.UTF8.GetBytes(drawingText))
             drawing.FeedData(input)
         End Using
@@ -726,8 +810,21 @@ Partial Public Class OpenXmlExcelOpsTest
         Dim plotLayout = ""
         Dim chartStyle = ""
         Dim legend = "<c:legend><c:legendPos val='b'/></c:legend>"
+        Dim chartFlags = ""
         Dim title = "<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Example &lt;chart&gt; &amp; totals</a:t></a:r></a:p></c:rich></c:tx></c:title>"
         Select Case group
+            Case "empty-line"
+                primary = "<c:lineChart><c:grouping val='standard'/><c:marker val='1'/><c:axId val='1'/><c:axId val='2'/></c:lineChart>"
+            Case "doughnut-scatter"
+                primary = $"<c:doughnutChart>{FixtureSeries("Ring", 0, {2, 3, 5})}<c:holeSize val='60'/></c:doughnutChart>"
+                Dim points = $"<c:ser><c:idx val='1'/><c:order val='1'/><c:xVal>{NumericFixturePoints({2, 8})}</c:xVal>" &
+                    $"<c:yVal>{NumericFixturePoints({4, 6})}</c:yVal></c:ser>"
+                secondary = $"<c:scatterChart><c:scatterStyle val='marker'/>{points}<c:axId val='1'/><c:axId val='2'/></c:scatterChart>"
+                axes = "<c:valAx><c:axId val='1'/><c:scaling><c:max val='10'/><c:min val='0'/></c:scaling><c:delete val='1'/><c:axPos val='b'/><c:crossAx val='2'/></c:valAx>" &
+                    "<c:valAx><c:axId val='2'/><c:scaling><c:max val='10'/><c:min val='0'/></c:scaling><c:delete val='1'/><c:axPos val='l'/><c:crossAx val='1'/></c:valAx>"
+            Case "broken-multilevel"
+                first = Regex.Replace(first, "<c:cat>.*?</c:cat>", "<c:cat><c:multiLvlStrRef><c:f>#REF!</c:f></c:multiLvlStrRef></c:cat>")
+                primary = $"<c:barChart><c:barDir val='col'/><c:grouping val='clustered'/>{first}<c:axId val='1'/><c:axId val='2'/></c:barChart>"
             Case "auto-title", "auto-title-deleted", "auto-title-absent", "auto-title-unnamed", "auto-title-multiple",
                  "auto-title-empty-element", "auto-title-overlay"
                 If group = "auto-title-unnamed" Then first = first.Replace("<c:tx><c:v>First</c:v></c:tx>", "")
@@ -846,12 +943,18 @@ Partial Public Class OpenXmlExcelOpsTest
                 Dim numberFormat = If(group = "scatter-scientific", "<c:numFmt formatCode='0.00E+00' sourceLinked='0'/>", "")
                 axes = $"<c:valAx><c:axId val='1'/><c:scaling><c:max val='12'/></c:scaling><c:axPos val='b'/>{numberFormat}<c:crossAx val='2'/></c:valAx>" &
                     "<c:valAx><c:axId val='2'/><c:scaling><c:max val='12'/></c:scaling><c:axPos val='l'/><c:crossAx val='1'/></c:valAx>"
-            Case "dated-line", "log-line"
+            Case "dated-line", "dated-line-sparse", "log-line"
                 Dim dataSeries = FixtureSeries("Trend", 0, {1, 10, 100})
-                If group = "dated-line" Then
-                    Dim categoryStart = dataSeries.IndexOf("<c:cat>", StringComparison.Ordinal)
-                    Dim categoryEnd = dataSeries.IndexOf("</c:cat>", StringComparison.Ordinal) + "</c:cat>".Length
-                    dataSeries = dataSeries.Substring(0, categoryStart) & "<c:cat>" & NumericFixturePoints({45292, 45293, 45301}) & "</c:cat>" & dataSeries.Substring(categoryEnd)
+                If group <> "log-line" Then
+                    Dim dates = NumericFixturePoints({45292, 45293, 45301})
+                    If group = "dated-line-sparse" Then
+                        dataSeries = FixtureSeries("Trend", 0, {1, 900, 3, 800, 5, 700})
+                        dates = "<c:numLit><c:ptCount val='5'/><c:pt idx='0'><c:v>45292</c:v></c:pt>" &
+                            "<c:pt idx='2'><c:v>45293</c:v></c:pt><c:pt idx='3'><c:v>-1</c:v></c:pt>" &
+                            "<c:pt idx='4'><c:v>45301</c:v></c:pt></c:numLit>"
+                        chartFlags = "<c:dispBlanksAs val='zero'/>"
+                    End If
+                    dataSeries = Regex.Replace(dataSeries, "<c:cat>.*?</c:cat>", $"<c:cat>{dates}</c:cat>")
                     axes = "<c:dateAx><c:axId val='1'/><c:scaling/><c:axPos val='b'/><c:crossAx val='2'/><c:majorUnit val='1'/><c:majorTimeUnit val='days'/></c:dateAx>" &
                            "<c:valAx><c:axId val='2'/><c:scaling/><c:axPos val='l'/><c:crossAx val='1'/></c:valAx>"
                 Else
@@ -970,11 +1073,16 @@ Partial Public Class OpenXmlExcelOpsTest
         End Select
         Dim content = "<c:chartSpace xmlns:c='http://schemas.openxmlformats.org/drawingml/2006/chart' xmlns:a='http://schemas.openxmlformats.org/drawingml/2006/main'>" &
             chartStyle & "<c:chart>" & title &
-            $"<c:view3D><c:rotX val='20'/><c:rotY val='30'/></c:view3D><c:plotArea>{plotLayout}{primary}{secondary}{axes}</c:plotArea>{legend}</c:chart></c:chartSpace>"
+            $"<c:view3D><c:rotX val='20'/><c:rotY val='30'/></c:view3D><c:plotArea>{plotLayout}{primary}{secondary}{axes}</c:plotArea>{legend}{chartFlags}</c:chart></c:chartSpace>"
         Using input As New MemoryStream(Encoding.UTF8.GetBytes(content))
             chart.FeedData(input)
         End Using
     End Sub
+
+    Private Shared Function FixtureChartGroup(id As Integer, name As String, transform As String, children As String) As String
+        Return $"<xdr:grpSp><xdr:nvGrpSpPr><xdr:cNvPr id='{id}' name='{name}'/><xdr:cNvGrpSpPr/></xdr:nvGrpSpPr>" &
+            $"<xdr:grpSpPr><a:xfrm>{transform}</a:xfrm></xdr:grpSpPr>{children}</xdr:grpSp>"
+    End Function
 
     Private Shared Function FixtureSeries(name As String, index As Integer, values As Integer(), Optional withoutCache As Boolean = False) As String
         Dim seriesValues = If(withoutCache, "<c:numRef><c:f>Data!$A$1:$A$3</c:f></c:numRef>", NumericFixturePoints(values))

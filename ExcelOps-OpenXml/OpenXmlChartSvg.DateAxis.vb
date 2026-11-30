@@ -12,24 +12,26 @@ Namespace ExcelOps
 
         Private NotInheritable Class DateCategoryScale
             Private ReadOnly _axis As XElement
-            Private ReadOnly _dates As Double()
+            Private ReadOnly _dates As Double?()
             Private ReadOnly _minimum As Double
             Private ReadOnly _maximum As Double
             Private ReadOnly _date1904 As Boolean
             Friend ReadOnly Slot As Double
 
-            Friend Sub New(axis As XElement, categories As String(), count As Integer, date1904 As Boolean)
+            Friend Sub New(axis As XElement, categories As String(), count As Integer, date1904 As Boolean, allowGaps As Boolean)
                 _axis = axis
                 _date1904 = date1904
-                If categories Is Nothing OrElse categories.Length < count Then Throw New NotSupportedException("The date axis requires one saved Excel date per category.")
-                _dates = categories.Take(count).Select(Function(category)
-                                                           Dim dateValue = Number(category)
-                                                           If Not dateValue.HasValue OrElse dateValue.Value < 0 OrElse dateValue.Value > If(date1904, 2957003, 2958465) Then
-                                                               Throw New NotSupportedException("A date category is not a supported Excel date serial.")
-                                                           End If
-                                                           Return dateValue.Value
-                                                       End Function).ToArray()
-                Dim sorted = _dates.Distinct().OrderBy(Function(dateValue) dateValue).ToArray()
+                ReDim _dates(count - 1)
+                Dim maximumSerial = If(date1904, 2957003, 2958465)
+                For index = 0 To Math.Min(count, If(categories?.Length, 0)) - 1
+                    Dim serial = Number(categories(index))
+                    If serial.HasValue AndAlso serial.Value >= 0 AndAlso serial.Value <= maximumSerial Then _dates(index) = serial
+                Next
+                Dim validDates = _dates.Where(Function(serial) serial.HasValue).Select(Function(serial) serial.Value).ToArray()
+                If validDates.Length = 0 OrElse (Not allowGaps AndAlso validDates.Length < count) Then
+                    Throw New NotSupportedException("The date axis does not contain the required saved Excel date serials.")
+                End If
+                Dim sorted = validDates.Distinct().OrderBy(Function(dateValue) dateValue).ToArray()
                 Dim spacing = If(sorted.Length > 1, Enumerable.Range(1, sorted.Length - 1).
                                  Min(Function(index) sorted(index) - sorted(index - 1)), 1.0)
                 Dim scaling = Child(axis, "scaling")
@@ -41,8 +43,12 @@ Namespace ExcelOps
                 Slot = Math.Min(1, spacing / (_maximum - _minimum))
             End Sub
 
+            Friend Function HasDate(index As Integer) As Boolean
+                Return _dates(index).HasValue
+            End Function
+
             Friend Function Serial(index As Integer) As Double
-                Return _dates(index)
+                Return _dates(index).Value
             End Function
 
             Friend Function Ratio(dateValue As Double) As Double

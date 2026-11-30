@@ -54,12 +54,13 @@ Namespace ExcelOps
             _date1904 = date1904
             Dim dateAxis = chart.CategoryAxis(chart.Groups(0))
             If dateAxis?.Name = ChartNamespace + "dateAx" Then
-                _dateScale = New DateCategoryScale(dateAxis, chart.Categories.FirstOrDefault(), chart.Count, date1904)
+                _dateScale = New DateCategoryScale(dateAxis, chart.Categories.FirstOrDefault(), chart.Count, date1904,
+                                                  allowGaps:=Not chart.Groups(0).IsSpatial)
             End If
             _legend = Child(chart.Chart, "legend")
             _legendPosition = Value(_legend, "legendPos", "r")
             If Not IsCircular AndAlso Not IsNumeric AndAlso Not IsRadar Then
-                _cartesianBands = _chart.Groups.Select(Function(item) New CartesianGroup(item, _chart.Count)).ToArray()
+                _cartesianBands = _chart.Groups.Select(Function(item) New CartesianGroup(item, _chart.Count, _dateScale)).ToArray()
                 Dim group = _chart.Groups(0)
                 If group.IsSpatial Then
                     Dim axis = _chart.Axis(group, "valAx")
@@ -109,10 +110,11 @@ Namespace ExcelOps
                 DrawSplitPie()
             ElseIf IsCircular Then
                 DrawCircular()
+                If _chart.ScatterOverlay IsNot Nothing Then DrawNumeric(_chart.ScatterOverlay)
             ElseIf IsRadar Then
                 DrawRadar()
             ElseIf IsNumeric Then
-                DrawNumeric()
+                DrawNumeric(_chart.Groups(0))
             Else
                 DrawCartesian()
             End If
@@ -145,7 +147,7 @@ Namespace ExcelOps
             End If
             Dim outerPlot As New Bounds(left, top, right - left, bottom - top)
             If IsNumeric Then
-                Dim axes = NumericScales(_width, _height)
+                Dim axes = NumericScales(_chart.Groups(0), _width, _height)
                 ReserveValueAxisMargins(axes.XAxis, axes.XScale, True, left, right, top, bottom)
                 ReserveValueAxisMargins(axes.YAxis, axes.YScale, False, left, right, top, bottom)
             ElseIf Not IsCircular AndAlso Not IsRadar AndAlso Not _chart.Groups(0).IsSpatial Then
@@ -301,7 +303,9 @@ Namespace ExcelOps
         End Function
 
         Private Function Category(index As Integer, Optional level As Integer = 0) As String
-            If _dateScale IsNot Nothing AndAlso level = 0 Then Return FormatNumber(_dateScale.Serial(index), DateAxisFormat())
+            If _dateScale IsNot Nothing AndAlso level = 0 Then
+                Return If(_dateScale.HasDate(index), FormatNumber(_dateScale.Serial(index), DateAxisFormat()), String.Empty)
+            End If
             If level < _chart.Categories.Length AndAlso index < _chart.Categories(level).Length Then
                 Return If(_chart.Categories(level)(index), String.Empty)
             End If
