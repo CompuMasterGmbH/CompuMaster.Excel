@@ -22,7 +22,7 @@ var chartSheet = workbook.ExportChartSheet("Trend", rendering);
 File.WriteAllBytes("trend." + chartSheet.FileExtension, chartSheet.ToArray());
 ```
 
-`ExportWorksheetCharts` returns charts in drawing order. An empty result means the worksheet contains no charts. The existing `ExportChartImage` and `ExportChartSheetImage` methods retain their `System.Drawing.Image` signatures and behaviors.
+`ExportWorksheetCharts` returns charts in drawing order. The collection is empty when there are no charts to render, including worksheets where every chart anchor has collapsed to zero area. The existing `ExportChartImage` and `ExportChartSheetImage` methods retain their `System.Drawing.Image` signatures and behaviors.
 
 ## Backend and format
 
@@ -115,6 +115,8 @@ Saved data-label positions apply to Cartesian, scatter, bubble, pie and doughnut
 Picture markers use PNG, JPEG, GIF or WebP image parts embedded in the chart. Repeated markers share a single image inside the SVG. A linked, missing or unsupported picture uses a circular marker. The embedded PNG was checked in static SVG and raster output. In the Excel picture-marker reference, all six marker images were present. Their centroids differed by at most six pixels per axis after the trendline scale correction.
 
 Known gaps include Excel chart-style presets, mixed formatting within a label, shape-specific gradient contours, decorative pattern phase, Excel's automatic bubble radius and shaded bubble effects, best-fit label positioning, and chart drawing layers. Excel may choose a different automatic value-axis interval in other datasets. Save explicit minimum, maximum and major unit values when the scale must remain fixed. Exact visual equivalence with Excel has not been established.
+
+A drawing group containing several chart frames requires group transforms that the SVG renderer does not support. Ungroup the drawing in Excel to give each chart its own worksheet anchor. A chart sheet with an empty plot group also has no supported rendering. For example, a template can retain a chart sheet after all series have been removed. Add a series to the empty group before exporting the template.
 
 Classic two-dimensional charts render DrawingML linear, rectangular-path and circular gradients with per-stop colors and opacity. Shape paths use a fitted circular gradient. Discrete DrawingML patterns use vector tiles. The five tested patterns matched local Excel foreground coverage over an eight-pixel-square tile. In three rectangular gradient cases, the mean maximum RGB-channel difference across normalized bar samples was between 6 and 8 on a 255-point scale. The visible bar bounds still differed by up to seven pixels. [Microsoft gradient path types](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.pathgradientfill?view=openxml-3.0.1)
 
