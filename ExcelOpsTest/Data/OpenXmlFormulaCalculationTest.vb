@@ -145,6 +145,69 @@ Public Class OpenXmlFormulaCalculationTest
         End Using
     End Sub
 
+    <Test>
+    Public Sub ResolvesStructuredExcelTableReferencesToWorksheetRanges()
+        Const input As String = "Données"
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(tableSheetName:=input), Options())
+            Dim cases As (Address As String, Formula As String, Expected As Object)() = {
+                ("A1", "SUM(Equipe[Amount])", 30.0),
+                ("A2", "SUM(Equipe[[Amount]:[Tax]])", 33.0),
+                ("A3", "SUM(Equipe[Rate'#])", 14.0),
+                ("A4", "ROWS(Equipe[])", 2.0),
+                ("A5", "COLUMNS(Equipe)", 5.0),
+                ("A6", "INDEX(Equipe[#Headers],1,2)", "Amount"),
+                ("A7", "INDEX(Equipe[#Totals],1,2)", "#REF!"),
+                ("A8", "SUM(Equipe[#All])", 97.0),
+                ("A9", "SUM(Equipe[[#Headers], [#Data], [Amount]])", 30.0),
+                ("A10", "SUM(Equipe[Résumé])", 50.0),
+                ("A11", "Données!B3", 20.0),
+                ("B2", "Equipe[[#This Row],[Amount]]", 10.0),
+                ("B3", "Equipe[@[Amount]:[Tax]]", 20.0),
+                ("B4", "Equipe[@Amount]", "#VALUE!"),
+                ("C3", "VLOOKUP(""B"",Equipe[],MATCH(""Tax"",Equipe[#Headers],0),FALSE)", 2.0)
+            }
+            For Each item In cases
+                Dim cell As New ExcelCell(SheetName, item.Address, ExcelCell.ValueTypes.All)
+                workbook.WriteCellFormula(SheetName, cell.RowIndex, cell.ColumnIndex, item.Formula, False)
+            Next
+            workbook.WriteCellFormula(input, 1, 4, "SUM([Amount])", False)
+            workbook.WriteCellFormula(input, 2, 4, "[@Amount]", False)
+            workbook.RecalculateAll()
+            For Each item In cases
+                Assert.That(ReadResult(workbook, item.Address), [Is].EqualTo(item.Expected), item.Address)
+            Next
+            Assert.That(workbook.LookupCellValueAsObject(input, 1, 4, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(30.0))
+            Assert.That(workbook.LookupCellValueAsObject(input, 2, 4, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(20.0))
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub StructuredReferencesUseAnOpenLinkedTableAndItsTotals()
+        Const sourceName As String = "table-source.xlsx"
+        Dim session As New ExcelFormulaSession()
+        Dim sourceOptions = Options()
+        sourceOptions.FormulaSession = session
+        sourceOptions.FormulaWorkbookName = sourceName
+        Dim targetOptions = Options()
+        targetOptions.FormulaSession = session
+        targetOptions.FormulaWorkbookName = "table-target.xlsx"
+
+        Using target As New OpenXmlExcelDataOperations(CreateWorkbook(linkedTableSource:=sourceName), targetOptions)
+            target.WriteCellFormula(SheetName, 0, 0, "SUM([1]!Equipe[Amount])", False)
+            target.WriteCellFormula(SheetName, 0, 1, "INDEX([1]!Equipe[#Totals],1,2)", False)
+            target.WriteCellFormula(SheetName, 0, 2, "SUM([1]!Equipe[[#Data],[#Totals],[Amount]])", False)
+
+            Assert.That(Assert.Throws(Of FormulaComplexityNotSupportedException)(AddressOf target.RecalculateAll).Message,
+                        Does.Contain("External workbook [1] is unavailable"))
+            Using source As New OpenXmlExcelDataOperations(CreateWorkbook(tableSheetName:="Data", includeTableTotals:=True), sourceOptions)
+                target.RecalculateAll()
+                Assert.That(ReadResult(target, "A1"), [Is].EqualTo(30.0))
+                Assert.That(ReadResult(target, "B1"), [Is].EqualTo(30.0))
+                Assert.That(ReadResult(target, "C1"), [Is].EqualTo(60.0))
+            End Using
+        End Using
+    End Sub
+
     ' Compare the exact result with the reference Excel build, including whether the operation is at the outermost level.
     <TestCase("(1+7*2^-52)-1", 0.0)>
     <TestCase("(1+8*2^-52)-1", 1.7763568394002505E-15)>
@@ -387,7 +450,10 @@ Public Class OpenXmlFormulaCalculationTest
     End Function
 
     Private Shared Function CreateWorkbook(Optional arrayFormula As Boolean = False,
-                                           Optional transitionEvaluation As Boolean = False) As Byte()
+                                           Optional transitionEvaluation As Boolean = False,
+                                           Optional tableSheetName As String = Nothing,
+                                           Optional includeTableTotals As Boolean = False,
+                                           Optional linkedTableSource As String = Nothing) As Byte()
         Using stream As New MemoryStream()
             Using file = SpreadsheetDocument.Create(stream, SpreadsheetDocumentType.Workbook)
                 Dim part = file.AddWorkbookPart()
@@ -395,7 +461,7 @@ Public Class OpenXmlFormulaCalculationTest
                 Dim input = part.AddNewPart(Of WorksheetPart)()
                 part.Workbook = New Workbook(New Sheets(
                     New Sheet With {.Name = SheetName, .SheetId = 1UI, .Id = part.GetIdOfPart(grid)},
-                    New Sheet With {.Name = "Input's data", .SheetId = 2UI, .Id = part.GetIdOfPart(input)}))
+                    New Sheet With {.Name = If(tableSheetName, "Input's data"), .SheetId = 2UI, .Id = part.GetIdOfPart(input)}))
                 Dim formula As New CellFormula("1+2")
                 If arrayFormula Then
                     formula.FormulaType = CellFormulaValues.Array
@@ -408,9 +474,53 @@ Public Class OpenXmlFormulaCalculationTest
                     New Row(New Cell With {.CellReference = "A2", .CellFormula = New CellFormula("A1*2")}) With {.RowIndex = 2UI},
                     New Row(New Cell With {.CellReference = "A3", .DataType = CellValues.Boolean, .CellValue = New CellValue("1")}) With {.RowIndex = 3UI}))
                 If transitionEvaluation Then input.Worksheet.SheetProperties = New SheetProperties With {.TransitionEvaluation = True}
+                If tableSheetName IsNot Nothing Then PopulateFormulaTable(input, includeTableTotals)
+                If linkedTableSource IsNot Nothing Then
+                    Dim link = part.AddNewPart(Of ExternalWorkbookPart)()
+                    Dim relationship = link.AddExternalRelationship(
+                        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLinkPath",
+                        New Uri(linkedTableSource, UriKind.Relative))
+                    link.ExternalLink = New ExternalLink(New ExternalBook(New SheetNames(New SheetName With {.Val = "Data"})) With {.Id = relationship.Id})
+                    part.Workbook.ExternalReferences = New ExternalReferences(New ExternalReference With {.Id = part.GetIdOfPart(link)})
+                End If
             End Using
             Return stream.ToArray()
         End Using
     End Function
+
+    Private Shared Sub PopulateFormulaTable(sheet As WorksheetPart, includeTotals As Boolean)
+        Dim names = {"Item", "Amount", "Tax", "Rate#", "Résumé"}
+        Dim headers = names.Select(Function(name, index) New Cell With {
+            .CellReference = ExcelCell.LocalCellAddress(0, index),
+            .DataType = CellValues.InlineString, .InlineString = New InlineString(New Text(name))
+        })
+        Dim rows As New SheetData(New Row(headers) With {.RowIndex = 1UI})
+        For index = 0 To 1
+            Dim cells As New List(Of Cell) From {
+                New Cell With {.CellReference = ExcelCell.LocalCellAddress(index + 1, 0),
+                    .DataType = CellValues.InlineString, .InlineString = New InlineString(New Text(If(index = 0, "A", "B")))}
+            }
+            Dim numbers = {If(index = 0, 10, 20), index + 1, 6 + index * 2, 0}
+            For column = 0 To numbers.Length - 1
+                cells.Add(New Cell With {.CellReference = ExcelCell.LocalCellAddress(index + 1, column + 1),
+                    .CellValue = New CellValue(numbers(column).ToString(CultureInfo.InvariantCulture))})
+            Next
+            rows.Append(New Row(cells) With {.RowIndex = CUInt(index + 2)})
+        Next
+        If includeTotals Then
+            rows.Append(New Row(New Cell With {.CellReference = "B4",
+                .CellFormula = New CellFormula("SUM([Amount])")}) With {.RowIndex = 4UI})
+        End If
+        Dim tablePart = sheet.AddNewPart(Of TableDefinitionPart)()
+        Dim columns As New TableColumns(names.Select(Function(name, index) New TableColumn With {
+            .Id = CUInt(index + 1), .Name = name
+        })) With {.Count = CUInt(names.Length)}
+        tablePart.Table = New Table(columns) With {
+            .Id = 1UI, .Name = "Equipe", .DisplayName = "Equipe", .Reference = If(includeTotals, "A1:E4", "A1:E3"),
+            .TotalsRowCount = If(includeTotals, 1UI, 0UI)
+        }
+        sheet.Worksheet = New Worksheet(rows,
+            New TableParts(New TablePart With {.Id = sheet.GetIdOfPart(tablePart)}) With {.Count = 1UI})
+    End Sub
 
 End Class

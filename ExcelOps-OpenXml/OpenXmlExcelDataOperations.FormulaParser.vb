@@ -11,7 +11,7 @@ Namespace ExcelOps
 
         Private NotInheritable Class FormulaParser
             Private Shared ReadOnly TokenPattern As New Regex(
-                "\G\s*(""(?:[^""]|"""")*""|'(?:[^']|'')*'|#REF!(?:\$?[A-Z]{1,3}(?:\$?[1-9][0-9]{0,6})?|\$?[1-9][0-9]{0,6})(?![A-Z0-9_.$])|#(?:NULL!|DIV/0!|VALUE!|REF!|NAME\?|NUM!|N/A|GETTING_DATA|SPILL!|CALC!)(?![A-Z0-9_.$])|#[A-Z0-9/?!._]+|(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?|\[[0-9]+\][A-Z_][A-Z0-9_.$]*|\$[1-9][0-9]{0,6}|\$?[A-Z_][A-Z0-9_.$]*|<=|>=|<>|[=<>+\-*/^&%(),:!{};@])",
+                "\G\s*(""(?:[^""]|"""")*""|'(?:[^']|'')*'|#REF!(?:\$?[A-Z]{1,3}(?:\$?[1-9][0-9]{0,6})?|\$?[1-9][0-9]{0,6})(?![A-Z0-9_.$])|#(?:NULL!|DIV/0!|VALUE!|REF!|NAME\?|NUM!|N/A|GETTING_DATA|SPILL!|CALC!)(?![A-Z0-9_.$])|#[A-Z0-9/?!._]+|(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[Ee][+-]?[0-9]+)?|\[[0-9]+\](?:[\p{L}_][\p{L}\p{M}0-9_.$]*|(?=!))|\$[1-9][0-9]{0,6}|\$?[\p{L}_][\p{L}\p{M}0-9_.$]*|<=|>=|<>|[=<>+\-*/^&%(),:!{};@])",
                 RegexOptions.IgnoreCase Or RegexOptions.CultureInvariant)
             Private Shared ReadOnly CellAddressPattern As New Regex("^\$?[A-Z]{1,3}\$?[1-9][0-9]{0,6}$",
                 RegexOptions.IgnoreCase Or RegexOptions.CultureInvariant)
@@ -40,7 +40,16 @@ Namespace ExcelOps
                 Dim offset = 0
                 While offset < formula.Length
                     Dim token = TokenPattern.Match(formula, offset)
-                    If Not token.Success Then Throw New NotSupportedException("Unsupported formula syntax at character " & (offset + 1).ToString(CultureInfo.InvariantCulture) & ".")
+                    If Not token.Success Then
+                        Dim start = SkipWhitespace(formula, offset)
+                        If start >= formula.Length OrElse formula(start) <> "["c Then
+                            Throw New NotSupportedException("Unsupported formula syntax at character " & (start + 1).ToString(CultureInfo.InvariantCulture) & ".")
+                        End If
+                        offset = ReadTableSelector(formula, start)
+                        _tokens.Add(formula.Substring(start, offset - start))
+                        _tokenStarts?.Add(start)
+                        Continue While
+                    End If
                     _tokens.Add(token.Groups(1).Value)
                     If _storagePrefixes IsNot Nothing Then _tokenStarts.Add(token.Groups(1).Index)
 
@@ -176,11 +185,13 @@ Namespace ExcelOps
                         workbookIndex = index
                         sheetName = sheetName.Substring(close + 1)
                     End If
-                    If sheetName.Length = 0 OrElse sheetName.IndexOfAny(UnsupportedSheetCharacters) >= 0 Then
+                    If (sheetName.Length = 0 AndAlso Not workbookIndex.HasValue) OrElse sheetName.IndexOfAny(UnsupportedSheetCharacters) >= 0 Then
                         Throw New NotSupportedException("Unsupported worksheet name or 3-D reference.")
                     End If
-                    Return ParseReferenceOrName(sheetName, Consume(), workbookIndex)
+                    Return ParseReferenceOrName(If(sheetName.Length = 0, Nothing, sheetName), Consume(), workbookIndex)
                 End If
+                If token(0) = "["c Then Return ParseTableReference(Nothing, token, Nothing, Nothing)
+                If IsTableSelector(Current) Then Return ParseTableReference(token, Consume(), Nothing, Nothing)
                 If Match("(") Then
                     If token.Equals("LET", StringComparison.OrdinalIgnoreCase) OrElse
                         token.Equals("_xlfn.LET", StringComparison.OrdinalIgnoreCase) Then Return ParseLet()
@@ -306,11 +317,25 @@ Namespace ExcelOps
 
             Private Function ParseReferenceOrName(sheetName As String, token As String, workbookIndex As Integer?) As FormulaExpression
                 If IsBrokenReference(token) Then Return BrokenReferenceExpression()
+                If IsTableSelector(Current) Then Return ParseTableReference(token, Consume(), sheetName, workbookIndex)
+                If workbookIndex.HasValue AndAlso sheetName Is Nothing Then
+                    Throw New NotSupportedException("External defined names are outside the supported calculation scope.")
+                End If
                 If CellAddressPattern.IsMatch(token) Then Return ParseReference(sheetName, token, workbookIndex)
                 Dim wholeAxis = TryParseWholeAxis(sheetName, token, workbookIndex)
                 If wholeAxis IsNot Nothing Then Return wholeAxis
                 If workbookIndex.HasValue Then Throw New NotSupportedException("External defined names are outside the supported calculation scope.")
                 Return Function(calculation, formulaCell) calculation.EvaluateDefinedName(token, sheetName, formulaCell)
+            End Function
+
+            Private Shared Function IsTableSelector(token As String) As Boolean
+                Return token IsNot Nothing AndAlso token(0) = "["c AndAlso token(token.Length - 1) = "]"c
+            End Function
+
+            Private Shared Function ParseTableReference(name As String, selector As String, sheetName As String,
+                                                         workbookIndex As Integer?) As FormulaExpression
+                Dim reference = StructuredTableReference.Parse(selector)
+                Return Function(calculation, formulaCell) calculation.EvaluateStructuredReference(name, reference, sheetName, formulaCell, workbookIndex)
             End Function
 
             Private Function TryParseWholeAxis(sheetName As String, first As String, workbookIndex As Integer?) As FormulaExpression

@@ -34,7 +34,7 @@ Namespace ExcelOps
                 Dim sheetIndex = DefinedNameSheetIndex(lookupSheet)
                 If sheetIndex < 0 Then Return New FormulaError("#REF!")
                 Dim definition = FindDefinedName(name, sheetIndex)
-                If definition Is Nothing Then Return New FormulaError("#NAME?")
+                If definition Is Nothing Then Return EvaluateStructuredReference(name, New StructuredTableReference(), sheetName, formulaCell)
                 Dim context = If(sheetName Is Nothing, formulaCell,
                     New ExcelCell(lookupSheet, formulaCell.RowIndex, formulaCell.ColumnIndex, ExcelCell.ValueTypes.All))
                 Return EvaluateDefinedNameValue(definition, context)

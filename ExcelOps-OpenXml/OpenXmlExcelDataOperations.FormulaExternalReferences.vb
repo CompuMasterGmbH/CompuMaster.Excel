@@ -31,7 +31,10 @@ Namespace ExcelOps
             Private Function ResolveReference(area As FormulaArea, Optional allowOffline As Boolean = False) As FormulaCalculation
                 If area.SourceWorkbook IsNot Nothing Then Return ForWorkbook(area.SourceWorkbook)
                 If Not area.WorkbookIndex.HasValue Then Return Me
-                Dim index = area.WorkbookIndex.Value
+                Return ResolveExternalWorkbook(area.WorkbookIndex.Value, allowOffline)
+            End Function
+
+            Private Function ResolveExternalWorkbook(index As Integer, allowOffline As Boolean) As FormulaCalculation
                 Dim source As FormulaCalculation = Nothing
                 If _externalWorkbooks.TryGetValue(index, source) Then Return source
 
