@@ -60,6 +60,7 @@
     <ProjectReference Include="..\ExcelOps-Tools-MsAndEpplusFreeFixCalcsEdition\ExcelOps-Tools-MsAndEpplusFreeFixCalcsEdition.vbproj" />
     <ProjectReference Include="..\ExcelOps\ExcelOps.vbproj" />
     <ProjectReference Include="..\ExcelOps-OpenXml\ExcelOps-OpenXml.vbproj" />
+    <ProjectReference Include="..\ExcelOps-OpenXml-Raster\ExcelOps-OpenXml-Raster.csproj" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' == 'net48'">

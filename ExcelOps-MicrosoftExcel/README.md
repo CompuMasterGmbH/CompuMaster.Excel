@@ -30,6 +30,17 @@ The page arguments are zero-based. Omit both arguments to include all printed pa
 
 ### Export Charts
 
+The encoded API uses Excel's installed native graphics filters. It exports PNG by default and also accepts JPEG and GIF. The output includes the image bytes, MIME type, file extension and chart name. Chart sheets can be exported or embedded in HTML. Worksheet HTML export is unavailable in this engine.
+
+```csharp
+var image = workbook.ExportChartSheet("Sales Chart", new ChartExportOptions
+{
+    Backend = ChartRenderBackend.NativeExcel,
+    Format = "jpeg"
+});
+File.WriteAllBytes("sales." + image.FileExtension, image.ToArray());
+```
+
 On Windows, `ExportChartSheetImage` renders a chart sheet through Excel's native PNG filter. `ExportChartImage` renders every chart embedded on a worksheet in Excel's chart object order. The returned images are independent of the workbook and the export's temporary files. Dispose them after use.
 
 ```C#

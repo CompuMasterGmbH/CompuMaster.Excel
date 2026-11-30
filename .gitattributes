@@ -2,6 +2,7 @@
 
 *.bmp binary
 *.gif binary
+*.gz binary
 *.ico binary
 *.jpg binary
 *.jpeg binary

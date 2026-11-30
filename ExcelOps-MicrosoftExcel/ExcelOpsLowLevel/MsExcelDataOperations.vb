@@ -1285,7 +1285,9 @@ Namespace Global.CompuMaster.Excel.ExcelOps
 
         ''' <inheritdoc/>
         Public Overrides Function SelectedSheetName() As String
-            Return CType(Me.Workbook.ActiveSheet, MsExcel.Worksheet).Name
+            Dim activeSheet As Object = Me.Workbook.ActiveSheet
+            Dim chart = TryCast(activeSheet, MsExcel.Chart)
+            Return If(chart Is Nothing, DirectCast(activeSheet, MsExcel.Worksheet).Name, chart.Name)
         End Function
 
         ''' <inheritdoc/>
@@ -1327,11 +1329,10 @@ Namespace Global.CompuMaster.Excel.ExcelOps
         ''' <inheritdoc/>
         Public Overrides Function IsHiddenSheet(sheetName As String) As Boolean
             If sheetName = Nothing Then Throw New ArgumentNullException(NameOf(sheetName))
-            Return Me.IsHiddenSheet(CType(Me.Workbook.Worksheets(sheetName), MsExcel.Worksheet))
-        End Function
-
-        Private Overloads Function IsHiddenSheet(sheet As MsExcel.Worksheet) As Boolean
-            Return sheet.Visible <> MsExcel.XlSheetVisibility.xlSheetVisible
+            Dim sheet As Object = Me.Workbook.Sheets.Item(sheetName)
+            Dim chart = TryCast(sheet, MsExcel.Chart)
+            Dim visibility = If(chart Is Nothing, DirectCast(sheet, MsExcel.Worksheet).Visible, chart.Visible)
+            Return visibility <> MsExcel.XlSheetVisibility.xlSheetVisible
         End Function
 
         ''' <inheritdoc/>
@@ -1640,26 +1641,13 @@ Namespace Global.CompuMaster.Excel.ExcelOps
         ''' <inheritdoc/>
         ''' <remarks>Uses the native Excel PNG filter. Dispose the returned image when it is no longer needed.</remarks>
         Public Overrides Function ExportChartSheetImage(chartSheetName As String) As System.Drawing.Image
-            Dim chart As MsExcel.Chart
-            Try
-                chart = DirectCast(Me.Workbook.Charts.Item(chartSheetName), MsExcel.Chart)
-            Catch ex As System.Runtime.InteropServices.COMException When ex.HResult = &H8002000B
-                Throw New ArgumentException("Chart sheet not found: " & chartSheetName, NameOf(chartSheetName), ex)
-            End Try
-            Return ExportNativeChartImage(chart)
+            Return ExportNativeChartImage(GetNativeChartSheet(chartSheetName))
         End Function
 
         ''' <inheritdoc/>
         ''' <remarks>Uses the native Excel PNG filter. Dispose each returned image when it is no longer needed.</remarks>
         Public Overrides Function ExportChartImage(workSheetName As String) As System.Drawing.Image()
-            Dim worksheet As MsExcel.Worksheet
-            Try
-                worksheet = DirectCast(Me.Workbook.Worksheets.Item(workSheetName), MsExcel.Worksheet)
-            Catch ex As System.Runtime.InteropServices.COMException When ex.HResult = &H8002000B
-                Throw New ArgumentException("Worksheet not found: " & workSheetName, NameOf(workSheetName), ex)
-            End Try
-
-            Dim chartObjects = DirectCast(worksheet.ChartObjects(), MsExcel.ChartObjects)
+            Dim chartObjects = GetNativeChartObjects(workSheetName)
             Dim images As New List(Of System.Drawing.Image)(chartObjects.Count)
             Try
                 For index = 1 To chartObjects.Count
@@ -1675,17 +1663,85 @@ Namespace Global.CompuMaster.Excel.ExcelOps
             End Try
         End Function
 
-        Private Shared Function ExportNativeChartImage(chart As MsExcel.Chart) As System.Drawing.Image
-            Dim exportPath = Path.Combine(Path.GetTempPath(), "CompuMasterExcelChart-" & Guid.NewGuid().ToString("N") & ".png")
+        ''' <inheritdoc/>
+        ''' <remarks>Uses the native Excel image filter and preserves chart object order.</remarks>
+        Public Overrides Function ExportWorksheetCharts(worksheetName As String, Optional options As ChartExportOptions = Nothing) As IReadOnlyList(Of RenderedChart)
+            Dim format = GetNativeChartFormat(options)
+            Dim chartObjects = GetNativeChartObjects(worksheetName)
+            Dim images As New List(Of RenderedChart)(chartObjects.Count)
+            For index = 1 To chartObjects.Count
+                Dim chartObject = DirectCast(chartObjects.Item(index), MsExcel.ChartObject)
+                images.Add(New RenderedChart(ExportNativeChartBytes(chartObject.Chart, format.Filter, format.Extension),
+                                             format.MediaType, format.Extension, chartObject.Name))
+            Next
+            Return images.ToArray()
+        End Function
+
+        ''' <inheritdoc/>
+        ''' <remarks>Uses the native Excel image filter without decoding or re-encoding its output.</remarks>
+        Public Overrides Function ExportChartSheet(chartSheetName As String, Optional options As ChartExportOptions = Nothing) As RenderedChart
+            Dim format = GetNativeChartFormat(options)
+            Dim chart = GetNativeChartSheet(chartSheetName)
+            Return New RenderedChart(ExportNativeChartBytes(chart, format.Filter, format.Extension), format.MediaType, format.Extension, chartSheetName)
+        End Function
+
+        Private Function GetNativeChartSheet(chartSheetName As String) As MsExcel.Chart
             Try
-                If Not chart.Export(exportPath, "PNG", Interactive:=False) Then
-                    Throw New IOException("Microsoft Excel could not export the chart with its PNG filter.")
-                End If
-                Using stream As New MemoryStream(File.ReadAllBytes(exportPath))
-                    Using image = System.Drawing.Image.FromStream(stream, useEmbeddedColorManagement:=False, validateImageData:=True)
-                        Return New System.Drawing.Bitmap(image)
-                    End Using
+                Return DirectCast(Me.Workbook.Charts.Item(chartSheetName), MsExcel.Chart)
+            Catch ex As System.Runtime.InteropServices.COMException When ex.HResult = &H8002000B
+                Throw New ArgumentException("Chart sheet not found: " & chartSheetName, NameOf(chartSheetName), ex)
+            End Try
+        End Function
+
+        Private Function GetNativeChartObjects(workSheetName As String) As MsExcel.ChartObjects
+            Dim worksheet As MsExcel.Worksheet
+            Try
+                worksheet = DirectCast(Me.Workbook.Worksheets.Item(workSheetName), MsExcel.Worksheet)
+            Catch ex As System.Runtime.InteropServices.COMException When ex.HResult = &H8002000B
+                Throw New ArgumentException("Worksheet not found: " & workSheetName, NameOf(workSheetName), ex)
+            End Try
+            Return DirectCast(worksheet.ChartObjects(), MsExcel.ChartObjects)
+        End Function
+
+        Private Shared Function GetNativeChartFormat(options As ChartExportOptions) As (Filter As String, Extension As String, MediaType As String)
+            If options IsNot Nothing AndAlso options.Backend <> ChartRenderBackend.EngineDefault AndAlso options.Backend <> ChartRenderBackend.NativeExcel Then
+                Throw New NotSupportedException($"The Microsoft Excel engine cannot use chart backend '{options.Backend}'.")
+            End If
+            If options?.RasterEncoder IsNot Nothing OrElse options?.MapRegionSource IsNot Nothing Then
+                Throw New NotSupportedException("The native Excel renderer uses its installed filters and map data.")
+            End If
+            If If(options?.UseCurrentWorksheetValues, False) Then
+                Throw New NotSupportedException("The native Excel renderer controls how it reads chart data. Recalculate the workbook before exporting.")
+            End If
+            Dim format = If(options?.Format?.Trim(), "png").ToLowerInvariant()
+            If format.StartsWith(".", StringComparison.Ordinal) Then format = format.Substring(1)
+            Select Case format
+                Case "png"
+                    Return ("PNG", "png", "image/png")
+                Case "jpg", "jpeg"
+                    Return ("JPG", "jpg", "image/jpeg")
+                Case "gif"
+                    Return ("GIF", "gif", "image/gif")
+                Case Else
+                    Throw New NotSupportedException($"The native Excel renderer does not support format '{options.Format}'.")
+            End Select
+        End Function
+
+        Private Shared Function ExportNativeChartImage(chart As MsExcel.Chart) As System.Drawing.Image
+            Using stream As New MemoryStream(ExportNativeChartBytes(chart, "PNG", "png"))
+                Using image = System.Drawing.Image.FromStream(stream, useEmbeddedColorManagement:=False, validateImageData:=True)
+                    Return New System.Drawing.Bitmap(image)
                 End Using
+            End Using
+        End Function
+
+        Private Shared Function ExportNativeChartBytes(chart As MsExcel.Chart, filter As String, extension As String) As Byte()
+            Dim exportPath = Path.Combine(Path.GetTempPath(), "CompuMasterExcelChart-" & Guid.NewGuid().ToString("N") & "." & extension)
+            Try
+                If Not chart.Export(exportPath, filter, Interactive:=False) Then
+                    Throw New IOException($"Microsoft Excel could not export the chart with its {filter} filter.")
+                End If
+                Return File.ReadAllBytes(exportPath)
             Finally
                 File.Delete(exportPath)
             End Try

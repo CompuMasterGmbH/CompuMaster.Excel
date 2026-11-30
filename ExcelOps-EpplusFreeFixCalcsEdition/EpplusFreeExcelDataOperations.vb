@@ -200,10 +200,11 @@ Namespace ExcelOps
         ''' <summary>
         ''' Resets the calculated cell value from a cell with formula to force MS Excel calculation engine to recalculate the cell value.
         ''' </summary>
+        ''' <remarks>Subsequent saves also drop caches for linked chart data and saved chart previews.</remarks>
         Public Sub ResetCellValueFromFormulaCellInWholeWorkbook()
-            Dim AllSheetNames As List(Of String) = Me.SheetNames
-            For Each SheetName As String In AllSheetNames
-                Me.ResetCellValueFromFormulaCell(SheetName)
+            _discardSavedChartCaches = True
+            For Each worksheet In Workbook.Worksheets
+                If Not TypeOf worksheet Is ExcelChartsheet Then ResetCellValueFromFormulaCell(worksheet.Name)
             Next
         End Sub
 
