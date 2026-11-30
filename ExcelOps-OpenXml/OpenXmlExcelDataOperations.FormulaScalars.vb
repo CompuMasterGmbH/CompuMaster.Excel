@@ -86,7 +86,16 @@ Namespace ExcelOps
                     Case "ROUNDUP" : scaled = Math.Sign(scaled) * Math.Ceiling(Math.Abs(scaled))
                     Case Else : scaled = Math.Truncate(scaled)
                 End Select
-                Return FiniteNumber(scaled * scale)
+                ' Dividing by the positive power of ten avoids a second rounding from a fractional scale.
+                Dim rounded = If(decimals > 0.0, scaled / Math.Pow(10.0, decimals), scaled * scale)
+                If Math.Abs(scaled) >= 1.0E15 Then
+                    Dim normalized As Double
+                    If Double.TryParse(rounded.ToString("G15", CultureInfo.InvariantCulture), NumberStyles.Float,
+                                       CultureInfo.InvariantCulture, normalized) AndAlso Not Double.IsInfinity(normalized) Then
+                        rounded = normalized
+                    End If
+                End If
+                Return FiniteNumber(rounded)
             End Function
 
             Private Function EvaluateTextFunction(name As String, arguments As IReadOnlyList(Of FormulaExpression),

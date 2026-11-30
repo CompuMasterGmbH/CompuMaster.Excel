@@ -22,6 +22,9 @@
                 If arguments.Count < 2 OrElse arguments.Count > If(isRank, 3, 2) Then Return New FormulaError("#VALUE!")
                 Dim data = EvaluateExpression(arguments(If(isRank, 1, 0)), formulaCell)
                 If isRank AndAlso Not TypeOf data Is FormulaArea Then Return New FormulaError("#VALUE!")
+                If TypeOf data Is String AndAlso (name = "LARGE" OrElse name = "SMALL") Then
+                    data = NumberValue(data, coerceDateText:=True)
+                End If
                 Dim dataError = AddStatisticValues(data, values)
                 If dataError IsNot Nothing Then Return dataError
                 values.Sort()

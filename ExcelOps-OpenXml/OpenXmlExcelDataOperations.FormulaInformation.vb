@@ -21,6 +21,9 @@ Namespace ExcelOps
                     Select Case name
                         Case "ISEVEN", "ISODD"
                             Return New FormulaError("#VALUE!")
+                        Case "ISNONTEXT"
+                            If Not _run.ArrayEvaluation Then Return InformationValue(name, ImplicitIntersection(area, formulaCell))
+                            matrix = AsMatrix(area)
                         Case "N", "T"
                             Dim first = ReadReferencedFormulaCell(area)
                             Return InformationValue(name, first)

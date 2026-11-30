@@ -110,6 +110,12 @@ Date and time text in arithmetic follows the formula evaluation culture and work
 
 The range operator accepts reference-returning expressions such as `=SUM(A1:INDEX(A1:A10,5))` and repeated worksheet qualifiers such as `=SUM(Data!A1:Data!B2)`. Endpoints on different worksheets return `#VALUE!`. [Excel reference operators](https://support.microsoft.com/en-us/excel/using-calculation-operators-in-excel-formulas)
 
+Whole powers use repeated squaring in worksheet formulas, as in the reference Excel build. For example, `=1.06^6` returns the binary value represented by `1.4185191122560006`. Rounding a decimal result such as `=ROUND(125.26,1)` returns the binary value nearest to `125.3`. [Excel ROUND](https://support.microsoft.com/en-us/excel/functions/round-function)
+
+For positive bases, fractional powers use the natural logarithm and exponential. Small exponential arguments are evaluated with extra intermediate precision to reduce rounding differences in formulas that depend on the result. For example, an `EXP` result can affect a later subtraction of nearly equal values. [Excel EXP](https://support.microsoft.com/en-us/excel/functions/exp-function)
+
+In legacy scalar formulas, a reference passed to a scalar argument uses the cell in the formula's row or column. For example, `=COMBIN(B1:B2,2)` in row 2 uses `B2`. Array formulas still evaluate the supplied range element by element. [Excel implicit intersection](https://support.microsoft.com/en-us/excel/implicit-intersection-operator)
+
 A numeric date with a month and four-digit year, such as `=DATEVALUE("02/2025")`, refers to the first day of that month. A negative base accepts an exponent that is the reciprocal of an odd integer. For example, `=POWER(-32,1/5)` returns `-2` and `=POWER(-32,2/5)` returns `#NUM!`.
 
 With precision as displayed enabled, a formula result of `0.00465` formatted as `0.00%` becomes `0.0047` before dependent formulas use it. With full precision enabled, dependent formulas receive the unrounded result.
@@ -121,6 +127,10 @@ Arithmetic also recognizes grouped numbers, currency symbols and single percent 
 The workbook option **Set precision as displayed** applies to supported number, currency, percentage and scientific formats. A formula returning `2.9892` in a cell with the format `0.00` supplies `2.99` to dependent formulas. Date and time serials retain full precision. Fraction formats and display-width effects are outside this calculation behavior. Open XML uses formatted precision when it reads numeric inputs during calculation. Recalculating a workbook preserves existing input cells in the file. [Excel calculation precision](https://support.microsoft.com/en-us/excel/change-formula-recalculation-iteration-or-precision-in-excel)
 
 A workbook-scoped defined name with an explicit current-workbook qualifier, such as `[0]!TaxRate` in the XLSX formula, resolves in the current workbook. [Excel defined-name storage](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oe376/a469e5f5-a102-49bd-9642-8a8e8aaf1623)
+
+### Iterative financial functions
+
+`RATE`, `YIELD` and `ODDFYIELD` can differ from desktop Excel in the last decimal places. The starting estimate and the stopping point in the iteration can affect the returned rate. For example, Open XML solves the coupon price equation by narrowing a bracket. Excel documents a Newton iteration for `YIELD` with more than one coupon period. If a report requires rates rounded to eight decimal places, apply that precision at the reporting boundary, for example `=ROUND(YIELD(DATE(2027,2,1),DATE(2042,1,1),0.055,123.45,100,1,3),8)`. [Excel RATE](https://support.microsoft.com/en-us/excel/functions/rate-function), [Excel YIELD](https://support.microsoft.com/en-us/excel/functions/yield-function), [Excel ODDFYIELD](https://support.microsoft.com/en-us/excel/functions/oddfyield-function)
 
 ### External workbook calculation policies
 

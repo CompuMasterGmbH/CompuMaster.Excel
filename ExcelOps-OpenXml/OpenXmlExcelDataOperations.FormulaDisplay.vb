@@ -13,6 +13,10 @@ Namespace ExcelOps
                 RegexOptions.IgnoreCase Or RegexOptions.CultureInvariant)
             Private Shared ReadOnly TextFormatTokens As New Regex(
                 """(?:[^""]|"""")*""|\\.|[_*].|\[[^\]]*\]|.", RegexOptions.Singleline Or RegexOptions.CultureInvariant)
+            Private Shared ReadOnly EnglishOnlyFormatColor As New Regex(
+                "\A\[(?:BLACK|BLUE|CYAN|GREEN|RED|WHITE|YELLOW|COLOR[0-9]+)\]\z", RegexOptions.IgnoreCase Or RegexOptions.CultureInvariant)
+            Private Shared ReadOnly GermanIndexedFormatColor As New Regex(
+                "\A\[FARBE(?<index>[0-9]+)\]\z", RegexOptions.IgnoreCase Or RegexOptions.CultureInvariant)
             Private Shared ReadOnly GermanFormatColors As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase) From {
                 {"[Schwarz]", "[Black]"}, {"[Blau]", "[Blue]"}, {"[Zyan]", "[Cyan]"},
                 {"[Grün]", "[Green]"}, {"[Magenta]", "[Magenta]"}, {"[Rot]", "[Red]"},
@@ -55,7 +59,8 @@ Namespace ExcelOps
                             inputs(1) = Function(calculation, cell) 2.0
                             arguments = inputs
                         End If
-                        Return BroadcastReferenceArguments(arguments, formulaCell, Function(values) FixedWorksheetText(name, values))
+                        Return BroadcastReferenceArguments(arguments, formulaCell,
+                            Function(values) FixedWorksheetText(name, values), intersectReferences:=True)
                 End Select
             End Function
 
@@ -106,7 +111,7 @@ Namespace ExcelOps
             End Function
 
             Private Function FixedWorksheetText(name As String, arguments As Object()) As Object
-                Dim number = NumberValue(arguments(0))
+                Dim number = NumberValue(arguments(0), coerceDateText:=True)
                 If TypeOf number Is FormulaError Then Return number
                 Dim decimals = NumberValue(If(arguments.Length >= 2, arguments(1), 2.0))
                 If TypeOf decimals Is FormulaError Then Return decimals
@@ -156,6 +161,10 @@ Namespace ExcelOps
                 If TypeOf value Is String Then
                     Dim parsed = NumberValue(value, coerceDateText:=True)
                     If TypeOf parsed Is Double Then value = parsed
+                End If
+                If pattern.Length = 0 Then
+                    If TypeOf value Is Double Then Return If(DirectCast(value, Double) < 0.0, "-", String.Empty)
+                    Return WorksheetValueText(value, strict:=False)
                 End If
                 If german AndAlso Not pattern.Equals("General", StringComparison.OrdinalIgnoreCase) Then
                     Dim serial = If(TypeOf value Is Double, DirectCast(value, Double), 0.0)
@@ -244,6 +253,7 @@ Namespace ExcelOps
             Private Shared Function InvariantGermanNumberFormat(format As String, serial As Double, ByRef usesImplicitInteger As Boolean) As String
                 Dim matches = NumberFormatTokens.Matches(format).Cast(Of Match)().ToArray()
                 Dim tokens = matches.Select(Function(part) part.Value).ToArray()
+                If tokens.Any(Function(token) EnglishOnlyFormatColor.IsMatch(token)) Then Return Nothing
                 Dim localizedDate = tokens.Any(Function(part) IsFormatLetter(part, "t"c) OrElse IsFormatLetter(part, "j"c) OrElse IsGermanWeekdayFormat(part))
                 Dim foreignDate = tokens.Any(Function(part) IsFormatLetter(part, "d"c) OrElse IsFormatLetter(part, "y"c))
                 Dim germanMinutes = tokens.Any(Function(part) part.All(Function(character) character = "m"c))
@@ -260,14 +270,24 @@ Namespace ExcelOps
                     tokens.Skip(decimalPoint + 1).Any(Function(part) IsFormatLetter(part, "m"c) OrElse IsFormatLetter(part, "t"c) OrElse
                         IsFormatLetter(part, "j"c) OrElse IsFormatLetter(part, "h"c) OrElse IsFormatLetter(part, "s"c)) Then Return Nothing
 
+                Dim inDecimalPart = False
                 Dim converted = NumberFormatTokens.Replace(format,
                     Function(token)
                         Dim code = token.Value
-                        If code = "." Then Return If(localizedDate OrElse foreignDate, """.""", ",")
+                        If code = ";" Then inDecimalPart = False
+                        If code = "." Then
+                            If localizedDate OrElse foreignDate Then Return """."""
+                            Return If(inDecimalPart, String.Empty, ",")
+                        End If
                         If literalDatePunctuation AndAlso (code = "," OrElse code = "/") Then
                             Return If(token.Index = firstComma, "#", "") & """" & code & """"
                         End If
-                        If code = "," Then Return "."
+                        If code = "," Then
+                            inDecimalPart = True
+                            Return "."
+                        End If
+                        Dim indexedColor = GermanIndexedFormatColor.Match(code)
+                        If indexedColor.Success Then Return "[Color" & indexedColor.Groups("index").Value & "]"
                         Dim color As String = Nothing
                         If GermanFormatColors.TryGetValue(code, color) Then Return color
                         If IsGermanWeekdayFormat(code) Then Return If(code.Length = 3, "ddd", "dddd")

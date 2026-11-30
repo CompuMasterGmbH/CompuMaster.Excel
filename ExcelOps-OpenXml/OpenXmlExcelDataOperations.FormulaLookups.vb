@@ -73,18 +73,9 @@
                 needle = If(needle, 0.0)
                 Dim candidates As Integer() = Nothing
                 If Not positions.TryGetValue(needle.GetType(), candidates) Then Return New FormulaError("#N/A")
-                Dim first = 0
-                Dim last = candidates.Length
-                While first < last
-                    Dim middle = first + (last - first) \ 2
-                    If EvaluateComparison("<=", keys(candidates(middle)), needle) Then
-                        first = middle + 1
-                    Else
-                        last = middle
-                    End If
-                End While
-                If first = 0 Then Return New FormulaError("#N/A")
-                Return If(selectValue(candidates(first - 1)), 0.0)
+                Dim index = FindLegacyApproximateLookupIndex(needle, keys, candidates)
+                If index < 0 Then Return New FormulaError("#N/A")
+                Return If(selectValue(index), 0.0)
             End Function
 
             Private Function EvaluateLookupFunction(name As String, arguments As IReadOnlyList(Of FormulaExpression),
@@ -278,11 +269,20 @@
                 Else
                     keys = Enumerable.Range(0, rowCount).Select(Function(row) table.At(row, 0)).ToArray()
                 End If
+                Dim localLookup = area Is Nothing OrElse Not area.WorkbookIndex.HasValue
                 Dim approximateCandidates As New Lazy(Of Dictionary(Of Type, Integer()))(
-                    Function() Enumerable.Range(0, keys.Length).
-                        Where(Function(index) keys(index) IsNot Nothing AndAlso Not TypeOf keys(index) Is FormulaError).
-                        GroupBy(Function(index) keys(index).GetType()).
-                        ToDictionary(Function(group) group.Key, Function(group) group.ToArray()))
+                    Function()
+                        Dim positions = Enumerable.Range(0, keys.Length).
+                            Where(Function(index) keys(index) IsNot Nothing AndAlso Not TypeOf keys(index) Is FormulaError).
+                            GroupBy(Function(index) keys(index).GetType()).
+                            ToDictionary(Function(group) group.Key, Function(group) group.ToArray())
+                        If localLookup AndAlso positions.ContainsKey(GetType(String)) Then
+                            ' Other scalar types and blanks affect the search midpoint for text keys.
+                            positions(GetType(String)) = Enumerable.Range(0, keys.Length).
+                                Where(Function(index) Not TypeOf keys(index) Is FormulaError).ToArray()
+                        End If
+                        Return positions
+                    End Function)
                 Dim resultCount = If(horizontal, rowCount, columnCount)
                 Dim selectValue As Func(Of Integer, Integer, Object) =
                     Function(key, index)
@@ -298,7 +298,8 @@
                 For row = 0 To rows - 1
                     For column = 0 To columns - 1
                         results(row * columns + column) = LegacyLookupValue(needles.BroadcastAt(row, column),
-                            indices.BroadcastAt(row, column), modes.BroadcastAt(row, column), keys, keyPositions, resultCount, selectValue, approximateCandidates)
+                            indices.BroadcastAt(row, column), modes.BroadcastAt(row, column), keys, keyPositions, resultCount, selectValue,
+                            approximateCandidates, localLookup)
                     Next
                 Next
                 If results.Length = 1 Then Return results(0)
@@ -308,16 +309,23 @@
             Private Function LegacyLookupValue(needle As Object, resultIndex As Object, lookupMode As Object,
                                                keys As Object(), keyPositions As Integer(), resultCount As Integer,
                                                selectValue As Func(Of Integer, Integer, Object),
-                                               approximateCandidates As Lazy(Of Dictionary(Of Type, Integer()))) As Object
+                                               approximateCandidates As Lazy(Of Dictionary(Of Type, Integer())),
+                                               localLookup As Boolean) As Object
                 If TypeOf needle Is FormulaError Then Return needle
                 Dim optionValue = LogicalOptionValue(lookupMode)
                 If TypeOf optionValue Is FormulaError Then Return optionValue
                 Dim approximate = DirectCast(optionValue, Boolean)
                 Dim mode = If(approximate, -1, If(TypeOf needle Is String, 2, 0))
+                Dim key As Integer
                 ' A sparse offline range can omit positions that would affect a binary search.
-                Dim key = If(approximate AndAlso keyPositions Is Nothing,
-                    FindLegacyApproximateLookupIndex(If(needle, 0.0), keys, approximateCandidates.Value),
-                    FindLookupIndex(needle, keys, mode, reverse:=False, preferLastEqual:=approximate))
+                If approximate AndAlso keyPositions Is Nothing Then
+                    needle = If(needle, 0.0)
+                    Dim candidates As Integer() = Nothing
+                    If Not approximateCandidates.Value.TryGetValue(needle.GetType(), candidates) Then Return New FormulaError("#N/A")
+                    key = FindLegacyApproximateLookupIndex(needle, keys, candidates, stopAtExact:=localLookup)
+                Else
+                    key = FindLookupIndex(needle, keys, mode, reverse:=False, preferLastEqual:=approximate)
+                End If
                 If key < 0 Then Return New FormulaError("#N/A")
 
                 Dim indexValue = NumberValue(resultIndex)
@@ -329,18 +337,28 @@
             End Function
 
             Private Shared Function FindLegacyApproximateLookupIndex(needle As Object, keys As Object(),
-                                                                     positions As Dictionary(Of Type, Integer())) As Integer
-                Dim candidates As Integer() = Nothing
-                If Not positions.TryGetValue(needle.GetType(), candidates) Then Return -1
+                                                                     candidates As Integer(),
+                                                                     Optional stopAtExact As Boolean = True) As Integer
                 Dim first = 0
                 Dim last = candidates.Length - 1
                 While first <= last
                     Dim middle = first + (last - first) \ 2
-                    If EvaluateComparison("<=", keys(candidates(middle)), needle) Then
+                    Dim key = keys(candidates(middle))
+                    If stopAtExact AndAlso IsLookupCandidate(needle, key) AndAlso EvaluateComparison("=", key, needle) Then
+                        While middle + 1 < candidates.Length AndAlso IsLookupCandidate(needle, keys(candidates(middle + 1))) AndAlso
+                            EvaluateComparison("=", keys(candidates(middle + 1)), needle)
+                            middle += 1
+                        End While
+                        Return candidates(middle)
+                    End If
+                    If EvaluateComparison("<=", key, needle) Then
                         first = middle + 1
                     Else
                         last = middle - 1
                     End If
+                End While
+                While last >= 0 AndAlso Not IsLookupCandidate(needle, keys(candidates(last)))
+                    last -= 1
                 End While
                 Return If(last < 0, -1, candidates(last))
             End Function

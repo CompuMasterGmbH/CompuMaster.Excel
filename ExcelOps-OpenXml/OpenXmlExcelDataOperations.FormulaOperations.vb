@@ -64,7 +64,12 @@ Namespace ExcelOps
                                 Return FiniteNumber(-Math.Pow(-a, b))
                             End If
                         End If
-                        Return FiniteNumber(Math.Pow(a, b))
+                        If a > 0.0 AndAlso Math.Truncate(b) <> b Then
+                            If b = 0.5 Then Return FiniteNumber(Math.Sqrt(a))
+                            If b = -0.5 Then Return FiniteNumber(1.0 / Math.Sqrt(a))
+                            Return FiniteNumber(WorksheetExponential(b * Math.Log(a)))
+                        End If
+                        Return FiniteNumber(CompoundFactor(a, b))
                     Case Else : Throw New NotSupportedException("Unsupported binary operator " & operation & ".")
                 End Select
             End Function
@@ -395,7 +400,7 @@ Namespace ExcelOps
                         If collection AndAlso
                             Not TypeOf item Is Double AndAlso Not TypeOf item Is FormulaError Then Continue For
                         If item Is Nothing AndAlso name = "PRODUCT" Then Continue For
-                        Dim number = NumberValue(item)
+                        Dim number = NumberValue(item, coerceDateText:=Not collection)
                         If TypeOf number Is FormulaError Then
                             If name <> "COUNT" Then
                                 If firstError Is Nothing Then firstError = DirectCast(number, FormulaError)

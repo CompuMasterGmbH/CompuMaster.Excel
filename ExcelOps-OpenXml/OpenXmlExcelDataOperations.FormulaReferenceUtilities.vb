@@ -27,6 +27,8 @@ Namespace ExcelOps
             Private Shared ReadOnly GermanRowColumn As New Regex("\AZ([1-9][0-9]*|\([+-]?[0-9]+\))?S([1-9][0-9]*|\([+-]?[0-9]+\))?\z",
                 RegexOptions.IgnoreCase Or RegexOptions.CultureInvariant)
             Private Shared ReadOnly UnquotedSheet As New Regex("\A[\p{L}_][\p{L}\p{M}\p{Nd}_.]*\z", RegexOptions.CultureInvariant)
+            Private Shared ReadOnly UnquotedExternalSheet As New Regex(
+                "\A\[[\p{L}\p{M}\p{Nd}_.]+\][\p{L}_][\p{L}\p{M}\p{Nd}_.]*\z", RegexOptions.CultureInvariant)
             Private Shared Function AsReferenceAreas(value As Object) As IReadOnlyList(Of FormulaArea)
                 Dim singleArea = TryCast(value, FormulaArea)
                 If singleArea IsNot Nothing Then Return {singleArea}
@@ -160,7 +162,8 @@ Namespace ExcelOps
                         If TypeOf input Is FormulaError Then Return input
                         Dim area = TryCast(input, FormulaArea)
                         If area Is Nothing Then Return New FormulaError("#VALUE!")
-                        Return BroadcastReferenceArguments(arguments.Skip(1).ToArray(), formulaCell, Function(values) OffsetValue(area, values))
+                        Return BroadcastReferenceArguments(arguments.Skip(1).ToArray(), formulaCell,
+                            Function(values) OffsetValue(area, values), intersectReferences:=True)
                     Case "CHOOSE"
                         Return EvaluateChoose(arguments, formulaCell)
                 End Select
@@ -233,8 +236,10 @@ Namespace ExcelOps
 
             Private Function BroadcastReferenceArguments(arguments As IReadOnlyList(Of FormulaExpression), formulaCell As ExcelCell,
                                                          calculate As Func(Of Object(), Object),
-                                                         Optional checkErrors As Boolean = True) As Object
-                Dim matrices = arguments.Select(Function(argument) AsMatrix(EvaluateExpression(argument, formulaCell))).ToArray()
+                                                         Optional checkErrors As Boolean = True,
+                                                         Optional intersectReferences As Boolean = False) As Object
+                Dim matrices = arguments.Select(Function(argument) AsMatrix(If(intersectReferences,
+                    EvaluateLiftableArgument(argument, formulaCell), EvaluateExpression(argument, formulaCell)))).ToArray()
                 Return BroadcastMatrices(matrices, calculate, checkErrors)
             End Function
 
@@ -297,6 +302,7 @@ Namespace ExcelOps
                 End If
                 If values.Length < 5 OrElse values(4) Is Nothing Then Return address
                 Dim sheet = TextValue(values(4))
+                If UnquotedExternalSheet.IsMatch(sheet) Then Return sheet & "!" & address
                 Dim reserved = If(german, {"WAHR", "FALSCH", "R", "C", "Z", "S"}, {"TRUE", "FALSE", "R", "C"})
                 If sheet <> "" AndAlso (Not UnquotedSheet.IsMatch(sheet) OrElse A1Coordinate.IsMatch(sheet) OrElse
                     EnglishRowColumn.IsMatch(sheet) OrElse GermanRowColumn.IsMatch(sheet) OrElse reserved.Contains(sheet, StringComparer.OrdinalIgnoreCase)) Then

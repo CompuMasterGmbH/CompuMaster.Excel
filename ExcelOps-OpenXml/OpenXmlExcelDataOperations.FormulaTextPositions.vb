@@ -53,7 +53,7 @@ Namespace ExcelOps
                         ElseIf TypeOf position Is FormulaError Then
                             result = position
                         Else
-                            result = FindTextPosition(name, TextValue(pattern), TextValue(subject), DirectCast(position, Double))
+                            result = FindTextPosition(name, WorksheetValueText(pattern, strict:=False), WorksheetValueText(subject, strict:=False), DirectCast(position, Double))
                         End If
                         values(row * columns + column) = result
                     Next

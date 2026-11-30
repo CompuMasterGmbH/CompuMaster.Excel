@@ -17,14 +17,16 @@ Namespace ExcelOps
                 Dim maximum = If(unary, 1, If(hasMode, 3, 2))
                 If arguments.Count < minimum OrElse arguments.Count > maximum Then Return New FormulaError("#VALUE!")
 
-                Dim firstValue = EvaluateExpression(arguments(0), formulaCell)
-                Dim secondValue = If(arguments.Count > 1, EvaluateExpression(arguments(1), formulaCell), Nothing)
                 Dim addInRules = name = "MROUND" OrElse name = "QUOTIENT"
+                Dim firstValue = If(addInRules, EvaluateExpression(arguments(0), formulaCell), EvaluateLiftableArgument(arguments(0), formulaCell))
+                Dim secondValue = If(arguments.Count > 1,
+                    If(addInRules, EvaluateExpression(arguments(1), formulaCell), EvaluateLiftableArgument(arguments(1), formulaCell)), Nothing)
                 If addInRules AndAlso ((TypeOf firstValue Is FormulaArea AndAlso IsMultiValue(firstValue)) OrElse
                     (TypeOf secondValue Is FormulaArea AndAlso IsMultiValue(secondValue))) Then Return New FormulaError("#VALUE!")
                 Dim first = AsMatrix(firstValue)
-                Dim second = AsMatrix(If(secondValue, If(optionalSignificance, 1.0, 0.0)))
-                Dim third = AsMatrix(If(arguments.Count > 2, EvaluateExpression(arguments(2), formulaCell), 0.0))
+                Dim significanceOmitted = arguments.Count = 1 OrElse arguments(1) Is OmittedFormulaArgument
+                Dim second = AsMatrix(If(significanceOmitted, If(optionalSignificance, 1.0, 0.0), secondValue))
+                Dim third = AsMatrix(If(arguments.Count > 2, EvaluateLiftableArgument(arguments(2), formulaCell), 0.0))
                 Dim rows = Math.Max(first.Rows, Math.Max(second.Rows, third.Rows))
                 Dim columns = Math.Max(first.Columns, Math.Max(second.Columns, third.Columns))
                 Dim results = AllocateMatrixValues(rows, columns)
@@ -32,7 +34,8 @@ Namespace ExcelOps
                     For column = 0 To columns - 1
                         Dim firstInput = first.BroadcastAt(row, column)
                         Dim secondInput = second.BroadcastAt(row, column)
-                        Dim number = If(addInRules AndAlso TypeOf firstInput Is Boolean, New FormulaError("#VALUE!"), NumberValue(firstInput))
+                        Dim number = If(addInRules AndAlso TypeOf firstInput Is Boolean, New FormulaError("#VALUE!"),
+                                        NumberValue(firstInput, coerceDateText:=Not addInRules))
                         Dim significance = If(addInRules AndAlso TypeOf secondInput Is Boolean, New FormulaError("#VALUE!"), NumberValue(secondInput))
                         Dim mode = NumberValue(third.BroadcastAt(row, column))
                         Dim value As Object

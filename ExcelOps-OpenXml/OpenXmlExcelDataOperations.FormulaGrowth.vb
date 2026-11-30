@@ -73,7 +73,6 @@
                 If rate <= -1.0 Then Return New FormulaError("#VALUE!")
                 If periods <= 0.0 OrElse Math.Min(payment, Math.Min(present, future)) >= 0.0 OrElse
                     Math.Max(payment, Math.Max(present, future)) <= 0.0 Then Return New FormulaError("#NUM!")
-                If payment = 0.0 Then Return FiniteNumber(Math.Pow(-future / present, 1.0 / periods) - 1.0)
 
                 Dim triangular = periods * (periods - 1.0) / 2.0
                 Dim quadratic = triangular * (periods - 2.0) / 3.0

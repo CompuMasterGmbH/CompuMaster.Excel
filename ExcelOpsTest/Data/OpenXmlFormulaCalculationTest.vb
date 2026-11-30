@@ -341,6 +341,15 @@ Public Class OpenXmlFormulaCalculationTest
     <TestCase("FIXED(1234.56,,FALSE)", "1.234,56")>
     <TestCase("FIXED(1234.56,B1,TRUE)", "1235")>
     <TestCase("FIXED(1234.56,,)", "1.234,56")>
+    <TestCase("TEXT(321.56,""#,.00 """"USD"""""")", "321,56 USD")>
+    <TestCase("TEXT(321.56,""$ #,##0.00"")", "$ 321,56000")>
+    <TestCase("TEXT(-321.56,""#,##0.00;[Rot]-#,##0.00"")", "-321,56000")>
+    <TestCase("TEXT(321.56,""#,##0.00;[Red]-#,##0.00"")", "#VALUE!")>
+    <TestCase("TEXT(-321.56,""0;[Farbe4]-0"")", "-322")>
+    <TestCase("TEXT(-12,B1)", "-")>
+    <TestCase("TEXT(12,"""")", "")>
+    <TestCase("ADDRESS(2,3,3,TRUE,""[NewBook.xlsx]Summary"")", "[NewBook.xlsx]Summary!$C2")>
+    <TestCase("ADDRESS(2,3,3,TRUE,""[New Book.xlsx]Summary"")", "'[New Book.xlsx]Summary'!$C2")>
     <TestCase("TEXT(""4/7/2026"",""mm/dd/yy"")", "00/dd/yy")>
     <TestCase("TEXT(""4/7/2026 "",""0"")", "46207")>
     <TestCase("TEXT("" 4/7/2026"",""0"")", " 4/7/2026")>
@@ -388,6 +397,91 @@ Public Class OpenXmlFormulaCalculationTest
             Else
                 Assert.That(ReadResult(workbook, "A1"), [Is].EqualTo(expected))
             End If
+        End Using
+    End Sub
+
+    <TestCase("ROUND(125.26,1)", 125.3)>
+    <TestCase("ROUNDDOWN(125.36,1)", 125.3)>
+    <TestCase("ROUNDUP(125.26,1)", 125.3)>
+    <TestCase("TRUNC(125.36,1)", 125.3)>
+    <TestCase("ROUND(6980.688,2)", 6980.69)>
+    <TestCase("ROUND((1E21+131072),2)", 1.0E21)>
+    <TestCase("1.06^6", 1.4185191122560006)>
+    <TestCase("0.38^2.19", 0.12015063671096292)>
+    <TestCase("0.24^(1/3)", 0.6214465011907717)>
+    <TestCase("0.8^1.5", 0.7155417527999327)>
+    <TestCase("POWER(2,0.5)", 1.4142135623730951)>
+    <TestCase("LOG(0.2367)/LOG(0.63)", 3.1187254842310623)>
+    <TestCase("EXP(0.29546532)", 1.3437514876747316)>
+    <TestCase("EXP(-0.3548696)", 0.7012648821872586)>
+    <TestCase("EXP(-0.44401114)", 0.6414582749423344)>
+    <TestCase("1.03^(-19)", 0.570286026811925)>
+    <TestCase("POWER(-1.04,-11)", -0.6495809315632679)>
+    Public Sub MatchesExcelRoundingAndPowersAtBinaryPrecision(formula As String, expected As Double)
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options())
+            workbook.WriteCellFormula(SheetName, 0, 0, formula, False)
+            workbook.RecalculateAll()
+            Assert.That(ReadResult(workbook, "A1"), [Is].EqualTo(expected))
+        End Using
+    End Sub
+
+    <TestCase("COMBIN(B1:B2,2)", 21.0, 1)>
+    <TestCase("FACT(B1:B2)", "#VALUE!", 3)>
+    <TestCase("CEILING(B1:B2,5)", 10.0, 1)>
+    <TestCase("DOLLAR(B1:B2)", "7,00 €", 1)>
+    <TestCase("ISNONTEXT(B3:B4)", True, 0)>
+    <TestCase("OFFSET(B1,C1:C2,0)", 7.0, 1)>
+    <TestCase("EVEN(""2026-03-10"")", 46092.0, 1)>
+    <TestCase("LARGE(""2026-03-10"",1)", 46091.0, 1)>
+    <TestCase("SUM(""2026-03-10"",1)", 46092.0, 1)>
+    Public Sub ScalarArgumentsUseExcelLegacyIntersectionAndCoercion(formula As String, expected As Object, row As Integer)
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options(), formulaEvaluationCulture:=CultureInfo.GetCultureInfo("de-DE"))
+            workbook.WriteCellValue(SheetName, 0, 1, 5)
+            workbook.WriteCellValue(SheetName, 1, 1, 7)
+            workbook.WriteCellValue(SheetName, 2, 1, "text")
+            workbook.WriteCellValue(SheetName, 0, 2, 0)
+            workbook.WriteCellValue(SheetName, 1, 2, 1)
+            workbook.WriteCellFormula(SheetName, row, 0, formula, False)
+            workbook.RecalculateAll()
+            Assert.That(ReadResult(workbook, "A" & (row + 1).ToString(CultureInfo.InvariantCulture)), [Is].EqualTo(expected))
+        End Using
+    End Sub
+
+    <TestCase("VAR.S({52.625,83.875,250.625,377.875,226.5,56.75,383.375,160.625,183.625})", 15751.234809027781)>
+    <TestCase("VAR.P({52.625,83.875,250.625,377.875,226.5,56.75,383.375,160.625,183.625})", 14001.097608024691)>
+    <TestCase("VAR.S({1000000000,1000000001,1000000002})", 1.0)>
+    <TestCase("FV(2.9,10,25000,-34582.17,1)", 782717665.6723137)>
+    <TestCase("LOOKUP(""D"",{""D"",""B"",""S"",""R"",""A""},{111,112,113,114,115})", 111.0)>
+    <TestCase("HLOOKUP(""S"",{""I"",""D"",""B"",""S"",""R"",""A"",0;111,112,113,114,115,116,117},2,TRUE)", 114.0)>
+    <TestCase("SEARCH(1,1E-5)", 7.0)>
+    Public Sub MatchesExcelForNumericalOrderAndTextLookup(formula As String, expected As Double)
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options(), formulaEvaluationCulture:=CultureInfo.GetCultureInfo("de-DE"))
+            workbook.WriteCellFormula(SheetName, 0, 0, formula, False)
+            workbook.RecalculateAll()
+            Assert.That(ReadResult(workbook, "A1"), [Is].EqualTo(expected))
+        End Using
+    End Sub
+
+    <TestCase("CHISQ.INV.RT(0.047,5)", 11.230313640266692, 0.00000000000002)>
+    <TestCase("GAMMA.INV(0.94,3.5,2.25)", 15.232200263370569, 0.00000000000003)>
+    <TestCase("PMT(0.065,18,3200000)", -306734.75309011305, 0.00000000015)>
+    <TestCase("PPMT(0.065,1,18,3200000)", -98734.75309011305, 0.00000000012)>
+    Public Sub MatchesExcelGammaTailsAndInstallmentPrecision(formula As String, expected As Double, tolerance As Double)
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options())
+            workbook.WriteCellFormula(SheetName, 0, 0, formula, False)
+            workbook.RecalculateAll()
+            Assert.That(ReadResult(workbook, "A1"), [Is].EqualTo(expected).Within(tolerance))
+        End Using
+    End Sub
+
+    <TestCase("RATE(7,,-4500,5280)", 0.023098255414671053)>
+    <TestCase("RATE(7,,-5280,4500,0,0.008)", -0.022576771382820156)>
+    <TestCase("RATE(7,,-4500,5280,0,10)", 0.0230982554147075)>
+    Public Sub RateWithoutPaymentsUsesTheInitialGuess(formula As String, expected As Double)
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options())
+            workbook.WriteCellFormula(SheetName, 0, 0, formula, False)
+            workbook.RecalculateAll()
+            Assert.That(ReadResult(workbook, "A1"), [Is].EqualTo(expected).Within(0.0000000000001))
         End Using
     End Sub
 
