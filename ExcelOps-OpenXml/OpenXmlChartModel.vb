@@ -7,6 +7,11 @@ Namespace ExcelOps
     Friend NotInheritable Class OpenXmlChartModel
         Friend Shared ReadOnly ChartNamespace As XNamespace = "http://schemas.openxmlformats.org/drawingml/2006/chart"
         Friend Shared ReadOnly Art As XNamespace = "http://schemas.openxmlformats.org/drawingml/2006/main"
+        Friend NotInheritable Class PreferLinkedValues
+            Friend Shared ReadOnly Instance As New PreferLinkedValues()
+            Private Sub New()
+            End Sub
+        End Class
         Private Shared ReadOnly ThemeSlots As String() = {"lt1", "dk1", "lt2", "dk2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"}
 
         Friend ReadOnly ReadReference As Func(Of String, String())
@@ -16,7 +21,9 @@ Namespace ExcelOps
         Friend ReadOnly Plot As XElement
         Friend ReadOnly Palette As String()
         Friend ReadOnly Groups As Group()
+        Friend ReadOnly PrimaryGroup As Group
         Friend ReadOnly ScatterOverlay As Group
+        Friend ReadOnly NumericOverlay As Group
         Friend ReadOnly Axes As XElement()
         Friend ReadOnly Title As String
         Friend ReadOnly Categories As String()()
@@ -33,7 +40,10 @@ Namespace ExcelOps
             Groups = Plot.Elements().Where(Function(node) node.Name.Namespace = ChartNamespace AndAlso node.Name.LocalName.EndsWith("Chart", StringComparison.Ordinal)).
                 Select(Function(node) New Group(node, readReference)).ToArray()
             If Groups.Length = 0 Then Throw New NotSupportedException("The plot area contains no recognized chart group.")
-            If Groups.Length = 2 AndAlso Groups(0).Kind = "doughnutChart" AndAlso Groups(1).Kind = "scatterChart" Then ScatterOverlay = Groups(1)
+            PrimaryGroup = If(Groups.FirstOrDefault(Function(group) Not group.HasNumericCoordinates), Groups(0))
+            If Groups.Length = 2 AndAlso PrimaryGroup.Kind = "doughnutChart" Then
+                ScatterOverlay = Groups.FirstOrDefault(Function(group) group.Kind = "scatterChart")
+            End If
             If ScatterOverlay Is Nothing AndAlso Groups.Length <> 1 AndAlso Groups.Any(Function(g) g.IsCircular OrElse g.Kind = "radarChart") Then
                 Throw New NotSupportedException("A pie, doughnut or radar group cannot be combined with other groups.")
             End If
@@ -44,7 +54,11 @@ Namespace ExcelOps
                 Throw New NotSupportedException("Mixed horizontal and vertical chart groups are not supported.")
             End If
             If ScatterOverlay Is Nothing AndAlso Groups.Length <> 1 AndAlso Groups.Any(Function(group) group.HasNumericCoordinates) Then
-                Throw New NotSupportedException("Scatter and bubble charts currently require a single chart group.")
+                Dim numeric = Groups.Where(Function(group) group.HasNumericCoordinates).ToArray()
+                If numeric.Length <> 1 OrElse numeric.Length = Groups.Length OrElse PrimaryGroup.Horizontal Then
+                    Throw New NotSupportedException("A scatter or bubble overlay requires vertical category groups and a single numeric group.")
+                End If
+                NumericOverlay = numeric(0)
             End If
             Axes = Plot.Elements().Where(Function(node) node.Name.Namespace = ChartNamespace AndAlso node.Name.LocalName.EndsWith("Ax", StringComparison.Ordinal)).ToArray()
             If Axes.Any(Function(axis) axis.Name.LocalName <> "catAx" AndAlso axis.Name.LocalName <> "dateAx" AndAlso axis.Name.LocalName <> "valAx" AndAlso
@@ -58,6 +72,14 @@ Namespace ExcelOps
                     Throw New NotSupportedException("A scatter overlay on a doughnut chart requires hidden value axes.")
                 End If
             End If
+            If NumericOverlay IsNot Nothing Then
+                Dim xAxis = NumericAxis(True, NumericOverlay)
+                Dim yAxis = NumericAxis(False, NumericOverlay)
+                Dim categoryAxisIds = Groups.Where(Function(group) group IsNot NumericOverlay).SelectMany(Function(group) group.AxisIds)
+                If xAxis Is Nothing OrElse yAxis Is Nothing OrElse xAxis Is yAxis OrElse NumericOverlay.AxisIds.Intersect(categoryAxisIds).Any() Then
+                    Throw New NotSupportedException("A scatter or bubble overlay requires separate numeric X and Y axes.")
+                End If
+            End If
             Dim series = Groups.SelectMany(Function(g) g.Series).ToArray()
             Dim titleElement = Child(Chart, "title")
             Dim seriesTitle = If(series.Length = 1, series(0).SourceName, Nothing)
@@ -66,8 +88,11 @@ Namespace ExcelOps
             ElseIf Child(Chart, "autoTitleDeleted") IsNot Nothing AndAlso Not Enabled(Chart, "autoTitleDeleted") Then
                 Title = seriesTitle
             End If
-            Count = series.Select(Function(s) Math.Max(s.Values.Length, If(s.Categories.Length = 0, 0, s.Categories(0).Length))).DefaultIfEmpty().Max()
-            Dim categorySeries = series.OrderByDescending(Function(s) s.Categories.Length).
+            Dim overlayGroup = If(NumericOverlay, ScatterOverlay)
+            Dim categoryGroupSeries = If(overlayGroup Is Nothing, series,
+                Groups.Where(Function(group) group IsNot overlayGroup).SelectMany(Function(group) group.Series).ToArray())
+            Count = categoryGroupSeries.Select(Function(s) Math.Max(s.Values.Length, If(s.Categories.Length = 0, 0, s.Categories(0).Length))).DefaultIfEmpty().Max()
+            Dim categorySeries = categoryGroupSeries.OrderByDescending(Function(s) s.Categories.Length).
                 ThenByDescending(Function(s) If(s.Categories.Length = 0, 0, s.Categories(0).Length)).FirstOrDefault()
             Categories = If(categorySeries?.Categories, Array.Empty(Of String())())
         End Sub
@@ -193,7 +218,9 @@ Namespace ExcelOps
                 Dim reference = Child(data, tag & "Ref")
                 If reference IsNot Nothing Then
                     Dim cache = Child(reference, tag & "Cache")
-                    If cache IsNot Nothing Then Return ReadPoints(cache, ReadPointCount(cache))
+                    If cache IsNot Nothing AndAlso cache.Annotation(Of PreferLinkedValues)() Is Nothing Then
+                        Return ReadPoints(cache, ReadPointCount(cache))
+                    End If
                     Dim formula = Child(reference, "f")?.Value
                     If Not String.IsNullOrEmpty(formula) Then Return readReference(formula)
                 End If

@@ -39,11 +39,11 @@ Namespace ExcelOps
         End Function
 
         Private Function ReadAxisTextStyle(axis As XElement, Optional size As Double = AxisFontSize) As ChartTextStyle
-            Return ReadTextStyle(axis, size, If(_darkBubblePreset, "#FFFFFF", If(_hasStylePreset, "#595959", _chart.Palette(1))))
+            Return ReadTextStyle(axis, size, If(_darkPreset, "#FFFFFF", If(_hasStylePreset, "#595959", _chart.Palette(1))))
         End Function
 
         Private Function ReadAxisTitleTextStyle(title As XElement) As ChartTextStyle
-            Return ReadTextStyle(title, AxisFontSize, If(_darkBubblePreset, "#FFFFFF", _chart.Palette(1)), defaultBold:=True)
+            Return ReadTextStyle(title, AxisFontSize, If(_darkPreset, "#FFFFFF", _chart.Palette(1)), defaultBold:=True)
         End Function
 
         Private Sub StyledLabel(x As Double, y As Double, value As String, align As String, style As ChartTextStyle, Optional angle As Double = 0)

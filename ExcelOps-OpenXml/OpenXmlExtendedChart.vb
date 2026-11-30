@@ -17,7 +17,7 @@ Namespace ExcelOps
         Friend ReadOnly Title As String
 
         Friend Sub New(root As XElement, readReference As Func(Of String, Boolean, String()()), mapSource As IChartMapRegionSource)
-            _mapSource = mapSource
+            _mapSource = If(mapSource, NaturalEarthChartCountries.Instance)
             _chart = Node(root, "chart")
             _plot = Node(_chart, "plotArea")
             Dim records = Node(Node(_plot, "plotAreaRegion"), "series")?.Parent?.Elements(ChartExNamespace + "series").ToArray()
@@ -34,9 +34,7 @@ Namespace ExcelOps
             If layouts.Length <> 1 Then Throw New NotSupportedException("The extended chart requires series with the same layout.")
             _layout = layouts(0)
             Select Case _layout
-                Case "clusteredColumn", "waterfall", "funnel", "boxWhisker", "treemap", "sunburst"
-                Case "regionMap"
-                    If _mapSource Is Nothing Then Throw New NotSupportedException("Filled maps require a local geographical boundary source.")
+                Case "clusteredColumn", "waterfall", "funnel", "boxWhisker", "treemap", "sunburst", "regionMap"
                 Case Else
                     Throw New NotSupportedException($"Extended chart layout '{_layout}' is not supported.")
             End Select
@@ -65,7 +63,8 @@ Namespace ExcelOps
                 Case "waterfall"
                     DrawWaterfall(root, area, palette)
                 Case "funnel"
-                    DrawFunnel(root, New Box(12, top, Math.Max(1, width - 24), Math.Max(1, height - top - 17)), palette)
+                    Dim funnelTop = If(String.IsNullOrEmpty(Title), 8, top)
+                    DrawFunnel(root, New Box(9, funnelTop, Math.Max(1, width - 18), Math.Max(1, height - funnelTop - 8)), palette)
                 Case "boxWhisker"
                     DrawBoxes(root, area, palette)
                 Case "regionMap"
@@ -175,10 +174,12 @@ Namespace ExcelOps
         End Sub
 
         Private Shared Sub WriteLabel(target As XElement, x As Double, y As Double, value As String, Optional align As String = "middle",
-                                      Optional size As Double = 12, Optional color As String = "#595959")
+                                      Optional size As Double = 12, Optional color As String = "#595959", Optional fullLabel As String = Nothing)
             If String.IsNullOrEmpty(value) Then Return
-            target.Add(New XElement(Svg + "text", A("x", x), A("y", y), A("font-size", size), New XAttribute("fill", color),
-                                    New XAttribute("text-anchor", align), value))
+            Dim label As New XElement(Svg + "text", A("x", x), A("y", y), A("font-size", size), New XAttribute("fill", color),
+                                     New XAttribute("text-anchor", align), value)
+            If fullLabel IsNot Nothing AndAlso fullLabel <> value Then label.Add(New XAttribute("aria-label", fullLabel))
+            target.Add(label)
         End Sub
 
         Private Structure Box

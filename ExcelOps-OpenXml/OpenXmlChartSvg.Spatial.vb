@@ -4,7 +4,7 @@ Imports CompuMaster.Excel.ExcelOps.OpenXmlChartModel
 Namespace ExcelOps
     Friend NotInheritable Partial Class OpenXmlChartSvg
         Private Sub DrawSpatial()
-            Dim group = _chart.Groups(0)
+            Dim group = _chart.PrimaryGroup
             Dim view = Child(_chart.Chart, "view3D")
             If group.Kind = "pie3DChart" Then
                 DrawSpatialPie(group, view)
@@ -18,7 +18,8 @@ Namespace ExcelOps
             Dim reversed = Value(Child(categoryAxis, "scaling"), "orientation") = "maxMin"
             Dim depthAxis = _chart.Axis(group, "serAx")
             Dim bounds = SpatialPlotBounds(group)
-            Dim scene As New Projection(bounds, view, topDown, group.Horizontal, If(depthAxis Is Nothing, 0.34, 0.62))
+            Dim scene As New Projection(bounds, view, topDown, group.Horizontal, If(depthAxis Is Nothing, 0.34, 0.62),
+                                        fitPerspectiveColumns:=group.Kind = "bar3DChart" AndAlso Not group.Horizontal)
             Dim faces As New List(Of ProjectedFace)
             If group.Kind = "bar3DChart" Then
                 ProjectColumns(scene, faces, group, _cartesianBands(0), scale)
@@ -197,7 +198,7 @@ Namespace ExcelOps
                     Dim center = SpatialCategory(index, True)
                     If reversed Then center = 1 - center
                     If clustered > 1 Then center += width * (seriesIndex - (clustered - 1) / 2.0)
-                    Dim fallback = If(Enabled(group.Xml, "varyColors"), _chart.Accent(index), fill)
+                    Dim fallback = If(Enabled(group.Xml, "varyColors"), PresetAccent(index), fill)
                     Dim shrink = 1.0
                     Select Case shape
                         Case "box", "cylinder"
@@ -231,11 +232,12 @@ Namespace ExcelOps
             Next
             For index = 0 To corners - 1
                 Dim following = (index + 1) Mod corners
-                Dim brightness = -0.19 + 0.19 * Math.Cos(2 * index * Math.PI / corners)
-                AddFace(scene, faces, {bottom(index), bottom(following), top(following), top(index)}, OpenXmlExcelDataOperations.ApplyChartTint(fill, brightness), "none")
+                Dim darkness = If(round, 0.22 * (1 - Math.Sin((index + 0.5) * 2 * Math.PI / corners)),
+                                  If(index = 0, 0, If(index = 2, 0.42, 0.36)))
+                AddFace(scene, faces, {bottom(index), bottom(following), top(following), top(index)}, BlendSrgb(fill, "#000000", darkness), "none")
             Next
-            AddFace(scene, faces, bottom, OpenXmlExcelDataOperations.ApplyChartTint(fill, -0.26), "none")
-            If shrink > 0 Then AddFace(scene, faces, top, OpenXmlExcelDataOperations.ApplyChartTint(fill, 0.27), "none")
+            AddFace(scene, faces, bottom, BlendSrgb(fill, "#000000", 0.5), "none")
+            If shrink > 0 Then AddFace(scene, faces, top, BlendSrgb(fill, "#000000", 0.24), "none")
         End Sub
 
         Private Shared Function ColumnPoint(category As Double, value As Double, depth As Double, horizontal As Boolean) As SpatialPoint
@@ -304,7 +306,7 @@ Namespace ExcelOps
                 bandStyles.TryGetValue(index, style)
                 Dim label = FormatNumber(boundaries(index), numberFormat) & "-" & FormatNumber(boundaries(index + 1), numberFormat)
                 bands(index) = New SurfaceBand(Math.Min(first, last), Math.Max(first, last), label,
-                                              _chart.Fill(style, _chart.Accent(index)), _chart.Fill(style?.Element(Art + "ln"), "none"))
+                                              _chart.Fill(style, PresetAccent(index)), _chart.Fill(style?.Element(Art + "ln"), "none"))
             Next
             Return bands
         End Function
@@ -412,7 +414,7 @@ Namespace ExcelOps
                 Dim point As XElement = Nothing
                 series.PointStyles.TryGetValue(index, point)
                 Dim offset = radius * IntValue(point, "explosion", IntValue(series.Xml, "explosion", 0)) / 100.0
-                Dim fill = PointColor(series, index, _chart.Accent(index))
+                Dim fill = PointColor(series, index, PresetAccent(index))
                 sectors.Add((index, angle, finish, fill, x + Math.Cos(midpoint) * offset, y - depth / 2 + Math.Sin(midpoint) * offset * tilt))
                 angle = finish
             Next
@@ -502,7 +504,8 @@ Namespace ExcelOps
             Private ReadOnly _left As Double
             Private ReadOnly _top As Double
 
-            Friend Sub New(bounds As Bounds, view As XElement, topDown As Boolean, horizontal As Boolean, depthRatio As Double)
+            Friend Sub New(bounds As Bounds, view As XElement, topDown As Boolean, horizontal As Boolean, depthRatio As Double,
+                           fitPerspectiveColumns As Boolean)
                 Dim heightPercent = Math.Max(0.3, Math.Min(5, IntValue(view, "hPercent", 100) / 100.0))
                 _width = bounds.Width
                 _height = bounds.Height * heightPercent
@@ -529,9 +532,11 @@ Namespace ExcelOps
                 Dim spanX = Math.Max(0.01, corners.Max(Function(point) point.X) - minX)
                 Dim spanY = Math.Max(0.01, corners.Max(Function(point) point.Y) - minY)
                 Dim fittedHeight = bounds.Height * If(topDown, 1, Math.Min(1, heightPercent))
-                _scaleX = bounds.Width / spanX
                 _scaleY = fittedHeight / spanY
-                _left = bounds.Left - minX * _scaleX
+                _scaleX = bounds.Width / spanX
+                ' Perspective columns narrow as the camera turns. Fit their width without stretching the projected faces.
+                If fitPerspectiveColumns AndAlso _camera > 0 Then _scaleX = Math.Min(_scaleX, _scaleY)
+                _left = bounds.Left + (bounds.Width - spanX * _scaleX) / 2 - minX * _scaleX
                 _top = bounds.Bottom - fittedHeight - minY * _scaleY
             End Sub
 

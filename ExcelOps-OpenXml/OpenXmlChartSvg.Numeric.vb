@@ -9,6 +9,7 @@ Namespace ExcelOps
             Dim yAxis = _chart.NumericAxis(False, group)
             Dim xValues = group.Series.SelectMany(Function(series) Enumerable.Range(0, series.Values.Length).
                 Select(Function(index) If(series.Values(index).HasValue, NumericX(series, index), Nothing)))
+            Dim xScaleAxis = NumericCategoryOverlayScale(group, xAxis, xValues)
             Dim yValues = group.Series.SelectMany(Function(series) series.Values.
                 Select(Function(value, index) If(NumericX(series, index).HasValue, value, Nothing)))
             Dim forecast = NumericTrendExtent(group, xAxis, yAxis)
@@ -32,10 +33,35 @@ Namespace ExcelOps
                 End If
                 yValues = allY.Select(Function(value) CType(value, Double?))
             End If
-            Return (xAxis, New AxisScale(xAxis, xValues, width,
+            Return (xAxis, New AxisScale(xScaleAxis, xValues, width,
                                         automaticFit:=AutoValueAxisFit.Numeric, horizontalFit:=True),
                     yAxis, New AxisScale(yAxis, yValues, height, tickSpacing:=VerticalValueTickSpacing,
                                         automaticFit:=AutoValueAxisFit.Numeric, preferredMajorUnit:=valueMajorUnit))
+        End Function
+
+        Private Function NumericCategoryOverlayScale(group As Group, xAxis As XElement, xValues As IEnumerable(Of Double?)) As XElement
+            If group IsNot _chart.NumericOverlay OrElse group.Kind <> "scatterChart" OrElse
+               Not Enabled(xAxis, "delete") OrElse _chart.Count < 2 Then Return xAxis
+            Dim scaling = Child(xAxis, "scaling")
+            If Child(scaling, "min") IsNot Nothing OrElse Child(scaling, "max") IsNot Nothing OrElse
+               Child(scaling, "logBase") IsNot Nothing Then Return xAxis
+            If Not xValues.All(Function(value) Not value.HasValue OrElse
+                (value.Value >= 1 AndAlso value.Value <= _chart.Count AndAlso value.Value = Math.Truncate(value.Value))) Then Return xAxis
+
+            ' Excel aligns sequential numeric X values with the category centres when it hides the secondary X axis.
+            Dim copy As New XElement(xAxis)
+            Dim copyScaling = Child(copy, "scaling")
+            If copyScaling Is Nothing Then
+                copyScaling = New XElement(ChartNamespace + "scaling")
+                copy.Add(copyScaling)
+            End If
+            Dim primaryValueAxis = _chart.Axis(_chart.PrimaryGroup, "valAx")
+            Dim between = _cartesianBands.Any(Function(band) band.Group.Kind = "barChart") OrElse
+                Value(primaryValueAxis, "crossBetween", "midCat") = "between"
+            Dim margin = If(between, 0.5, 0)
+            copyScaling.Add(New XElement(ChartNamespace + "min", New XAttribute("val", N(1 - margin))),
+                            New XElement(ChartNamespace + "max", New XAttribute("val", N(_chart.Count + margin))))
+            Return copy
         End Function
 
         Private Shared Function NumericTrendExtent(group As Group, xAxis As XElement, yAxis As XElement) As List(Of (X As Double, Y As Double))
@@ -71,15 +97,28 @@ Namespace ExcelOps
             Return If(index < series.XValues.Length, series.XValues(index), Nothing)
         End Function
 
-        Private Sub DrawNumeric(group As Group)
+        Private Sub DrawNumericAxes(axes As (XAxis As XElement, XScale As AxisScale, YAxis As XElement, YScale As AxisScale))
+            Dim xCrossing = If(Value(axes.XAxis, "axPos") = "t" AndAlso Not HasCrossing(axes.YAxis), CType(Nothing, Double?),
+                               ValuePosition(axes.YScale.CrossingValue(axes.YAxis), axes.YScale, False))
+            Dim yCrossing = If(Value(axes.YAxis, "axPos") = "r" AndAlso Not HasCrossing(axes.XAxis), CType(Nothing, Double?),
+                               ValuePosition(axes.XScale.CrossingValue(axes.XAxis), axes.XScale, True))
+            DrawValueAxis(axes.XAxis, axes.XScale, True, False, xCrossing)
+            DrawValueAxis(axes.YAxis, axes.YScale, False, True, yCrossing)
+        End Sub
+
+        Private Shared Function HasCrossing(axis As XElement) As Boolean
+            Return Child(axis, "crosses") IsNot Nothing OrElse Child(axis, "crossesAt") IsNot Nothing
+        End Function
+
+        Private Sub DrawNumeric(group As Group, Optional drawAxes As Boolean = True)
             Dim axes = NumericScales(group, _plot.Width, _plot.Height)
-            DrawValueAxis(axes.XAxis, axes.XScale, True, False, ValuePosition(axes.YScale.CrossingValue(axes.YAxis), axes.YScale, False))
-            DrawValueAxis(axes.YAxis, axes.YScale, False, True, ValuePosition(axes.XScale.CrossingValue(axes.XAxis), axes.XScale, True))
+            If drawAxes Then DrawNumericAxes(axes)
+            Dim seriesOffset = _chart.Groups.TakeWhile(Function(item) item IsNot group).Sum(Function(item) item.Series.Length)
             StartPlotClip()
             If group.Kind = "bubbleChart" Then
-                DrawBubbles(group, axes.XScale, axes.YScale)
+                DrawBubbles(group, axes.XScale, axes.YScale, seriesOffset)
             Else
-                DrawScatter(group, axes.XScale, axes.YScale)
+                DrawScatter(group, axes.XScale, axes.YScale, seriesOffset)
             End If
             DrawNumericAnnotations(group, axes.XScale, axes.YScale)
             _writer.WriteEndElement()
@@ -102,14 +141,14 @@ Namespace ExcelOps
             Return style = "line" OrElse style = "lineMarker" OrElse style = "smooth" OrElse style = "smoothMarker"
         End Function
 
-        Private Sub DrawScatter(group As Group, xScale As AxisScale, yScale As AxisScale)
+        Private Sub DrawScatter(group As Group, xScale As AxisScale, yScale As AxisScale, seriesOffset As Integer)
             Dim style = Value(group.Xml, "scatterStyle", "marker")
             Dim defaultMarkers = style = "marker" OrElse style = "lineMarker" OrElse style = "smoothMarker"
             Dim defaultSmooth = style = "smooth" OrElse style = "smoothMarker"
             Dim span = Value(_chart.Chart, "dispBlanksAs", "gap") = "span"
             For index = 0 To group.Series.Length - 1
                 Dim series = group.Series(index)
-                Dim color = SeriesColor(group, series, index)
+                Dim color = SeriesColor(group, series, seriesOffset + index)
                 Dim marker = Child(series.Xml, "marker")
                 Dim markerStyle = Value(marker, "symbol", If(defaultMarkers, "circle", "none"))
                 Dim lineStyle = Child(series.Xml, "spPr")?.Element(Art + "ln")
@@ -140,7 +179,7 @@ Namespace ExcelOps
             Next
         End Sub
 
-        Private Sub DrawBubbles(group As Group, xScale As AxisScale, yScale As AxisScale)
+        Private Sub DrawBubbles(group As Group, xScale As AxisScale, yScale As AxisScale, seriesOffset As Integer)
             Dim allowNegative = Enabled(group.Xml, "showNegBubbles")
             Dim positiveSizes = group.Series.SelectMany(Function(series) series.Sizes).
                 Select(Function(size) BubbleMagnitude(size, allowNegative))
@@ -158,7 +197,7 @@ Namespace ExcelOps
                 Dim border = _chart.Fill(line, "none")
                 Dim borderWidth = ReadStrokeWidth(line)
                 Dim shaded = _darkBubblePreset OrElse Enabled(series.Xml, "bubble3D") OrElse Enabled(group.Xml, "bubble3D")
-                Dim color = SeriesColor(group, series, index)
+                Dim color = SeriesColor(group, series, seriesOffset + index)
                 For point = 0 To Math.Min(series.Values.Length, series.Sizes.Length) - 1
                     Dim x = NumericX(series, point)
                     Dim y = series.Values(point)
@@ -166,7 +205,7 @@ Namespace ExcelOps
                     If Not x.HasValue OrElse Not y.HasValue OrElse magnitude <= 0 OrElse Not xScale.CanPlot(x.Value) OrElse Not yScale.CanPlot(y.Value) Then Continue For
                     Dim ratio = magnitude / largest
                     Dim radius = maxRadius * If(scaleArea, Math.Sqrt(ratio), ratio)
-                    Dim fallback = If(Enabled(group.Xml, "varyColors"), _chart.Accent(point), color)
+                    Dim fallback = If(Enabled(group.Xml, "varyColors"), PresetAccent(point), color)
                     Dim pointX = ValuePosition(x.Value, xScale, True)
                     Dim pointY = ValuePosition(y.Value, yScale, False)
                     Dim fill = PointColor(series, point, fallback)

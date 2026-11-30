@@ -11,8 +11,14 @@
     <Description>Optional Skia raster encoder for CompuMaster Excel chart exports.</Description>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <SkiaSharpVersion>4.151.1</SkiaSharpVersion>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <RepositoryUrl>https://github.com/CompuMasterGmbH/CompuMaster.Excel.git</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
   </PropertyGroup>
   <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="/" />
     <ProjectReference Include="..\ExcelOps\ExcelOps.vbproj" />
     <PackageReference Include="Svg.Skia" Version="5.2.4" />
     <PackageReference Include="SkiaSharp" Version="$(SkiaSharpVersion)" />

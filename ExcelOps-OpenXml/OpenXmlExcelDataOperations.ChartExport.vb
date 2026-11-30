@@ -78,11 +78,9 @@ Namespace ExcelOps
                 Try
                     Dim bounds = ReadChartAnchor(anchor, grid)
                     If Not bounds.HasValue Then Continue For
-                    Dim group = anchor.Element(DrawingNamespace + "grpSp")
-                    Dim frames As IEnumerable(Of (Frame As XElement, Bounds As ChartRectangle)) =
-                        If(group Is Nothing, {(anchor, bounds.Value)}, ReadGroupedChartFrames(group, bounds.Value))
-                    For Each frame In frames
-                        Dim rectangle = frame.Bounds
+                    For Each frame In ReadChartFrames(anchor, bounds.Value)
+                        Dim placement = frame.Placement
+                        Dim rectangle = placement.Bounds
                         If viewport.HasValue AndAlso Not rectangle.Intersects(viewport.Value) Then Continue For
                         Dim frameProperties = frame.Frame.Descendants(DrawingNamespace + "cNvPr").FirstOrDefault()
                         name = If(CStr(frameProperties?.Attribute("name")), If(grid Is Nothing, sheetName, $"Chart {result.Count + 1}"))
@@ -102,6 +100,7 @@ Namespace ExcelOps
                         Using reader = XmlReader.Create(New StringReader(If(classicPart?.ChartSpace?.OuterXml, extendedPart?.ChartSpace?.OuterXml)), ChartXmlSettings())
                             chartSpace = XElement.Load(reader)
                         End Using
+                        If If(options?.UseCurrentWorksheetValues, False) Then IgnoreSavedChartReferences(chartSpace, classicPart IsNot Nothing)
                         If palette Is Nothing Then palette = GetThemePalette()
                         Dim referenceSheet = If(grid Is Nothing, Nothing, sheetName)
                         Dim svg As Byte()
@@ -109,15 +108,15 @@ Namespace ExcelOps
                         If classicPart IsNot Nothing Then
                             Dim model = New OpenXmlChartModel(chartSpace, palette, Function(formula) ReadChartReference(formula, referenceSheet),
                                                               Function(id) ReadEmbeddedChartPicture(classicPart, id))
-                            svg = OpenXmlChartSvg.Render(model, name, rectangle.Width, rectangle.Height, If(font, "Calibri"), date1904, majorFont)
+                            svg = OpenXmlChartSvg.Render(model, name, placement.Width, placement.Height, If(font, "Calibri"), date1904, majorFont)
                             title = model.Title
                         Else
                             Dim model = New OpenXmlExtendedChart(chartSpace, Function(formula, levelRows) ReadExtendedChartReference(formula, referenceSheet, levelRows),
                                                                  options?.MapRegionSource)
-                            svg = model.Render(name, rectangle.Width, rectangle.Height, If(font, "Calibri"), palette)
+                            svg = model.Render(name, placement.Width, placement.Height, If(font, "Calibri"), palette)
                             title = model.Title
                         End If
-                        Dim image As New RenderedChart(svg, "image/svg+xml", "svg", If(String.IsNullOrEmpty(title), name, title))
+                        Dim image As New RenderedChart(placement.Apply(svg), "image/svg+xml", "svg", If(String.IsNullOrEmpty(title), name, title))
                         If format <> "svg" Then image = options.RasterEncoder.Encode(image, format, rectangle.Width, rectangle.Height)
                         result.Add((image, rectangle))
                     Next
@@ -145,6 +144,29 @@ Namespace ExcelOps
                     Return Nothing
             End Select
         End Function
+        Private Shared Sub IgnoreSavedChartReferences(chartSpace As XElement, classic As Boolean)
+            ' Apply the preference only to linked data in the detached rendering model.
+            If classic Then
+                Dim chart = OpenXmlChartModel.ChartNamespace
+                If chartSpace.Descendants(chart + "multiLvlStrRef").Any() Then
+                    Throw New NotSupportedException("Reading current worksheet values for classic multi-level chart categories is not supported.")
+                End If
+                For Each reference In chartSpace.Descendants().Where(
+                    Function(item) (item.Name = chart + "numRef" OrElse item.Name = chart + "strRef") AndAlso
+                        Not String.IsNullOrWhiteSpace(item.Element(chart + "f")?.Value))
+                    For Each cache In reference.Elements().Where(Function(item) item.Name = chart + "numCache" OrElse item.Name = chart + "strCache")
+                        cache.AddAnnotation(OpenXmlChartModel.PreferLinkedValues.Instance)
+                    Next
+                Next
+            Else
+                Dim chart = OpenXmlExtendedChart.ChartExNamespace
+                For Each dimension In chartSpace.Descendants().Where(
+                    Function(item) (item.Name = chart + "numDim" OrElse item.Name = chart + "strDim") AndAlso
+                        Not String.IsNullOrWhiteSpace(item.Element(chart + "f")?.Value))
+                    dimension.Elements(chart + "level").Remove()
+                Next
+            End If
+        End Sub
 
         Friend Shared Function ApplyChartTint(color As String, tint As Double) As String
             Return ApplyTint(color, Math.Min(1, Math.Max(-1, tint)))

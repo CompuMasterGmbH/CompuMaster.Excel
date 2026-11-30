@@ -1,5 +1,6 @@
 ﻿Imports System.Globalization
 Imports System.IO
+Imports System.Xml.Linq
 Imports CompuMaster.Excel.ExcelOps
 Imports DocumentFormat.OpenXml
 Imports DocumentFormat.OpenXml.Packaging
@@ -18,6 +19,108 @@ Namespace ExcelOpsTests.Engines
         Private Const ChartDashboardSheet As String = "Dashboard"
         Private Const ChartViewSheet As String = "Chart View"
         Private Const RenamedChartDataSheet As String = "O'Brien Data"
+
+        <TestCase(51, False)>
+        <TestCase(52, False)>
+        <TestCase(53, False)>
+        <TestCase(51, True)>
+        Public Sub ChartExport_OpenXmlMatchesNativeDashboardPlot(chartType As Integer, secondaryAxis As Boolean)
+            Dim caseDirectory = CreateChartTestDirectory()
+            Dim input = Path.Combine(caseDirectory, "dashboard.xlsx")
+            Dim excel As MsExcelDataOperations = Nothing
+            Try
+                excel = CreateChartWorkbook()
+                Dim data = DirectCast(excel.Workbook.Worksheets.Item(ChartDataSheet), NativeExcel.Worksheet)
+                Dim categories = {"North", "West", "South"}
+                Dim secondaryValues = {5.0, 15, 25}
+                data.Range("D2").Value2 = "Budget"
+                For index = 0 To categories.Length - 1
+                    DirectCast(data.Cells(index + 3, 2), NativeExcel.Range).Value2 = categories(index)
+                    DirectCast(data.Cells(index + 3, 4), NativeExcel.Range).Value2 = secondaryValues(index)
+                Next
+                Dim frame = AddEmbeddedReferenceChart(data)
+                frame.Width = 360
+                frame.Height = 240
+                Dim chart = frame.Chart
+                ConfigureReferenceChart(chart, CType(chartType, NativeExcel.XlChartType))
+                Dim series = DirectCast(chart.SeriesCollection(), NativeExcel.SeriesCollection)
+                SetReferenceSeriesFill(series.Item(1), &HBD814F)
+                Dim second = series.NewSeries()
+                Dim qualifier = ChartSheetQualifier(ChartDataSheet)
+                second.Formula = "=SERIES(" & qualifier & "$D$2," & qualifier & "$B$3:$B$5," & qualifier & "$D$3:$D$5,2)"
+                SetReferenceSeriesFill(second, &H4D50C0)
+                If secondaryAxis Then
+                    second.ChartType = NativeExcel.XlChartType.xlLineMarkers
+                    second.AxisGroup = NativeExcel.XlAxisGroup.xlSecondary
+                    Dim axis = DirectCast(chart.Axes(NativeExcel.XlAxisType.xlValue, NativeExcel.XlAxisGroup.xlSecondary), NativeExcel.Axis)
+                    axis.MinimumScale = 0
+                    axis.MaximumScale = 100
+                    axis.MajorUnit = 20
+                End If
+                Dim primary = DirectCast(chart.Axes(NativeExcel.XlAxisType.xlValue), NativeExcel.Axis)
+                primary.MinimumScale = 0
+                primary.MaximumScale = If(chartType = 53, 1, 60)
+                primary.MajorUnit = If(chartType = 53, 0.25, 10)
+                If chartType = 53 Then primary.TickLabels.NumberFormat = "0%"
+                chart.HasLegend = True
+                chart.Legend.Position = NativeExcel.XlLegendPosition.xlLegendPositionBottom
+                frame.Activate()
+                Dim plot = chart.PlotArea
+                plot.InsideLeft = 51
+                plot.InsideTop = 53
+                plot.InsideWidth = 260
+                plot.InsideHeight = 140
+                excel.SaveAs(input, ExcelDataOperationsBase.SaveOptionsForDisabledCalculationEngines.NoReset)
+                Dim expectedPlot = {plot.InsideLeft * 4 / 3, plot.InsideTop * 4 / 3, plot.InsideWidth * 4 / 3, plot.InsideHeight * 4 / 3}
+                excel.Close()
+
+                Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {.DisableInitialCalculation = True}
+                Using openXml As New OpenXmlExcelDataOperations(input, ExcelDataOperationsBase.OpenMode.OpenExistingFile, options)
+                    Dim image = openXml.ExportWorksheetCharts(ChartDataSheet).Single()
+                    Dim svg As XElement
+                    Using stream = image.OpenRead()
+                        svg = XElement.Load(stream)
+                    End Using
+                    Dim ns = svg.Name.Namespace
+                    Dim clip = svg.Descendants(ns + "clipPath").Single().Element(ns + "rect")
+                    Dim rendered = {"x", "y", "width", "height"}.Select(Function(name) CDbl(clip.Attribute(name))).ToArray()
+                    Assert.That(rendered, [Is].EqualTo(expectedPlot).Within(2.0))
+                    Dim labels = svg.Elements(ns + "text").Select(Function(label) label.Value).ToArray()
+                    Assert.That(labels.Where(Function(label) categories.Contains(label)), [Is].EqualTo(categories))
+                    Assert.That(labels.Where(Function(label) label = "Revenue" OrElse label = "Budget"), [Is].EqualTo({"Revenue", "Budget"}))
+                    Assert.That(labels, Does.Contain(If(chartType = 53, "100%", "60")))
+                    Dim marks = svg.Elements(ns + "g").Single(Function(item) item.Attribute("clip-path") IsNot Nothing)
+                    Dim bars = marks.Elements(ns + "rect").ToArray()
+                    Assert.That(bars, Has.Length.EqualTo(If(secondaryAxis, 3, 6)))
+                    Dim actualSeries = bars.Where(Function(bar) CStr(bar.Attribute("fill")) = "#4F81BD").
+                        Select(Function(bar) CDbl(bar.Attribute("height")) / rendered(3)).ToArray()
+                    Dim primaryValues = {10.0, 20, 30}
+                    Dim expectedHeight = primaryValues.Select(Function(value, index) value /
+                        If(chartType = 53, value + secondaryValues(index), 60)).ToArray()
+                    Assert.That(actualSeries, [Is].EqualTo(expectedHeight).Within(0.001))
+                    If secondaryAxis Then
+                        Assert.That(labels, Does.Contain("100"))
+                        Assert.That(marks.Elements(ns + "circle").Count(), [Is].EqualTo(3))
+                    Else
+                        Dim budget = bars.Where(Function(bar) CStr(bar.Attribute("fill")) = "#C0504D").
+                            Select(Function(bar) CDbl(bar.Attribute("height")) / rendered(3)).ToArray()
+                        Dim expectedBudget = secondaryValues.Select(Function(value, index) value /
+                            If(chartType = 53, value + primaryValues(index), 60)).ToArray()
+                        Assert.That(budget, [Is].EqualTo(expectedBudget).Within(0.001))
+                    End If
+                End Using
+            Finally
+                If excel IsNot Nothing AndAlso Not excel.IsClosed Then excel.Close()
+                Directory.Delete(caseDirectory, True)
+            End Try
+        End Sub
+
+        Private Shared Sub SetReferenceSeriesFill(series As NativeExcel.Series, rgb As Integer)
+            Dim chartFormat = CallByName(series, "Format", CallType.Get)
+            Dim fill = CallByName(chartFormat, "Fill", CallType.Get)
+            Dim color = CallByName(fill, "ForeColor", CallType.Get)
+            CallByName(color, "RGB", CallType.Let, rgb)
+        End Sub
 
         ' The PNG exported by Excel must render real chart content and remain usable after the workbook closes.
         <Test>
@@ -86,6 +189,8 @@ Namespace ExcelOpsTests.Engines
                     Sub() workbook.ExportChartSheet(ChartViewSheet, New ChartExportOptions With {.Backend = ChartRenderBackend.OpenXmlSvg}))
                 Assert.Throws(Of NotSupportedException)(
                     Sub() workbook.ExportChartSheet(ChartViewSheet, New ChartExportOptions With {.Format = "svg"}))
+                Assert.Throws(Of NotSupportedException)(
+                    Sub() workbook.ExportChartSheet(ChartViewSheet, New ChartExportOptions With {.UseCurrentWorksheetValues = True}))
 
                 If formatAlias Is Nothing Then
                     sheet.Activate()

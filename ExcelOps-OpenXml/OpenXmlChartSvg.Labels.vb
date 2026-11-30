@@ -4,11 +4,14 @@ Imports CompuMaster.Excel.ExcelOps.OpenXmlChartModel
 Namespace ExcelOps
 
     Friend NotInheritable Partial Class OpenXmlChartSvg
+        Private Shared ReadOnly DefaultPieLeader As New XElement(ChartNamespace + "leaderLines")
+
         Private Sub DrawCircular()
-            Dim chartGroup = _chart.Groups(0)
+            Dim chartGroup = _chart.PrimaryGroup
             Dim hole = If(chartGroup.Kind = "pieChart", 0.0, Math.Max(0.1, Math.Min(0.9, IntValue(chartGroup.Xml, "holeSize", 50) / 100.0)))
             Dim outsideLabels = chartGroup.Xml.Descendants(ChartNamespace + "dLblPos").
-                Any(Function(position) CStr(position.Attribute("val")) = "outEnd")
+                Any(Function(position) CStr(position.Attribute("val")) = "outEnd" OrElse
+                    (CStr(position.Attribute("val")) = "bestFit" AndAlso Child(position.Parent, "layout") Is Nothing))
             Dim topClearance = If(outsideLabels, Math.Min(24, _plot.Height * 0.2), 0)
             Dim bottomClearance = If(outsideLabels, Math.Min(12, _plot.Height * 0.1), 0)
             Dim sideClearance = If(outsideLabels, Math.Min(80, _plot.Width * 0.15), 0)
@@ -17,8 +20,7 @@ Namespace ExcelOps
             Dim ringWidth = radius * (1 - hole) / chartGroup.Series.Length
             Dim centerX = _plot.Left + _plot.Width / 2
             Dim centerY = _plot.Top + topClearance + availableHeight / 2
-            Dim labels As New List(Of (Info As ChartDataLabel, X As Double, Y As Double, Align As String,
-                                           EdgeX As Double, EdgeY As Double, External As Boolean))
+            Dim labels As New List(Of PieLabelPlacement)
             For seriesIndex = 0 To chartGroup.Series.Length - 1
                 Dim series = chartGroup.Series(seriesIndex)
                 Dim maxValue = series.Values.Select(Function(val) Math.Abs(val.GetValueOrDefault())).DefaultIfEmpty().Max()
@@ -38,32 +40,139 @@ Namespace ExcelOps
                     Dim explosion = IntValue(point, "explosion", IntValue(series.Xml, "explosion", 0)) / 100.0
                     Dim x = centerX + Math.Cos(middle) * outside * explosion
                     Dim y = centerY + Math.Sin(middle) * outside * explosion
-                    Dim fill = PointColor(series, index, If(Value(chartGroup.Xml, "varyColors", "1") = "0", _chart.Accent(seriesIndex), _chart.Accent(index)))
+                    Dim fill = PointColor(series, index, If(Value(chartGroup.Xml, "varyColors", "1") = "0", PresetAccent(seriesIndex), PresetAccent(index)))
                     Dim stroke = _chart.Fill(Child(point, "spPr")?.Element(Art + "ln"), "#FFFFFF")
                     DrawSector(x, y, inside, outside, angle, finish, fill, stroke)
                     Dim dataLabelInfo = DataLabel(chartGroup, series, index, raw, share)
                     If dataLabelInfo.Text.Length > 0 Then
-                        Dim external = dataLabelInfo.Position = "outEnd"
+                        Dim external = dataLabelInfo.Position = "outEnd" OrElse
+                            (dataLabelInfo.Position = "bestFit" AndAlso dataLabelInfo.ManualLayout Is Nothing AndAlso
+                             Not FitsPieSliceLabel(dataLabelInfo, inside, outside, angle, finish))
                         Dim labelRadius = If(external, outside + 10, If(dataLabelInfo.Position = "inEnd", outside - 7, (inside + outside) / 2))
                         Dim cosine = Math.Cos(middle)
                         Dim sine = Math.Sin(middle)
                         Dim align = If(Not external, "middle", If(cosine < 0, "end", "start"))
                         Dim baseline = y + sine * labelRadius + dataLabelInfo.Size / 3
                         If external AndAlso sine < 0 Then baseline -= dataLabelInfo.Size * Math.Abs(sine) / 2
-                        labels.Add((dataLabelInfo, x + cosine * labelRadius, baseline, align,
-                                    x + cosine * outside, y + sine * outside, external))
+                        labels.Add(New PieLabelPlacement(dataLabelInfo, x + cosine * labelRadius, baseline, align,
+                                                        x + cosine * outside, y + sine * outside, external))
                     End If
                     angle = finish
                 Next
             Next
+            ArrangePieLabels(labels, centerX, radius)
             For Each item In labels
                 Dim position = PositionDataLabel(item.Info, item.X, item.Y, item.Align)
                 If item.Info.LeaderStyle IsNot Nothing AndAlso (item.External OrElse item.Info.ManualLayout IsNot Nothing) Then
                     DrawDataLabelLeader(item.Info, position, item.EdgeX, item.EdgeY)
                 End If
-                StyledLabel(position.X, position.Y, item.Info.Text, position.Align, item.Info.Style)
+                StyledLabel(position.X, position.Y, item.Text, position.Align, item.Info.Style)
             Next
         End Sub
+
+        Private Sub ArrangePieLabels(labels As IEnumerable(Of PieLabelPlacement), center As Double, radius As Double)
+            Const edgePadding As Double = 4
+            Const rowGap As Double = 2
+            For Each side In labels.Where(Function(item) item.External AndAlso item.Info.ManualLayout Is Nothing).
+                                    GroupBy(Function(item) item.Align)
+                Dim ordered = side.OrderBy(Function(item) item.Y).ToArray()
+                Dim top = _plot.Top
+                Dim bottom = _plot.Bottom
+                Dim leftSide = side.Key = "end"
+                Dim crowded = ordered.Zip(ordered.Skip(1), Function(first, second)
+                    Return second.Y - second.Info.Size < first.Y - first.Info.Size + first.Height + rowGap
+                End Function).Any(Function(overlap) overlap)
+                Dim gutterX = center + If(leftSide, -(radius + edgePadding), radius + edgePadding)
+                Dim gutterWidth = If(leftSide, gutterX, _width - gutterX) - edgePadding
+                Dim wrapped As String() = Nothing
+                If crowded AndAlso gutterWidth >= 48 Then
+                    wrapped = ordered.Select(Function(item) WrapText(item.Text, gutterWidth, item.Info.Size)).ToArray()
+                    Dim gutterHeight =
+                        ordered.Select(Function(item, index) item.Info.Size * 1.16 * wrapped(index).Split(ChrW(10)).Length).Sum() +
+                        rowGap * (ordered.Length - 1)
+                    If gutterHeight > bottom - top Then wrapped = Nothing
+                End If
+                For index = 0 To ordered.Length - 1
+                    Dim item = ordered(index)
+                    If wrapped IsNot Nothing Then
+                        item.Text = wrapped(index)
+                        item.X = gutterX
+                        Continue For
+                    End If
+                    Dim preferredWidth = item.Text.Split(ChrW(10)).Max(Function(line) Measure(line, item.Info.Style))
+                    If leftSide Then
+                        item.X = Math.Max(item.X, Math.Min(center - edgePadding, preferredWidth + edgePadding))
+                    Else
+                        item.X = Math.Min(item.X, Math.Max(center + edgePadding, _width - preferredWidth - edgePadding))
+                    End If
+                    Dim available = If(leftSide, item.X, _width - item.X) - edgePadding
+                    If preferredWidth > available AndAlso available > 0 Then item.Text = WrapText(item.Text, available, item.Info.Size)
+                Next
+                Dim required = ordered.Sum(Function(item) item.Height) + rowGap * (ordered.Length - 1)
+                If required > bottom - top Then Continue For
+
+                ' Pack from the preferred baselines and shift upward only if the last label would overflow.
+                Dim previousBottom = top - rowGap
+                For Each item In ordered
+                    item.Y = Math.Max(item.Y, previousBottom + rowGap + item.Info.Size)
+                    previousBottom = item.Y - item.Info.Size + item.Height
+                Next
+                Dim nextTop = bottom + rowGap
+                For index = ordered.Length - 1 To 0 Step -1
+                    Dim item = ordered(index)
+                    item.Y = Math.Min(item.Y, nextTop - rowGap + item.Info.Size - item.Height)
+                    nextTop = item.Y - item.Info.Size
+                Next
+            Next
+        End Sub
+
+        Private NotInheritable Class PieLabelPlacement
+            Friend ReadOnly Info As ChartDataLabel
+            Friend ReadOnly Align As String
+            Friend ReadOnly EdgeX, EdgeY As Double
+            Friend ReadOnly External As Boolean
+            Friend X, Y As Double
+            Friend Text As String
+
+            Friend Sub New(info As ChartDataLabel, x As Double, y As Double, align As String, edgeX As Double, edgeY As Double, external As Boolean)
+                Me.Info = info
+                Me.X = x
+                Me.Y = y
+                Me.Align = align
+                Me.EdgeX = edgeX
+                Me.EdgeY = edgeY
+                Me.External = external
+                Text = info.Text
+            End Sub
+
+            Friend ReadOnly Property Height As Double
+                Get
+                    Return Info.Size * 1.16 * Text.Split(ChrW(10)).Length
+                End Get
+            End Property
+        End Class
+
+        Private Shared Function FitsPieSliceLabel(info As ChartDataLabel, inner As Double, outer As Double,
+                                                   startAngle As Double, endAngle As Double) As Boolean
+            Const turn As Double = 2 * Math.PI
+            Dim lines = info.Text.Split(ChrW(10))
+            Dim halfWidth = lines.Max(Function(lineText) Measure(lineText, info.Style)) / 2 + 2
+            Dim halfHeight = lines.Length * info.Size * 0.58 + 2
+            Dim radius = (inner + outer) / 2
+            Dim middle = (startAngle + endAngle) / 2
+            Dim x = radius * Math.Cos(middle)
+            Dim y = radius * Math.Sin(middle)
+            For Each dx In {-halfWidth, halfWidth}
+                For Each dy In {-halfHeight, halfHeight}
+                    Dim distance = Math.Sqrt((x + dx) ^ 2 + (y + dy) ^ 2)
+                    If distance > outer OrElse distance < inner Then Return False
+                    Dim angle = (Math.Atan2(y + dy, x + dx) - startAngle) Mod turn
+                    If angle < 0 Then angle += turn
+                    If angle > endAngle - startAngle Then Return False
+                Next
+            Next
+            Return True
+        End Function
 
         Private Sub DrawSector(x As Double, y As Double, inner As Double, outer As Double,
                                startAngle As Double, finish As Double, fill As String, stroke As String)
@@ -159,9 +268,9 @@ Namespace ExcelOps
             Dim manualLayout = Child(Child(individual, "layout"), "manualLayout")
             If manualLayout IsNot Nothing AndAlso position = "bestFit" Then position = LabelOption({seriesLabels, groupLabels}, "dLblPos", position)
             Dim leader = If(LabelOption(options, "showLeaderLines", "0") = "1",
-                            options.Select(Function(node) Child(node, "leaderLines")).FirstOrDefault(Function(item) item IsNot Nothing), Nothing)
+                            If(options.Select(Function(node) Child(node, "leaderLines")).FirstOrDefault(Function(item) item IsNot Nothing), DefaultPieLeader), Nothing)
             Return New ChartDataLabel(String.Join(If(separator, ", "), valueList), position,
-                                      ReadTextStyle(style, If(IsCircular, 12, 11), "#404040"), manualLayout, leader)
+                                      ReadTextStyle(style, If(IsCircular, 12, 11), If(_darkPreset, "#FFFFFF", "#404040")), manualLayout, leader)
         End Function
 
         Private Sub DrawPointDataLabel(info As ChartDataLabel, x As Double, y As Double)
