@@ -97,9 +97,31 @@ The example evaluates `TRUE&1.5` as `TRUE1.5`. Omit the final argument to use th
 
 Date and time text in arithmetic follows the formula evaluation culture and workbook date system. For example, `=--"1 April 2023"` yields `45017` in the 1900 system and `43555` in the 1904 system. Leading whitespace in date text gives `#VALUE!` in arithmetic. Use `DATEVALUE` for a date string with leading whitespace. Explicit implicit intersection works with `@` and `_xlfn.SINGLE`. For example, `=@A1:A10` in row 3 uses `A3`. [Implicit intersection](https://support.microsoft.com/en-us/excel/implicit-intersection-operator)
 
-### Offline calculation with saved external data
+### External workbook calculation policies
 
-`RecalculateAll()` requires external source workbooks in the calculation session. To opt in to saved source values, use `RecalculateAllWithCachedExternalReferences()`. An open source workbook takes precedence. The offline method can read cached scalar cells and ranges with a stored value for every requested position. Supported values include numbers, text, booleans and Excel errors. An absent cache entry raises `FormulaComplexityNotSupportedException`. Operations that need external workbook metadata require a live source or the explicit whole-formula fallback.
+Select a policy when recalculating a workbook, a worksheet or a single cell.
+
+| Policy | Source of external values |
+| --- | --- |
+| `PreferOpenWorkbooks` | Recalculates referenced formulas in a source already open in the same `ExcelFormulaSession`. Uses saved link values for closed sources. This is the enum's default value. |
+| `UseCachedLinkValues` | Uses saved link values even if the source workbook is open. |
+| `OpenLinkedWorkbooks` | Uses open sources and opens linked local workbook files as needed, including transitive sources. A missing local file raises `FileNotFoundException`. |
+
+```csharp
+var uses = workbook.RecalculateAll(OpenXmlExternalReferenceMode.PreferOpenWorkbooks);
+workbook.RecalculateSheet("Summary", OpenXmlExternalReferenceMode.UseCachedLinkValues);
+workbook.RecalculateCell("Summary", 1, 1, OpenXmlExternalReferenceMode.OpenLinkedWorkbooks);
+```
+
+The parameterless `RecalculateAll()` and the other existing signatures retain their strict policy and require live external sources. Excel can ask whether to update links or follow saved refresh and trust settings. `PreferOpenWorkbooks` matches the setup used for comparison with Excel in which refresh of closed sources is disabled. [Excel workbook links](https://support.microsoft.com/en-us/excel/manage-workbook-links)
+
+For `OpenLinkedWorkbooks`, relative paths are resolved from the workbook that contains the link. Open a workbook by file path to resolve its relative links. Automatically opened sources are read-only and close at the end of the calculation. A source opened by the application stays open. Automatic loading supports local file targets. External references assembled with `INDIRECT` still require an open source. Enable automatic opening only for workbooks whose links you trust.
+
+The link cache supports scalar values and ranges with a stored value for every requested position. It preserves numbers, text, booleans and Excel errors. An absent cache entry raises `FormulaComplexityNotSupportedException`. Operations that need external workbook metadata require a live source. The returned report lists the formula cells that used a cached value, including dependent results. The workbook remains marked for recalculation when the run uses cached inputs.
+
+### Reusing a locally saved formula result
+
+Use `RecalculateAllWithCachedExternalReferences(allowSavedFormulaResults: true)` if whole-formula fallback is acceptable when a live source and the required link data are unavailable.
 
 ```csharp
 var uses = workbook.RecalculateAllWithCachedExternalReferences(allowSavedFormulaResults: true);

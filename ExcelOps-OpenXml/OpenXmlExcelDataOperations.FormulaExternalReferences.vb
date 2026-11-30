@@ -39,7 +39,8 @@ Namespace ExcelOps
                 If _externalWorkbooks.TryGetValue(index, source) Then Return source
 
                 Dim uri = _owner.ExternalWorkbookUri(index)
-                Dim workbook = FindExternalWorkbook(uri)
+                Dim workbook = If(_run.ExternalScope?.Mode = OpenXmlExternalReferenceMode.UseCachedLinkValues,
+                                  Nothing, FindExternalWorkbook(uri, allowOpen:=True))
                 If workbook Is Nothing Then
                     If allowOffline AndAlso _run.OfflineCache IsNot Nothing Then Return Nothing
                     Throw New UnavailableExternalWorkbookException(index)
@@ -63,6 +64,7 @@ Namespace ExcelOps
             End Function
 
             Private Function FindWorkbookForTextReference(qualifier As String, ByRef sheet As String) As OpenXmlExcelDataOperations
+                If _run.ExternalScope?.Mode = OpenXmlExternalReferenceMode.UseCachedLinkValues Then Return Nothing
                 Dim closing = qualifier.LastIndexOf("]"c)
                 If closing < 0 Then Return Nothing
                 Dim opening = qualifier.LastIndexOf("["c, closing)
@@ -75,8 +77,8 @@ Namespace ExcelOps
                 Return FindExternalWorkbook(uri)
             End Function
 
-            Private Function FindExternalWorkbook(uri As Uri) As OpenXmlExcelDataOperations
-                If uri Is Nothing OrElse _run.Session Is Nothing Then Return Nothing
+            Private Function FindExternalWorkbook(uri As Uri, Optional allowOpen As Boolean = False) As OpenXmlExcelDataOperations
+                If uri Is Nothing OrElse (_run.Session Is Nothing AndAlso _run.ExternalScope Is Nothing) Then Return Nothing
                 Dim session = _owner.WorkbookSession
                 If Not uri.IsAbsoluteUri AndAlso session IsNot Nothing Then
                     Dim temporaryLinks As IReadOnlyDictionary(Of String, Uri) = Nothing
@@ -102,13 +104,28 @@ Namespace ExcelOps
                 End If
 
                 If linkedPath IsNot Nothing Then
-                    Dim comparison = If(Path.DirectorySeparatorChar = "\"c, StringComparison.OrdinalIgnoreCase, StringComparison.Ordinal)
-                    Dim pathMatch = _run.Session.Workbooks.Values.OfType(Of OpenXmlExcelDataOperations)().FirstOrDefault(
-                        Function(workbook) Not workbook.IsClosed AndAlso String.Equals(ReferencePath(workbook), linkedPath, comparison))
+                    Dim scoped = _run.ExternalScope?.FindOpened(linkedPath)
+                    If scoped IsNot Nothing Then Return scoped
+                    Dim pathMatch = _run.Session?.Workbooks.Values.OfType(Of OpenXmlExcelDataOperations)().FirstOrDefault(
+                        Function(workbook) Not workbook.IsClosed AndAlso
+                            String.Equals(ReferencePath(workbook), linkedPath, ExternalCalculationScope.PathComparison))
                     If pathMatch IsNot Nothing Then Return pathMatch
                 End If
 
-                If relativePath Is Nothing OrElse Path.GetFileName(relativePath) <> relativePath Then Return Nothing
+                Dim temporaryWorkbook = FindTemporaryWorkbook(relativePath)
+                If temporaryWorkbook IsNot Nothing Then Return temporaryWorkbook
+
+                If allowOpen AndAlso linkedPath IsNot Nothing AndAlso
+                    _run.ExternalScope?.Mode = OpenXmlExternalReferenceMode.OpenLinkedWorkbooks Then
+                    Dim opened = _run.ExternalScope.OpenSource(linkedPath, _owner)
+                    _run.Session = _run.ExternalScope.Root._formulaSession?.Snapshot()
+                    Return opened
+                End If
+                Return Nothing
+            End Function
+
+            Private Function FindTemporaryWorkbook(relativePath As String) As OpenXmlExcelDataOperations
+                If _run.Session Is Nothing OrElse relativePath Is Nothing OrElse Path.GetFileName(relativePath) <> relativePath Then Return Nothing
                 Dim temporaryMatch = _run.Session.Workbooks.Values.OfType(Of OpenXmlExcelDataOperations)().FirstOrDefault(
                     Function(workbook) Not workbook.IsClosed AndAlso String.Equals(workbook.TemporaryWorkbookName, relativePath, StringComparison.Ordinal))
                 If temporaryMatch IsNot Nothing Then Return temporaryMatch

@@ -60,7 +60,66 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
-    Private Shared Function OpenOfflineCacheFixture(includeLinkValues As Boolean, savedFormulaResult As String) As OpenXmlExcelDataOperations
+    <Test>
+    Public Sub ExternalReferencePolicies_ChooseLiveOrSavedValuesAndReleaseAutoOpenedSources()
+        Dim directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))
+        System.IO.Directory.CreateDirectory(directory)
+        Try
+            Dim bookPath = Path.Combine(directory, "consumer.xlsx")
+            Dim sourcePath = Path.Combine(directory, "offline-source.xlsx")
+            Dim session As New ExcelFormulaSession()
+            Dim options As New ExcelDataOperationsOptions(WriteProtectionMode.ReadOnly) With {
+                .DisableCalculationEngine = False, .DisableInitialCalculation = True, .FormulaSession = session
+            }
+            Using consumer = OpenOfflineCacheFixture(True, Nothing, bookPath, options)
+                ' The workbook contains a saved link value of 32 and a local input of 10.
+                Dim uses = consumer.RecalculateAll(OpenXmlExternalReferenceMode.PreferOpenWorkbooks)
+                Assert.That(uses.Select(Function(item) item.Source), Does.Contain(OpenXmlExternalFormulaCacheSource.ExternalLink))
+                Assert.That(consumer.LookupCellValue(Of Double)("Results", 0, 1, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(42.0))
+                Dim missing = Assert.Throws(Of FileNotFoundException)(
+                    Sub() consumer.RecalculateAll(OpenXmlExternalReferenceMode.OpenLinkedWorkbooks))
+                Assert.That(missing.FileName, [Is].EqualTo(sourcePath))
+
+                CreateExternalPolicySource(sourcePath)
+                Dim original = File.ReadAllBytes(sourcePath)
+                uses = consumer.RecalculateSheet("Results", OpenXmlExternalReferenceMode.OpenLinkedWorkbooks)
+                Assert.That(uses, [Is].Empty)
+                Assert.That(consumer.LookupCellValue(Of Double)("Results", 0, 1, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(50.0))
+                Assert.That(File.ReadAllBytes(sourcePath), [Is].EqualTo(original))
+
+                ' Reopening the same path in the session also checks that the automatic source was unregistered.
+                Using live As New OpenXmlExcelDataOperations(sourcePath, ExcelDataOperationsBase.OpenMode.OpenExistingFile, options)
+                    Dim cell As New ExcelCell("Results", 0, 1, ExcelCell.ValueTypes.All)
+                    uses = consumer.RecalculateCell(cell, OpenXmlExternalReferenceMode.UseCachedLinkValues)
+                    Assert.That(uses, [Is].Not.Empty)
+                    Assert.That(consumer.LookupCellValue(Of Double)("Results", 0, 1, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(42.0))
+
+                    uses = consumer.RecalculateCell("Results", 0, 2, OpenXmlExternalReferenceMode.PreferOpenWorkbooks)
+                    Assert.That(uses, [Is].Empty)
+                    Assert.That(consumer.LookupCellValue(Of Double)("Results", 0, 2, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(51.0))
+                    consumer.RecalculateAll(OpenXmlExternalReferenceMode.OpenLinkedWorkbooks)
+                    Assert.That(live.IsClosed, [Is].False)
+                End Using
+            End Using
+        Finally
+            System.IO.Directory.Delete(directory, recursive:=True)
+        End Try
+    End Sub
+
+    Private Shared Sub CreateExternalPolicySource(path As String)
+        Using document = SpreadsheetDocument.Create(path, SpreadsheetDocumentType.Workbook)
+            Dim book = document.AddWorkbookPart()
+            Dim worksheet = book.AddNewPart(Of WorksheetPart)()
+            worksheet.Worksheet = New Worksheet(New SheetData(
+                New Row(New Cell With {.CellReference = "A1", .CellFormula = New CellFormula("A2*2"), .CellValue = New CellValue("2")},
+                        ValueCell("B1", 4)) With {.RowIndex = 1UI},
+                New Row(ValueCell("A2", 20)) With {.RowIndex = 2UI}))
+            book.Workbook = New Workbook(New Sheets(New Sheet With {.Name = "Input", .SheetId = 1UI, .Id = book.GetIdOfPart(worksheet)}))
+        End Using
+    End Sub
+
+    Private Shared Function OpenOfflineCacheFixture(includeLinkValues As Boolean, savedFormulaResult As String,
+                                                    Optional path As String = Nothing, Optional options As ExcelDataOperationsOptions = Nothing) As OpenXmlExcelDataOperations
         Using output As New MemoryStream()
             Using document = SpreadsheetDocument.Create(output, SpreadsheetDocumentType.Workbook)
                 Dim book = document.AddWorkbookPart()
@@ -92,8 +151,12 @@ Partial Public Class OpenXmlExcelOpsTest
                 book.Workbook = New Workbook(New Sheets(New Sheet With {.Name = "Results", .SheetId = 1UI, .Id = book.GetIdOfPart(worksheet)}),
                     New ExternalReferences(New ExternalReference With {.Id = book.GetIdOfPart(link)}))
             End Using
-            Dim options As New ExcelDataOperationsOptions(WriteProtectionMode.ReadOnly) With {.DisableCalculationEngine = False, .DisableInitialCalculation = True}
-            Return New OpenXmlExcelDataOperations(output.ToArray(), options)
+            options = If(options, New ExcelDataOperationsOptions(WriteProtectionMode.ReadOnly) With {
+                .DisableCalculationEngine = False, .DisableInitialCalculation = True
+            })
+            If path Is Nothing Then Return New OpenXmlExcelDataOperations(output.ToArray(), options)
+            File.WriteAllBytes(path, output.ToArray())
+            Return New OpenXmlExcelDataOperations(path, ExcelDataOperationsBase.OpenMode.OpenExistingFile, options)
         End Using
     End Function
 

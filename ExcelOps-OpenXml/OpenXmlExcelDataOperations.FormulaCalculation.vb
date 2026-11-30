@@ -15,7 +15,7 @@ Namespace ExcelOps
         End Sub
 
         ''' <inheritdoc/>
-        Public Overrides Sub RecalculateSheet(sheetName As String)
+        Public Overloads Overrides Sub RecalculateSheet(sheetName As String)
             Using LockWorkbookOperation()
                 EnsureCalculationEnabled()
                 GetWorksheetPart(sheetName)
@@ -23,11 +23,12 @@ Namespace ExcelOps
             End Using
         End Sub
 
-        Private Sub RecalculateSheets(sheetNames As IEnumerable(Of String), Optional offlineCache As OfflineFormulaCacheTrace = Nothing)
+        Private Sub RecalculateSheets(sheetNames As IEnumerable(Of String), Optional offlineCache As OfflineFormulaCacheTrace = Nothing,
+                                      Optional externalScope As ExternalCalculationScope = Nothing)
             Dim previousLastCells = _recalculationLastCells
             _recalculationLastCells = New Dictionary(Of WorksheetPart, (RowIndex As Integer, ColumnIndex As Integer))
             Try
-                Dim calculation As New FormulaCalculation(Me, offlineCache)
+                Dim calculation As New FormulaCalculation(Me, offlineCache, externalScope)
                 If sheetNames Is Nothing Then
                     calculation.RecalculateWorkbook()
                 Else
@@ -42,19 +43,26 @@ Namespace ExcelOps
         End Sub
 
         ''' <inheritdoc/>
-        Public Overrides Sub RecalculateCell(sheetName As String, rowIndex As Integer, columnIndex As Integer, throwExceptionOnCalculationError As Boolean)
+        Public Overloads Overrides Sub RecalculateCell(sheetName As String, rowIndex As Integer, columnIndex As Integer, throwExceptionOnCalculationError As Boolean)
             Using LockWorkbookOperation()
-                    EnsureCalculationEnabled()
-                    ValidateCoordinates(rowIndex, columnIndex)
-                    Dim formula = GetCell(sheetName, rowIndex, columnIndex)?.CellFormula
-                    If formula Is Nothing AndAlso Not IsGroupedFormulaCell(GetWorksheetPart(sheetName), sheetName, rowIndex, columnIndex, formula, includeShared:=False) Then Return
-                    Dim calculation As New FormulaCalculation(Me)
-                    calculation.ReadCell(sheetName, rowIndex, columnIndex)
-                    calculation.Commit()
-                    If throwExceptionOnCalculationError Then
-                        ThrowIfFormulaError(sheetName, rowIndex, columnIndex, calculation.ReadCell(sheetName, rowIndex, columnIndex))
-                    End If
+                EnsureCalculationEnabled()
+                RecalculateTargetCell(sheetName, rowIndex, columnIndex, throwExceptionOnCalculationError)
             End Using
+        End Sub
+
+        Private Sub RecalculateTargetCell(sheetName As String, rowIndex As Integer, columnIndex As Integer,
+                                          throwExceptionOnCalculationError As Boolean,
+                                          Optional offlineCache As OfflineFormulaCacheTrace = Nothing,
+                                          Optional externalScope As ExternalCalculationScope = Nothing)
+            ValidateCoordinates(rowIndex, columnIndex)
+            Dim formula = GetCell(sheetName, rowIndex, columnIndex)?.CellFormula
+            If formula Is Nothing AndAlso Not IsGroupedFormulaCell(GetWorksheetPart(sheetName), sheetName, rowIndex, columnIndex, formula, includeShared:=False) Then Return
+            Dim calculation As New FormulaCalculation(Me, offlineCache, externalScope)
+            calculation.ReadCell(sheetName, rowIndex, columnIndex)
+            calculation.Commit()
+            If throwExceptionOnCalculationError Then
+                ThrowIfFormulaError(sheetName, rowIndex, columnIndex, calculation.ReadCell(sheetName, rowIndex, columnIndex))
+            End If
         End Sub
 
         ''' <inheritdoc/>
@@ -133,8 +141,9 @@ Namespace ExcelOps
             Private ReadOnly _results As New Dictionary(Of Cell, (Part As WorksheetPart, Location As FormulaLocation, Result As Object))
             Private ReadOnly _run As CalculationRun
 
-            Friend Sub New(owner As OpenXmlExcelDataOperations, Optional offlineCache As OfflineFormulaCacheTrace = Nothing)
-                Me.New(owner, New CalculationRun(owner, owner._formulaSession?.Snapshot(), offlineCache:=offlineCache))
+            Friend Sub New(owner As OpenXmlExcelDataOperations, Optional offlineCache As OfflineFormulaCacheTrace = Nothing,
+                           Optional externalScope As ExternalCalculationScope = Nothing)
+                Me.New(owner, New CalculationRun(owner, owner._formulaSession?.Snapshot(), offlineCache:=offlineCache, externalScope:=externalScope))
             End Sub
 
             Friend Sub New(owner As OpenXmlExcelDataOperations, session As ExcelFormulaSessionSnapshot, sourcePath As String)
@@ -560,7 +569,8 @@ Namespace ExcelOps
                 Friend IterationWorkbook As OpenXmlExcelDataOperations
                 Friend IterationsApplied As Boolean
                 Friend ReadOnly TemporaryLinks As New Dictionary(Of OpenXmlWorkbookSession, IReadOnlyDictionary(Of String, Uri))
-                Friend ReadOnly Session As ExcelFormulaSessionSnapshot
+                Friend Session As ExcelFormulaSessionSnapshot
+                Friend ReadOnly ExternalScope As ExternalCalculationScope
                 Friend ReadOnly OfflineCache As OfflineFormulaCacheTrace
                 Friend ReadOnly CopyWorkbook As OpenXmlExcelDataOperations
                 Friend ReadOnly CopySourcePath As String
@@ -586,8 +596,10 @@ Namespace ExcelOps
 
                 Friend Sub New(owner As OpenXmlExcelDataOperations, session As ExcelFormulaSessionSnapshot,
                                Optional copyWorkbook As OpenXmlExcelDataOperations = Nothing, Optional copySourcePath As String = Nothing,
-                               Optional offlineCache As OfflineFormulaCacheTrace = Nothing)
+                               Optional offlineCache As OfflineFormulaCacheTrace = Nothing,
+                               Optional externalScope As ExternalCalculationScope = Nothing)
                     Me.Session = session
+                    Me.ExternalScope = externalScope
                     Me.OfflineCache = offlineCache
                     Me.CopyWorkbook = copyWorkbook
                     Me.CopySourcePath = copySourcePath
@@ -600,6 +612,7 @@ Namespace ExcelOps
                 End Sub
                 Friend Sub New(parent As CalculationRun, inputs As IReadOnlyDictionary(Of FormulaLocation, Object))
                     Session = parent.Session
+                    ExternalScope = parent.ExternalScope
                     CopyWorkbook = parent.CopyWorkbook
                     CopySourcePath = parent.CopySourcePath
                     LocalTime = parent.LocalTime
