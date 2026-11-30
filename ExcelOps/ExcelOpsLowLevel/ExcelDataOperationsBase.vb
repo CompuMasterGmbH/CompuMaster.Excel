@@ -2959,6 +2959,18 @@ Namespace ExcelOps
         Protected Shared Function ApplyTint(hex As String, tint As Double) As String
             If Double.IsNaN(tint) OrElse tint < -1 OrElse tint > 1 Then Throw New ArgumentOutOfRangeException(NameOf(tint))
             If tint = 0 Then Return hex
+            ' Truncating only the final sum changes several Excel colors by one RGB level.
+            Return TransformLuminance(hex, Function(luminance) If(tint < 0,
+                CInt(Math.Floor(luminance * (1 + tint))),
+                CInt(Math.Floor(luminance * (1 - tint))) + 240 - CInt(Math.Floor(240 * (1 - tint)))))
+        End Function
+
+        Friend Shared Function ApplyLuminance(hex As String, modulation As Double, offset As Double) As String
+            If modulation = 1 AndAlso offset = 0 Then Return hex
+            Return TransformLuminance(hex, Function(luminance) CInt(Math.Max(0, Math.Min(240, Math.Round(luminance * modulation + 240 * offset)))))
+        End Function
+
+        Private Shared Function TransformLuminance(hex As String, transform As Func(Of Integer, Integer)) As String
             Dim r = Convert.ToInt32(hex.Substring(1, 2), 16)
             Dim g = Convert.ToInt32(hex.Substring(3, 2), 16)
             Dim b = Convert.ToInt32(hex.Substring(5, 2), 16)
@@ -2978,12 +2990,7 @@ Namespace ExcelOps
                 hue = If(maximum = r, blueDelta - greenDelta,
                          If(maximum = g, 80 + redDelta - blueDelta, 160 + greenDelta - redDelta))
             End If
-            If tint < 0 Then
-                luminance = CInt(Math.Floor(luminance * (1 + tint)))
-            Else
-                ' Truncating only the final sum changes several Excel colors by one RGB level.
-                luminance = CInt(Math.Floor(luminance * (1 - tint))) + 240 - CInt(Math.Floor(240 * (1 - tint)))
-            End If
+            luminance = transform(luminance)
             Dim upper = If(luminance <= 120, (luminance * (240 + saturation) + 120) \ 240,
                            luminance + saturation - (luminance * saturation + 120) \ 240)
             Dim lower = 2 * luminance - upper

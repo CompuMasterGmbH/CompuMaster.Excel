@@ -60,6 +60,67 @@ Namespace ExcelOpsTests.Engines
             End Try
         End Sub
 
+        ' Verifies that encoded export preserves native image bytes, metadata and chart order.
+        <TestCase(Nothing, "png", "image/png", "89504E47")>
+        <TestCase(".JPEG", "jpg", "image/jpeg", "FFD8FF")>
+        <TestCase("gif", "gif", "image/gif", "474946")>
+        Public Sub ChartExport_EncodedNativeFilters(formatAlias As String, extension As String, mediaType As String, signature As String)
+            Dim options = If(formatAlias Is Nothing, Nothing, New ChartExportOptions With {.Backend = ChartRenderBackend.NativeExcel, .Format = formatAlias})
+            Dim embedded As IReadOnlyList(Of RenderedChart) = Nothing
+            Dim chartSheet As RenderedChart = Nothing
+            Dim workbook = CreateChartWorkbook()
+            Try
+                Dim data = DirectCast(workbook.Workbook.Worksheets.Item(ChartDataSheet), NativeExcel.Worksheet)
+                Dim first = AddEmbeddedReferenceChart(data)
+                Dim second = AddEmbeddedReferenceChart(data)
+                Dim sheet = AddReferenceChartSheet(workbook.Workbook, data)
+                ConfigureReferenceChart(first.Chart, NativeExcel.XlChartType.xlColumnClustered)
+                ConfigureReferenceChart(second.Chart, NativeExcel.XlChartType.xlLineMarkers)
+                ConfigureReferenceChart(sheet, NativeExcel.XlChartType.xlColumnClustered)
+                embedded = workbook.ExportWorksheetCharts(ChartDataSheet, options)
+                Assert.That(embedded.Select(Function(image) image.Name), [Is].EqualTo({first.Name, second.Name}))
+                chartSheet = workbook.ExportChartSheet(ChartViewSheet, options)
+                Assert.That(chartSheet.Name, [Is].EqualTo(ChartViewSheet))
+
+                Assert.Throws(Of NotSupportedException)(
+                    Sub() workbook.ExportChartSheet(ChartViewSheet, New ChartExportOptions With {.Backend = ChartRenderBackend.OpenXmlSvg}))
+                Assert.Throws(Of NotSupportedException)(
+                    Sub() workbook.ExportChartSheet(ChartViewSheet, New ChartExportOptions With {.Format = "svg"}))
+
+                If formatAlias Is Nothing Then
+                    sheet.Activate()
+                    Assert.That(workbook.SelectedSheetName(), [Is].EqualTo(ChartViewSheet))
+                    Dim htmlOptions As New HtmlWorkbookExportOptions With {
+                        .ExportWorkSheets = False, .ExportChartSheets = True, .ChartOutputMode = HtmlChartOutputMode.Embed
+                    }
+                    Assert.That(workbook.ExportWorkbookToHtml(htmlOptions).ToString(), Does.Contain("src=""data:image/png;base64,"))
+
+                    Dim outputDirectory = CreateChartTestDirectory()
+                    Try
+                        Dim target = Path.Combine(outputDirectory, "chart.html")
+                        htmlOptions.ChartOutputMode = HtmlChartOutputMode.Files
+                        workbook.ExportWorkbookToHtml(target, htmlOptions)
+                        Dim asset = Directory.EnumerateFiles(outputDirectory, "*.png", SearchOption.AllDirectories).Single()
+                        Dim source = Path.GetFileName(Path.GetDirectoryName(asset)) & "/" & Path.GetFileName(asset)
+                        Assert.That(File.ReadAllBytes(asset).Take(4), [Is].EqualTo(New Byte() {&H89, &H50, &H4E, &H47}))
+                        Assert.That(File.ReadAllText(target), Does.Contain("src=""" & source & """"))
+                    Finally
+                        Directory.Delete(outputDirectory, True)
+                    End Try
+                End If
+            Finally
+                workbook.Close()
+            End Try
+            For Each image In embedded.Concat({chartSheet})
+                Assert.That(image.FileExtension, [Is].EqualTo(extension))
+                Assert.That(image.MediaType, [Is].EqualTo(mediaType))
+                Assert.That(BitConverter.ToString(image.ToArray(), 0, signature.Length \ 2).Replace("-", ""), [Is].EqualTo(signature))
+                Using stream = image.OpenRead(), decoded = System.Drawing.Image.FromStream(stream)
+                    AssertChartImageContent(decoded)
+                End Using
+            Next
+        End Sub
+
         Private Shared Sub AssertChartImageContent(image As System.Drawing.Image)
             Assert.That(image.Width, [Is].GreaterThan(100))
             Assert.That(image.Height, [Is].GreaterThan(100))

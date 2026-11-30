@@ -7,10 +7,18 @@ Namespace ExcelOps
         Private Sub DrawCircular()
             Dim chartGroup = _chart.Groups(0)
             Dim hole = If(chartGroup.Kind = "pieChart", 0.0, Math.Max(0.1, Math.Min(0.9, IntValue(chartGroup.Xml, "holeSize", 50) / 100.0)))
-            Dim radius = Math.Min(_plot.Width, _plot.Height) / 2
+            Dim outsideLabels = chartGroup.Xml.Descendants(ChartNamespace + "dLblPos").
+                Any(Function(position) CStr(position.Attribute("val")) = "outEnd")
+            Dim topClearance = If(outsideLabels, Math.Min(24, _plot.Height * 0.2), 0)
+            Dim bottomClearance = If(outsideLabels, Math.Min(12, _plot.Height * 0.1), 0)
+            Dim sideClearance = If(outsideLabels, Math.Min(80, _plot.Width * 0.15), 0)
+            Dim availableHeight = _plot.Height - topClearance - bottomClearance
+            Dim radius = Math.Min(_plot.Width - 2 * sideClearance, availableHeight) / 2
             Dim ringWidth = radius * (1 - hole) / chartGroup.Series.Length
             Dim centerX = _plot.Left + _plot.Width / 2
-            Dim centerY = _plot.Top + _plot.Height / 2
+            Dim centerY = _plot.Top + topClearance + availableHeight / 2
+            Dim labels As New List(Of (Info As ChartDataLabel, X As Double, Y As Double, Align As String,
+                                           EdgeX As Double, EdgeY As Double, External As Boolean))
             For seriesIndex = 0 To chartGroup.Series.Length - 1
                 Dim series = chartGroup.Series(seriesIndex)
                 Dim maxValue = series.Values.Select(Function(val) Math.Abs(val.GetValueOrDefault())).DefaultIfEmpty().Max()
@@ -35,13 +43,25 @@ Namespace ExcelOps
                     DrawSector(x, y, inside, outside, angle, finish, fill, stroke)
                     Dim dataLabelInfo = DataLabel(chartGroup, series, index, raw, share)
                     If dataLabelInfo.Text.Length > 0 Then
-                        Dim labelRadius = If(dataLabelInfo.Position = "outEnd", outside + 10, If(dataLabelInfo.Position = "inEnd", outside - 7, (inside + outside) / 2))
-                        Dim align = If(dataLabelInfo.Position <> "outEnd", "middle", If(Math.Cos(middle) < 0, "end", "start"))
-                        Label(x + Math.Cos(middle) * labelRadius, y + Math.Sin(middle) * labelRadius + dataLabelInfo.Size / 3,
-                              dataLabelInfo.Text, align, dataLabelInfo.Size, dataLabelInfo.Color)
+                        Dim external = dataLabelInfo.Position = "outEnd"
+                        Dim labelRadius = If(external, outside + 10, If(dataLabelInfo.Position = "inEnd", outside - 7, (inside + outside) / 2))
+                        Dim cosine = Math.Cos(middle)
+                        Dim sine = Math.Sin(middle)
+                        Dim align = If(Not external, "middle", If(cosine < 0, "end", "start"))
+                        Dim baseline = y + sine * labelRadius + dataLabelInfo.Size / 3
+                        If external AndAlso sine < 0 Then baseline -= dataLabelInfo.Size * Math.Abs(sine) / 2
+                        labels.Add((dataLabelInfo, x + cosine * labelRadius, baseline, align,
+                                    x + cosine * outside, y + sine * outside, external))
                     End If
                     angle = finish
                 Next
+            Next
+            For Each item In labels
+                Dim position = PositionDataLabel(item.Info, item.X, item.Y, item.Align)
+                If item.Info.LeaderStyle IsNot Nothing AndAlso (item.External OrElse item.Info.ManualLayout IsNot Nothing) Then
+                    DrawDataLabelLeader(item.Info, position, item.EdgeX, item.EdgeY)
+                End If
+                StyledLabel(position.X, position.Y, item.Info.Text, position.Align, item.Info.Style)
             Next
         End Sub
 
@@ -88,11 +108,14 @@ Namespace ExcelOps
                     If band.Group.Grouping = "percentStacked" Then share = band.Upper(i)(index).Value - band.Lower(i)(index)
                     Dim dataLabelInfo = DataLabel(band.Group, series, index, raw.Value, share)
                     If dataLabelInfo.Text.Length = 0 OrElse Not scale.Contains(band.Upper(i)(index).Value) Then Continue For
-                    Dim color = dataLabelInfo.Color
                     Dim category = If(band.Group.Kind = "barChart", BarCenter(band.Group, i, index, horizontal, reversed),
                                       CategoryPosition(index, horizontal, reversed, onTicks))
                     Dim start = ValuePosition(band.Lower(i)(index), scale, horizontal)
                     Dim finish = ValuePosition(band.Upper(i)(index).Value, scale, horizontal)
+                    If band.Group.Kind <> "barChart" Then
+                        DrawPointDataLabel(dataLabelInfo, category, finish)
+                        Continue For
+                    End If
                     Dim direction = Math.Sign(finish - start)
                     Dim labelPoint = finish + direction * 5
                     Select Case dataLabelInfo.Position
@@ -101,22 +124,24 @@ Namespace ExcelOps
                         Case "inBase" : labelPoint = start + direction * (dataLabelInfo.Size + 3)
                     End Select
                     If horizontal Then
-                        Label(labelPoint, category + dataLabelInfo.Size / 3, dataLabelInfo.Text, If(dataLabelInfo.Position = "outEnd", If(direction > 0, "start", "end"), "middle"), dataLabelInfo.Size, color)
+                        DrawDataLabel(dataLabelInfo, labelPoint, category + dataLabelInfo.Size / 3,
+                                      If(dataLabelInfo.Position = "outEnd", If(direction > 0, "start", "end"), "middle"))
                     Else
-                        Label(category, labelPoint + If(dataLabelInfo.Position = "ctr", dataLabelInfo.Size / 3, 0), dataLabelInfo.Text, "middle", dataLabelInfo.Size, color)
+                        DrawDataLabel(dataLabelInfo, category, labelPoint + If(dataLabelInfo.Position = "ctr", dataLabelInfo.Size / 3, 0), "middle")
                     End If
                 Next
             Next
         End Sub
 
         Private Function DataLabel(group As Group, series As SeriesData, index As Integer, raw As Double, share As Double?,
-                                   Optional numericCategory As String = Nothing, Optional bubbleSize As Double? = Nothing) As (Text As String, Position As String, Size As Double, Color As String)
+                                   Optional numericCategory As String = Nothing, Optional bubbleSize As Double? = Nothing) As ChartDataLabel
             Dim groupLabels = Child(group.Xml, "dLbls")
             Dim seriesLabels = Child(series.Xml, "dLbls")
-            If groupLabels Is Nothing AndAlso seriesLabels Is Nothing Then Return (String.Empty, Nothing, 0, Nothing)
-            Dim individual = If(seriesLabels, groupLabels).Elements(ChartNamespace + "dLbl").FirstOrDefault(Function(node) IntValue(node, "idx", -1) = index)
+            If groupLabels Is Nothing AndAlso seriesLabels Is Nothing Then Return New ChartDataLabel(String.Empty, Nothing, Nothing, Nothing, Nothing)
+            Dim individual = If(seriesLabels?.Elements(ChartNamespace + "dLbl").FirstOrDefault(Function(node) IntValue(node, "idx", -1) = index),
+                                groupLabels?.Elements(ChartNamespace + "dLbl").FirstOrDefault(Function(node) IntValue(node, "idx", -1) = index))
             Dim options = {individual, seriesLabels, groupLabels}
-            If LabelOption(options, "delete", "0") = "1" Then Return (String.Empty, Nothing, 0, Nothing)
+            If LabelOption(options, "delete", "0") = "1" Then Return New ChartDataLabel(String.Empty, Nothing, Nothing, Nothing, Nothing)
             Dim style = options.FirstOrDefault(Function(node) Child(node, "txPr") IsNot Nothing)
             Dim format = options.Select(Function(node) CStr(Child(node, "numFmt")?.Attribute("formatCode"))).FirstOrDefault(Function(code) code IsNot Nothing)
             Dim valueList As New List(Of String)
@@ -125,14 +150,78 @@ Namespace ExcelOps
             Else
                 If LabelOption(options, "showSerName", "0") = "1" Then valueList.Add(series.Name)
                 If LabelOption(options, "showCatName", "0") = "1" Then valueList.Add(If(numericCategory, Category(index)))
-                If LabelOption(options, "showVal", "0") = "1" Then valueList.Add(FormatNumber(raw, format))
+                If LabelOption(options, "showVal", "0") = "1" Then valueList.Add(FormatNumber(raw, If(format, series.ValueFormat)))
                 If bubbleSize.HasValue AndAlso LabelOption(options, "showBubbleSize", "0") = "1" Then valueList.Add(FormatNumber(bubbleSize.Value, format))
                 If share.HasValue AndAlso LabelOption(options, "showPercent", "0") = "1" Then valueList.Add(FormatNumber(share.Value, If(format, "0%")))
             End If
             Dim separator = options.Select(Function(node) Child(node, "separator")?.Value).FirstOrDefault(Function(value) value IsNot Nothing)
             Dim position = LabelOption(options, "dLblPos", If(IsCircular OrElse group.Stacked, "ctr", "outEnd"))
-            Return (String.Join(If(separator, ", "), valueList), position, TextSize(style, 11), TextColor(style, "#404040"))
+            Dim manualLayout = Child(Child(individual, "layout"), "manualLayout")
+            If manualLayout IsNot Nothing AndAlso position = "bestFit" Then position = LabelOption({seriesLabels, groupLabels}, "dLblPos", position)
+            Dim leader = If(LabelOption(options, "showLeaderLines", "0") = "1",
+                            options.Select(Function(node) Child(node, "leaderLines")).FirstOrDefault(Function(item) item IsNot Nothing), Nothing)
+            Return New ChartDataLabel(String.Join(If(separator, ", "), valueList), position,
+                                      ReadTextStyle(style, If(IsCircular, 12, 11), "#404040"), manualLayout, leader)
         End Function
+
+        Private Sub DrawPointDataLabel(info As ChartDataLabel, x As Double, y As Double)
+            Select Case info.Position
+                Case "l" : DrawDataLabel(info, x - 5, y + info.Size / 3, "end")
+                Case "r" : DrawDataLabel(info, x + 5, y + info.Size / 3, "start")
+                Case "b" : DrawDataLabel(info, x, y + info.Size + 5, "middle")
+                Case "ctr" : DrawDataLabel(info, x, y + info.Size / 3, "middle")
+                Case Else : DrawDataLabel(info, x, y - 5, "middle")
+            End Select
+        End Sub
+
+        Private Sub DrawDataLabel(info As ChartDataLabel, x As Double, y As Double, align As String)
+            Dim placement = PositionDataLabel(info, x, y, align)
+            StyledLabel(placement.X, placement.Y, info.Text, placement.Align, info.Style)
+        End Sub
+
+        Private Function PositionDataLabel(info As ChartDataLabel, x As Double, y As Double, align As String) As (X As Double, Y As Double, Align As String)
+            If info.ManualLayout Is Nothing Then Return (x, y, align)
+            Dim textWidth = info.Text.Split(ChrW(10)).Max(Function(line) Measure(line, info.Style))
+            Dim padding = info.Size * 0.75
+            Dim textLeft = x - If(align = "end", textWidth, If(align = "middle", textWidth / 2, 0))
+            Dim saved = ReadManualAnnotationPosition(info.ManualLayout, textLeft - padding, y - info.Size * 1.3)
+            Return (If(saved.X.HasValue, saved.X.GetValueOrDefault() + padding, x),
+                    If(saved.Y.HasValue, saved.Y.GetValueOrDefault() + info.Size * 1.3, y),
+                    If(saved.X.HasValue, "start", align))
+        End Function
+
+        Private Sub DrawDataLabelLeader(info As ChartDataLabel, position As (X As Double, Y As Double, Align As String), edgeX As Double, edgeY As Double)
+            Dim style = Child(info.LeaderStyle, "spPr")?.Element(Art + "ln")
+            Dim color = _chart.Fill(style, "#808080")
+            If color = "none" Then Return
+            Dim endX = position.X + If(position.Align = "end", 3, -3)
+            Dim endY = position.Y - info.Size / 3
+            Dim elbow = endX + If(edgeX < endX, -5, 5)
+            Dim width = Number(CStr(style?.Attribute("w"))).GetValueOrDefault(9525) / 9525
+            Path($"M{N(edgeX)} {N(edgeY)} L{N(elbow)} {N(endY)} H{N(endX)}", "none", color, width)
+        End Sub
+
+        Private Structure ChartDataLabel
+            Friend ReadOnly Text As String
+            Friend ReadOnly Position As String
+            Friend ReadOnly Style As ChartTextStyle
+            Friend ReadOnly ManualLayout As XElement
+            Friend ReadOnly LeaderStyle As XElement
+
+            Friend ReadOnly Property Size As Double
+                Get
+                    Return Style.Size
+                End Get
+            End Property
+
+            Friend Sub New(text As String, position As String, style As ChartTextStyle, manualLayout As XElement, leaderStyle As XElement)
+                Me.Text = text
+                Me.Position = position
+                Me.Style = style
+                Me.ManualLayout = manualLayout
+                Me.LeaderStyle = leaderStyle
+            End Sub
+        End Structure
 
         Private Shared Function LabelOption(options As XElement(), name As String, fallback As String) As String
             For Each optionNode In options
