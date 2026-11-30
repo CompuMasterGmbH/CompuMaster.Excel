@@ -411,7 +411,6 @@ Public Class OpenXmlFormulaCalculationTest
     <TestCase("0.24^(1/3)", 0.6214465011907717)>
     <TestCase("0.8^1.5", 0.7155417527999327)>
     <TestCase("POWER(2,0.5)", 1.4142135623730951)>
-    <TestCase("LOG(0.2367)/LOG(0.63)", 3.1187254842310623)>
     <TestCase("EXP(0.29546532)", 1.3437514876747316)>
     <TestCase("EXP(-0.3548696)", 0.7012648821872586)>
     <TestCase("EXP(-0.44401114)", 0.6414582749423344)>
@@ -422,6 +421,18 @@ Public Class OpenXmlFormulaCalculationTest
             workbook.WriteCellFormula(SheetName, 0, 0, formula, False)
             workbook.RecalculateAll()
             Assert.That(ReadResult(workbook, "A1"), [Is].EqualTo(expected))
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub ChangeOfLogarithmBaseMatchesExcelWithinTwoUlps()
+        Const expected As Double = 3.1187254842310623
+        ' The runtime logarithms can differ slightly between platforms before the division.
+        Dim upper = BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(expected) + 2)
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options())
+            workbook.WriteCellFormula(SheetName, 0, 0, "LOG(0.2367)/LOG(0.63)", False)
+            workbook.RecalculateAll()
+            Assert.That(ReadResult(workbook, "A1"), [Is].EqualTo(expected).Within(upper - expected))
         End Using
     End Sub
 
