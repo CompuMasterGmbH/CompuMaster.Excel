@@ -203,7 +203,15 @@ Namespace ExcelOps
                 Dim tokens = NumberFormatTokens.Matches(format).Cast(Of Match)().Select(Function(part) part.Value).ToArray()
                 Dim localizedDate = tokens.Any(Function(part) IsFormatLetter(part, "t"c) OrElse IsFormatLetter(part, "j"c))
                 Dim foreignDate = tokens.Any(Function(part) IsFormatLetter(part, "d"c) OrElse IsFormatLetter(part, "y"c))
-                If foreignDate AndAlso Not localizedDate AndAlso serial < 0.0 Then Return Nothing
+                Dim germanMinutes = tokens.Any(Function(part) part.All(Function(character) character = "m"c))
+                If serial < 0.0 AndAlso (germanMinutes OrElse (foreignDate AndAlso Not localizedDate)) Then Return Nothing
+
+                Dim decimalPoint = Array.IndexOf(tokens, ",")
+                If decimalPoint >= 0 AndAlso
+                    tokens.Take(decimalPoint).Any(Function(part) IsFormatLetter(part, "d"c) OrElse IsFormatLetter(part, "y"c)) AndAlso
+                    tokens.Skip(decimalPoint + 1).Any(Function(part) IsFormatLetter(part, "m"c) OrElse IsFormatLetter(part, "t"c) OrElse
+                        IsFormatLetter(part, "j"c) OrElse IsFormatLetter(part, "h"c) OrElse IsFormatLetter(part, "s"c)) Then Return Nothing
+
                 Dim converted = NumberFormatTokens.Replace(format,
                     Function(token)
                         Dim code = token.Value
@@ -214,7 +222,7 @@ Namespace ExcelOps
                         If IsFormatLetter(code, "t"c) Then Return New String("d"c, code.Length)
                         If IsFormatLetter(code, "j"c) Then Return New String("y"c, code.Length)
                         If IsFormatLetter(code, "d"c) OrElse IsFormatLetter(code, "y"c) Then Return """" & code & """"
-                        If foreignDate AndAlso Not localizedDate AndAlso IsFormatLetter(code, "m"c) Then
+                        If code.All(Function(character) character = "m"c) Then
                             Dim second = Math.Round((serial - Math.Floor(serial)) * 86400.0, MidpointRounding.AwayFromZero)
                             Dim minute = Math.Floor(second / 60.0) Mod 60.0
                             Return """" & minute.ToString(If(code.Length > 1, "00", "0"), CultureInfo.InvariantCulture) & """"

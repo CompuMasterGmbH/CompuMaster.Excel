@@ -280,6 +280,22 @@ Public Class OpenXmlStandardFormulaTest
         End Using
     End Sub
 
+    <TestCase("TEXT(DATE(2024,1,1),""mmm"")", "00")>
+    <TestCase("TEXT(DATE(2024,1,1),""mmmm"")", "00")>
+    <TestCase("TEXT(DATE(2024,1,1)+TIME(10,17,19),""mmmm"")", "17")>
+    <TestCase("TEXT(DATE(2024,1,1)+TIME(10,17,19),""tt.mm.jjjj"")", "01.17.2024")>
+    <TestCase("TEXT(DATE(2024,1,1)+TIME(10,17,19),""hh:mm:ss"")", "10:17:19")>
+    <TestCase("TEXT(DATE(2024,1,1),""MMMM"")", "Januar")>
+    <TestCase("TEXT(DATE(2024,1,1),""dddd, mmmm d, yyyy"")", "#VALUE!")>
+    <TestCase("TEXT(-1,""mmm"")", "#VALUE!")>
+    Public Sub GermanTextFormatsDistinguishMonthAndMinuteTokens(formula As String, expected As String)
+        Dim settings = Options()
+        settings.FormulaEvaluationCulture = CultureInfo.GetCultureInfo("de-DE")
+        Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, settings)
+            AssertResult(workbook, formula, expected)
+        End Using
+    End Sub
+
     <Test>
     Public Sub VlookupReadsSparseWholeColumnsWithoutLosingSourceRowPositions()
         Using workbook As New OpenXmlExcelDataOperations(DateWorkbook(False, includeInputs:=True), Options())

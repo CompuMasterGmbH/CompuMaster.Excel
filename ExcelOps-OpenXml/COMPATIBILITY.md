@@ -66,7 +66,7 @@ on `ExcelDataOperationsBase`.
 | `SUM(1.5,2)` | Returns the numeric value 3.5. The decimal point belongs to the formula syntax. |
 | `"1,5"+0.5` | Returns the numeric value 2. The evaluator reads the quoted value as German number text. |
 | `TRUE&1.5` | Returns `WAHR1,5`. The invariant evaluation culture returns `TRUE1.5`. |
-| `TEXT(DATE(2031,3,9),"MMM")` | Returns `Mrz` as in German Excel. |
+| `TEXT(DATE(2031,3,9),"MMM")` | Returns `Mrz` as in German Excel. Lowercase `mmm` formats minutes and returns `00` for this serial. |
 | `FORMULATEXT(A1)`, with `SUM(1.5,2)` in A1 | Returns the localized text `=SUMME(1,5;2)`. `LookupCellFormula` still reads the stored formula `SUM(1.5,2)`. |
 
 Open XML selects the first available evaluation culture in this order.
