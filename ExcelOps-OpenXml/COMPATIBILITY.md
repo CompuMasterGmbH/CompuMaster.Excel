@@ -70,8 +70,13 @@ on `ExcelDataOperationsBase`.
 | `TEXT(DATE(2031,3,9),"MMM")` | Returns `Mrz` as in German Excel. Lowercase `mmm` formats minutes and returns `00` for this serial. |
 | `TEXT(DATE(2031,3,9),"MM/TT/JJJJ")` | Returns `03/09/2031`. The slash in the mask appears literally in the result. |
 | `TEXT(45658,"d, yyyy")` | Returns `d45658, yyyy`. Use the German tokens `T` and `J` for the day and year. |
+| `TEXT("4/7/2026","0")` | Returns `46207` after interpreting the input as 4 July 2026. Leading whitespace prevents the date conversion. |
 | `FORMULATEXT(A1)`, with `SUM(1.5,2)` in A1 | Returns the localized text `=SUMME(1,5;2)`. `LookupCellFormula` still reads the stored formula `SUM(1.5,2)`. |
 | `FORMULATEXT(A1)`, with `_xlfn.SINGLE(B1:B2)` in A1 | Returns `=@B1:B2`. Similarly, the saved expression `_xlfn.ANCHORARRAY(B1)` uses `B1#` in displayed formula text. |
+
+`NPV` discounts the accumulated value by one period as Excel does. This order can affect the last digits when large positive and negative payments nearly cancel. [Excel NPV](https://support.microsoft.com/en-us/excel/functions/npv-function)
+
+For dated cash flows, `XIRR` follows the reference Excel search precision for positive rates and for negative rates bracketed by the initial guess. For example, `=XIRR({-100,101.2345},{40000,40365})` returns approximately `0.012345001101493839`. When a negative rate lies beyond the first bracket, Open XML uses its own convergence rule and the last digits can differ. For example, `=XIRR({-100,94.2234},{40000,40365},-0.05)` is approximately `-0.057766` in both engines. [Excel XIRR](https://support.microsoft.com/en-us/excel/functions/xirr-function)
 
 Worksheet comparison operators use Excel's 15-significant-digit numeric comparison. For example, `=16/9=1.77777777777778` returns TRUE. `=0=1E-16` returns FALSE because the comparison still distinguishes a small nonzero value from zero.
 
@@ -105,7 +110,13 @@ Date and time text in arithmetic follows the formula evaluation culture and work
 
 The range operator accepts reference-returning expressions such as `=SUM(A1:INDEX(A1:A10,5))` and repeated worksheet qualifiers such as `=SUM(Data!A1:Data!B2)`. Endpoints on different worksheets return `#VALUE!`. [Excel reference operators](https://support.microsoft.com/en-us/excel/using-calculation-operators-in-excel-formulas)
 
-Arithmetic also recognizes grouped numbers, currency symbols and single percent suffixes in the formula evaluation culture. For example, `="12,5%"*8` returns `1` with `de-DE`. [Excel arithmetic operators](https://support.microsoft.com/en-gb/excel/calculation-operators-and-precedence-in-excel)
+A numeric date with a month and four-digit year, such as `=DATEVALUE("02/2025")`, refers to the first day of that month. A negative base accepts an exponent that is the reciprocal of an odd integer. For example, `=POWER(-32,1/5)` returns `-2` and `=POWER(-32,2/5)` returns `#NUM!`.
+
+With precision as displayed enabled, a formula result of `0.00465` formatted as `0.00%` becomes `0.0047` before dependent formulas use it. With full precision enabled, dependent formulas receive the unrounded result.
+
+Approximate `VLOOKUP` and `HLOOKUP` use the stored order in bounded complete key vectors. Sparse offline link data uses the available comparable keys. Sort the keys before using approximate matching. For example, `=VLOOKUP(3,{1,101;2,102;4,104;6,106;3,199;9,109},2,TRUE)` returns `102` in the reference Excel build. To find the exact key in this unsorted range, use `FALSE` in the fourth argument. [Excel VLOOKUP](https://support.microsoft.com/en-us/excel/functions/vlookup-function)
+
+Arithmetic also recognizes grouped numbers, currency symbols and single percent suffixes in the formula evaluation culture. For example, `="12,5%"*8` returns `1` with `de-DE`. In that culture, `=VALUE("2.2025")` returns `22025` and `=DATEVALUE("2.2025")` returns the serial for 1 February 2025. [Excel arithmetic operators](https://support.microsoft.com/en-gb/excel/calculation-operators-and-precedence-in-excel)
 
 The workbook option **Set precision as displayed** applies to supported number, currency, percentage and scientific formats. A formula returning `2.9892` in a cell with the format `0.00` supplies `2.99` to dependent formulas. Date and time serials retain full precision. Fraction formats and display-width effects are outside this calculation behavior. Open XML uses formatted precision when it reads numeric inputs during calculation. Recalculating a workbook preserves existing input cells in the file. [Excel calculation precision](https://support.microsoft.com/en-us/excel/change-formula-recalculation-iteration-or-precision-in-excel)
 
@@ -147,6 +158,7 @@ var affected = workbook.RecalculateAll(
 ```
 
 - `ExcelWorksheetErrors` returns `#REF!` when a closed linked workbook has no usable value, and `#NAME?` for a function name absent from the Excel catalog and the session registrations. For example, `=IFERROR('[1]Input'!A1,"Unavailable")` returns `Unavailable` if the linked value cannot be read. A cataloged function such as `FORECAST.ETS` still raises `FormulaComplexityNotSupportedException` when the engine does not implement it. With `OpenLinkedWorkbooks`, a missing required file still raises `FileNotFoundException`.
+- When Excel reads an XLSX formula containing `CONCAT("a","b")` without its stored prefix, it returns `#NAME?`. The `ExcelWorksheetErrors` option follows that behavior. Write `_xlfn.CONCAT("a","b")` in the XLSX formula to get `ab` in both engines. The default Open XML evaluator also accepts the unprefixed spelling. [Excel CONCAT](https://support.microsoft.com/en-us/excel/functions/concat-function)
 - `PreserveCircularResults` retains caches for formulas in a non-iterative cycle. For example, if `A1` evaluates to 84 with `=IF(D1=0,84,A1+1)` while `D1` is zero, changing `D1` to 1 retains 84. Without a saved value, the engine stores empty text. Clearing formula caches removes the values available to retain. Active workbook iteration still uses the workbook iteration settings. [Excel circular references](https://support.microsoft.com/en-us/excel/remove-or-allow-a-circular-reference-in-excel)
 
 The existing overloads retain their strict handling of missing links and unregistered functions. They still raise `CircularReferenceException` for non-iterative cycles. The report identifies unavailable links, circular formulas with or without retained values, and dependent results. The workbook remains marked for recalculation. To retain the results in an output file, call `SaveCopyAs` with `recalculateWorkbook: false` and `SaveOptionsForDisabledCalculationEngines.NoReset`.

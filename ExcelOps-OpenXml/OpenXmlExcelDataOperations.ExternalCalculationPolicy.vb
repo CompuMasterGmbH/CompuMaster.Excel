@@ -17,7 +17,7 @@ Namespace ExcelOps
     Public Enum OpenXmlCalculationCompatibility
         ''' <summary>Raises calculation exceptions for unresolved workbook links, missing functions and circular dependencies.</summary>
         Strict = 0
-        ''' <summary>Uses worksheet errors for unresolved external values and unregistered functions unknown to Excel.</summary>
+        ''' <summary>Uses worksheet errors for unresolved external values and function names Excel does not recognize in stored formulas.</summary>
         ExcelWorksheetErrors = 1
         ''' <summary>Retains saved values for non-iterative circular formulas, or stores empty text when no value exists.</summary>
         PreserveCircularResults = 2

@@ -36,11 +36,13 @@ Namespace ExcelOps
                 If format.Groups("scientific").Success Then places -= CInt(Math.Floor(Math.Log10(Math.Abs(number))))
                 If places > 15 OrElse places < -308 Then Return value
 
-                ' Normalize the decimal midpoint before rounding at the display precision.
-                Dim normalized = Double.Parse(number.ToString("G15", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture)
-                If places >= 0 Then Return Math.Round(normalized, places, MidpointRounding.AwayFromZero)
-                Dim scale = Math.Pow(10.0, -places)
-                Return FiniteNumber(Math.Round(normalized / scale, MidpointRounding.AwayFromZero) * scale)
+                If places < 0 Then Return RoundAt(number, places, "ROUND")
+                Dim scale = Math.Pow(10.0, places)
+                Dim scaled = number * scale
+                If Double.IsInfinity(scaled) Then Return value
+                ' Normalize the scaled midpoint and keep the rounded decimal in its nearest Double representation.
+                Dim normalized = Double.Parse(scaled.ToString("G15", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture)
+                Return Math.Round(normalized, MidpointRounding.AwayFromZero) / scale
             End Function
 
         End Class

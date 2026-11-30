@@ -12,7 +12,7 @@ Namespace ExcelOps
                 "(?:\s*:\s*(?<second>[0-9]{1,8}))?(?:(?<separator>[.,])(?<fraction>[0-9]+))?(?:\s+(?<period>[AP]M))?\z",
                 RegexOptions.IgnoreCase Or RegexOptions.CultureInvariant)
             Private Shared ReadOnly DateTextNumeric As New Regex(
-                "\A(?<first>[0-9]{1,4})\s*(?<separator>[-./])\s*(?<second>[0-9]{1,2})(?:\s*\k<separator>\s*(?<third>[0-9]{1,4}))?\z",
+                "\A(?<first>[0-9]{1,4})\s*(?<separator>[-./])\s*(?<second>[0-9]{1,4})(?:\s*\k<separator>\s*(?<third>[0-9]{1,4}))?\z",
                 RegexOptions.CultureInvariant)
             Private Shared ReadOnly DateTextNamed As New Regex(
                 "\A(?:[0-9]{1,4}[./ -]*)?[\p{L}\p{M}]+\.?(?:[./ -]*[0-9]{1,4}(?:[./ -]+[0-9]{1,4})?)?\z",
@@ -93,8 +93,13 @@ Namespace ExcelOps
                 Dim numeric = DateTextNumeric.Match(text)
                 If numeric.Success Then
                     Dim first = numeric.Groups("first")
-                    Dim second = ReadTimePart(numeric, "second")
+                    Dim secondPart = numeric.Groups("second")
                     Dim third = numeric.Groups("third")
+                    Dim second = ReadTimePart(numeric, "second")
+                    If secondPart.Length > 2 Then
+                        If first.Length > 2 OrElse third.Success OrElse secondPart.Length <> 4 Then Return Nothing
+                        Return DateSerialFromParts(second, ReadTimePart(numeric, "first"), 1)
+                    End If
                     If first.Length = 4 Then
                         If Not third.Success OrElse third.Length > 2 Then Return Nothing
                         Return DateSerialFromParts(ReadTimePart(numeric, "first"), second, ReadTimePart(numeric, "third"))

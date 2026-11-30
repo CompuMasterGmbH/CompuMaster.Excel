@@ -154,7 +154,7 @@ Namespace ExcelOps
                 End If
                 Dim value = If(arguments(0), 0.0)
                 If TypeOf value Is String Then
-                    Dim parsed = NumberValue(value)
+                    Dim parsed = NumberValue(value, coerceDateText:=True)
                     If TypeOf parsed Is Double Then value = parsed
                 End If
                 If german AndAlso Not pattern.Equals("General", StringComparison.OrdinalIgnoreCase) Then

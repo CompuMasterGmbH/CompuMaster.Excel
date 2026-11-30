@@ -97,37 +97,53 @@
                 If Not payments.Any(Function(amount) amount > 0.0) OrElse Not payments.Any(Function(amount) amount < 0.0) OrElse
                     years.All(Function(year) year = 0.0) Then Return New FormulaError("#NUM!")
                 Dim undiscounted = payments.Sum()
-                If undiscounted = 0.0 Then Return 0.0
+                Dim openingSign = Math.Sign(payments.First(Function(payment) payment <> 0.0))
+                Dim searchNegative = guess < 0.0 OrElse Math.Sign(undiscounted) = openingSign
+                Dim originSign = Math.Sign(undiscounted)
+                If originSign = 0 Then originSign = If(searchNegative, openingSign, -openingSign)
 
-                Dim opening = payments.First(Function(payment) payment <> 0.0)
-                Dim low = 0.0
-                Dim high = 0.0
-                Dim lowValue = undiscounted
-                If guess < 0.0 OrElse Math.Sign(undiscounted) = Math.Sign(opening) Then
+                Dim near = 0.0
+                Dim far = If(guess = 0.0, 0.00001, Math.Abs(guess))
+                Dim useExcelStoppingRule = True
+                If searchNegative Then
                     If guess >= 1.0 OrElse years.Any(Function(year) year < 0.0) Then Return New FormulaError("#NUM!")
-                    low = LowestDatedReturnRate
-                    lowValue = DatedValue(payments, years, low)
-                    If Double.IsNaN(lowValue) OrElse Math.Sign(lowValue) = Math.Sign(undiscounted) Then Return New FormulaError("#NUM!")
+                    far = -far
+                    Dim boundaryValue = DatedValue(payments, years, far)
+                    If Double.IsNaN(boundaryValue) Then Return New FormulaError("#NUM!")
+                    If Math.Sign(boundaryValue) = originSign Then
+                        ' Keep the full negative search when the root lies beyond the initial guess.
+                        far = LowestDatedReturnRate
+                        boundaryValue = DatedValue(payments, years, far)
+                        If Double.IsNaN(boundaryValue) OrElse Math.Sign(boundaryValue) = originSign Then Return New FormulaError("#NUM!")
+                        useExcelStoppingRule = False
+                    End If
                 Else
-                    high = If(guess = 0.0, 0.00001, guess)
-                    Dim highValue = DatedValue(payments, years, high)
+                    Dim boundaryValue = DatedValue(payments, years, far)
                     For attempt = 1 To 75
-                        If Double.IsNaN(highValue) OrElse Math.Sign(highValue) <> Math.Sign(lowValue) Then Exit For
-                        high *= 2.0
-                        highValue = DatedValue(payments, years, high)
+                        If Double.IsNaN(boundaryValue) OrElse Math.Sign(boundaryValue) <> originSign Then Exit For
+                        near = far
+                        far *= 2.0
+                        If Double.IsInfinity(far) Then Return New FormulaError("#NUM!")
+                        boundaryValue = DatedValue(payments, years, far)
                     Next
-                    If Double.IsNaN(highValue) OrElse Math.Sign(highValue) = Math.Sign(lowValue) Then Return New FormulaError("#NUM!")
+                    If Double.IsNaN(boundaryValue) OrElse Math.Sign(boundaryValue) = originSign Then Return New FormulaError("#NUM!")
                 End If
 
                 For iteration = 1 To 100
-                    Dim middle = low + (high - low) / 2.0
+                    Dim width = Math.Abs(far - near)
+                    Dim middle = near + (far - near) / 2.0
                     Dim value = DatedValue(payments, years, middle)
                     If Double.IsNaN(value) Then Return New FormulaError("#NUM!")
-                    If value = 0.0 OrElse high - low <= 1.0E-13 * Math.Max(1.0, Math.Abs(middle)) Then Return middle
-                    If Math.Sign(value) = Math.Sign(lowValue) Then
-                        low = middle
+                    If useExcelStoppingRule Then
+                        ' Excel stops at the bracket midpoint using its scaled rate precision.
+                        If width <= 1.0E-8 * (1.0 + Math.Abs(near) + Math.Abs(far)) Then Return middle
+                    ElseIf value = 0.0 OrElse width <= 1.0E-13 * Math.Max(1.0, Math.Abs(middle)) Then
+                        Return middle
+                    End If
+                    If Math.Sign(value) = originSign Then
+                        near = middle
                     Else
-                        high = middle
+                        far = middle
                     End If
                 Next
                 Return New FormulaError("#NUM!")

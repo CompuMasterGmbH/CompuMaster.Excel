@@ -278,6 +278,11 @@
                 Else
                     keys = Enumerable.Range(0, rowCount).Select(Function(row) table.At(row, 0)).ToArray()
                 End If
+                Dim approximateCandidates As New Lazy(Of Dictionary(Of Type, Integer()))(
+                    Function() Enumerable.Range(0, keys.Length).
+                        Where(Function(index) keys(index) IsNot Nothing AndAlso Not TypeOf keys(index) Is FormulaError).
+                        GroupBy(Function(index) keys(index).GetType()).
+                        ToDictionary(Function(group) group.Key, Function(group) group.ToArray()))
                 Dim resultCount = If(horizontal, rowCount, columnCount)
                 Dim selectValue As Func(Of Integer, Integer, Object) =
                     Function(key, index)
@@ -293,7 +298,7 @@
                 For row = 0 To rows - 1
                     For column = 0 To columns - 1
                         results(row * columns + column) = LegacyLookupValue(needles.BroadcastAt(row, column),
-                            indices.BroadcastAt(row, column), modes.BroadcastAt(row, column), keys, keyPositions, resultCount, selectValue)
+                            indices.BroadcastAt(row, column), modes.BroadcastAt(row, column), keys, keyPositions, resultCount, selectValue, approximateCandidates)
                     Next
                 Next
                 If results.Length = 1 Then Return results(0)
@@ -302,13 +307,17 @@
 
             Private Function LegacyLookupValue(needle As Object, resultIndex As Object, lookupMode As Object,
                                                keys As Object(), keyPositions As Integer(), resultCount As Integer,
-                                               selectValue As Func(Of Integer, Integer, Object)) As Object
+                                               selectValue As Func(Of Integer, Integer, Object),
+                                               approximateCandidates As Lazy(Of Dictionary(Of Type, Integer()))) As Object
                 If TypeOf needle Is FormulaError Then Return needle
                 Dim optionValue = LogicalOptionValue(lookupMode)
                 If TypeOf optionValue Is FormulaError Then Return optionValue
                 Dim approximate = DirectCast(optionValue, Boolean)
                 Dim mode = If(approximate, -1, If(TypeOf needle Is String, 2, 0))
-                Dim key = FindLookupIndex(needle, keys, mode, reverse:=False, preferLastEqual:=approximate)
+                ' A sparse offline range can omit positions that would affect a binary search.
+                Dim key = If(approximate AndAlso keyPositions Is Nothing,
+                    FindLegacyApproximateLookupIndex(If(needle, 0.0), keys, approximateCandidates.Value),
+                    FindLookupIndex(needle, keys, mode, reverse:=False, preferLastEqual:=approximate))
                 If key < 0 Then Return New FormulaError("#N/A")
 
                 Dim indexValue = NumberValue(resultIndex)
@@ -317,6 +326,23 @@
                 If index < 1 Then Return New FormulaError("#VALUE!")
                 If index > resultCount Then Return New FormulaError("#REF!")
                 Return If(selectValue(If(keyPositions Is Nothing, key, keyPositions(key)), CInt(index) - 1), 0.0)
+            End Function
+
+            Private Shared Function FindLegacyApproximateLookupIndex(needle As Object, keys As Object(),
+                                                                     positions As Dictionary(Of Type, Integer())) As Integer
+                Dim candidates As Integer() = Nothing
+                If Not positions.TryGetValue(needle.GetType(), candidates) Then Return -1
+                Dim first = 0
+                Dim last = candidates.Length - 1
+                While first <= last
+                    Dim middle = first + (last - first) \ 2
+                    If EvaluateComparison("<=", keys(candidates(middle)), needle) Then
+                        first = middle + 1
+                    Else
+                        last = middle - 1
+                    End If
+                End While
+                Return If(last < 0, -1, candidates(last))
             End Function
 
             Private Function EvaluateXMatch(arguments As IReadOnlyList(Of FormulaExpression), formulaCell As ExcelCell) As Object

@@ -78,14 +78,15 @@
                                                       reinvestment As Double) As Object
                 If name = "NPV" Then
                     If rate = -1.0 Then Return New FormulaError("#DIV/0!")
-                    Dim discount = 1.0 / (1.0 + rate)
-                    Dim factor = discount
+                    Dim growth = 1.0 + rate
+                    Dim factor = 1.0
                     Dim value = 0.0
                     For Each payment In payments
-                        value += payment * factor
-                        factor *= discount
+                        value += payment / factor
+                        factor *= growth
                     Next
-                    Return FiniteNumber(value)
+                    ' Excel applies the first period's discount to the accumulated value.
+                    Return FiniteNumber(value / growth)
                 End If
                 If name = "IRR" Then
                     If rate <= -1.0 Then Return New FormulaError("#VALUE!")

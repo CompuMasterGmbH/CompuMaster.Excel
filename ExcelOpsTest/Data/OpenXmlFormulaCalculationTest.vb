@@ -163,6 +163,22 @@ Public Class OpenXmlFormulaCalculationTest
     End Sub
 
     <Test>
+    Public Sub WorksheetErrorModeFollowsExcelForStoredConcatNames()
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options())
+            workbook.WriteCellFormula(SheetName, 0, 0, "CONCAT(""alpha"",""beta"")", False)
+            workbook.WriteCellFormula(SheetName, 1, 0, "_xlfn.CONCAT(""gamma"",""delta"")", False)
+            workbook.WriteCellFormula(SheetName, 2, 0, "IFERROR(CONCAT(""one"",""two""),""fallback"")", False)
+            workbook.RecalculateAll()
+            Assert.That(ReadResult(workbook, "A1"), [Is].EqualTo("alphabeta"))
+
+            workbook.RecalculateAll(OpenXmlExternalReferenceMode.PreferOpenWorkbooks, OpenXmlCalculationCompatibility.ExcelWorksheetErrors)
+            Assert.That(ReadResult(workbook, "A1"), [Is].EqualTo("#NAME?"))
+            Assert.That(ReadResult(workbook, "A2"), [Is].EqualTo("gammadelta"))
+            Assert.That(ReadResult(workbook, "A3"), [Is].EqualTo("fallback"))
+        End Using
+    End Sub
+
+    <Test>
     Public Sub SparseXLookupFindsTextAndBlankKeysWithoutMaterializingFullColumns()
         Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options())
             workbook.WriteCellValue(SheetName, 0, 1, "alpha")
@@ -325,6 +341,11 @@ Public Class OpenXmlFormulaCalculationTest
     <TestCase("FIXED(1234.56,,FALSE)", "1.234,56")>
     <TestCase("FIXED(1234.56,B1,TRUE)", "1235")>
     <TestCase("FIXED(1234.56,,)", "1.234,56")>
+    <TestCase("TEXT(""4/7/2026"",""mm/dd/yy"")", "00/dd/yy")>
+    <TestCase("TEXT(""4/7/2026 "",""0"")", "46207")>
+    <TestCase("TEXT("" 4/7/2026"",""0"")", " 4/7/2026")>
+    <TestCase("TEXT(""15:20"",""mm/dd/yy"")", "20/dd/yy")>
+    <TestCase("TEXT(""word"",""mm/dd/yy"")", "word")>
     <TestCase("TEXT(45658.234,""d, yyyy"")", "d45658, yyyy")>
     <TestCase("TEXT(-42.6,""d, yyyy"")", "-d43, yyyy")>
     <TestCase("TEXT(0.234,""d, yyyy"")", "d, yyyy")>
@@ -342,6 +363,55 @@ Public Class OpenXmlFormulaCalculationTest
             workbook.WriteCellFormula(SheetName, 0, 0, formula, False)
             workbook.RecalculateAll()
             Assert.That(ReadResult(workbook, "A1"), [Is].EqualTo(expected))
+        End Using
+    End Sub
+
+    <TestCase("DATEVALUE(""2/2025"")", 45689.0)>
+    <TestCase("DATEVALUE(""02.2025"")", 45689.0)>
+    <TestCase("DATEVALUE(""2-1925"")", 9164.0)>
+    <TestCase("DATEVALUE(""2/2025 10:00"")", 45689.0)>
+    <TestCase("DATEVALUE(""2025/02"")", "#VALUE!")>
+    <TestCase("DATEVALUE(""2/2025/3"")", "#VALUE!")>
+    <TestCase("DATEVALUE(""2/025"")", "#VALUE!")>
+    <TestCase("DATEVALUE(""13/2025"")", "#VALUE!")>
+    <TestCase("(-32)^(1/5)", -2.0)>
+    <TestCase("POWER(-32,-0.2)", -0.5)>
+    <TestCase("POWER(-8,0.333333333333333)", -2.0)>
+    <TestCase("(-32)^(2/5)", "#NUM!")>
+    <TestCase("POWER(-32,0.200000000000001)", "#NUM!")>
+    Public Sub DateTextAndOddRootsFollowExcel(formula As String, expected As Object)
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options(), formulaEvaluationCulture:=CultureInfo.GetCultureInfo("de-DE"))
+            workbook.WriteCellFormula(SheetName, 0, 0, formula, False)
+            workbook.RecalculateAll()
+            If TypeOf expected Is Double Then
+                Assert.That(ReadResult(workbook, "A1"), [Is].EqualTo(expected).Within(0.0000000000001))
+            Else
+                Assert.That(ReadResult(workbook, "A1"), [Is].EqualTo(expected))
+            End If
+        End Using
+    End Sub
+
+    <TestCase("NPV(6%,{4681203,2726511,-7541136,8851737,-10066849.968159})", -0.00000008873922644921069)>
+    <TestCase("NPV(13%,17500001,-2900000,1800333,3827251,-992651,-33877260.267786)", 0.00000007252777572226735)>
+    Public Sub NpvDiscountsTheAccumulatedValueForTheFirstPeriod(formula As String, expected As Double)
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options())
+            workbook.WriteCellFormula(SheetName, 0, 0, formula, False)
+            workbook.RecalculateAll()
+            Assert.That(ReadResult(workbook, "A1"), [Is].EqualTo(expected).Within(0.000000000001))
+        End Using
+    End Sub
+
+
+    <TestCase("XIRR({-100,101.2345},{40000,40365})", 0.012345001101493839)>
+    <TestCase("XIRR({-100,101.2345},{40000,40365},0)", 0.0123449951171875)>
+    <TestCase("XIRR({-100,125.12345},{40000,40365})", 0.2512345016002655)>
+    <TestCase("XIRR({-100,94.2234},{40000,40365})", -0.05776599943637849)>
+    <TestCase("XIRR({-100,100},{40000,40365},0.1)", 0.0000000029802322387695314)>
+    Public Sub DatedReturnUsesExcelsSearchPrecision(formula As String, expected As Double)
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options())
+            workbook.WriteCellFormula(SheetName, 0, 0, formula, False)
+            workbook.RecalculateAll()
+            Assert.That(ReadResult(workbook, "A1"), [Is].EqualTo(expected).Within(0.0000000000001))
         End Using
     End Sub
 
@@ -1030,6 +1100,12 @@ Public Class OpenXmlFormulaCalculationTest
     <TestCase("""25%%""*16", "#VALUE!")>
     <TestCase("""1.234,56""*2", 2469.12)>
     <TestCase("DOLLAR(1234.56)*2", 2469.12)>
+    <TestCase("--""2.2025""", 22025.0)>
+    <TestCase("ABS(""1.23456"")", 123456.0)>
+    <TestCase("CEILING(""1.23456%"",1)", 1235.0)>
+    <TestCase("VALUE(""1.23456E+1"")", 1234560.0)>
+    <TestCase("--""1..2""", "#VALUE!")>
+    <TestCase("--""1.234.56""", "#VALUE!")>
     <TestCase("""1,234.56""*2", "#VALUE!")>
     Public Sub ArithmeticCoercesLocalizedNumbersFromText(formula As String, expected As Object)
         Dim options = OpenXmlFormulaCalculationTest.Options()
@@ -1062,7 +1138,9 @@ Public Class OpenXmlFormulaCalculationTest
                     New Cell With {.CellReference = "B1", .StyleIndex = 1UI, .CellFormula = New CellFormula("2.9892")},
                     New Cell With {.CellReference = "C1", .CellFormula = New CellFormula("B1*100")},
                     New Cell With {.CellReference = "D1", .StyleIndex = 2UI, .CellFormula = New CellFormula("0.0035833333333333")},
-                    New Cell With {.CellReference = "E1", .StyleIndex = 3UI, .CellFormula = New CellFormula("1234.56789")})
+                    New Cell With {.CellReference = "E1", .StyleIndex = 3UI, .CellFormula = New CellFormula("1234.56789")},
+                    New Cell With {.CellReference = "F1", .StyleIndex = 2UI, .CellFormula = New CellFormula("ROUND(0.004647,5)")},
+                    New Cell With {.CellReference = "G1", .CellFormula = New CellFormula("F1*2")})
             End Using
             Using workbook As New OpenXmlExcelDataOperations(stream.ToArray(), Options())
                 workbook.RecalculateAll()
@@ -1070,6 +1148,8 @@ Public Class OpenXmlFormulaCalculationTest
                 Assert.That(ReadResult(workbook, "C1"), [Is].EqualTo(dependent).Within(0.0000000000001))
                 Assert.That(ReadResult(workbook, "D1"), [Is].EqualTo(percentage))
                 Assert.That(ReadResult(workbook, "E1"), [Is].EqualTo(scientific))
+                Assert.That(ReadResult(workbook, "F1"), [Is].EqualTo(If(enabled, 0.0047, 0.00465)).Within(0.0000000000001))
+                Assert.That(ReadResult(workbook, "G1"), [Is].EqualTo(If(enabled, 0.0094, 0.0093)).Within(0.0000000000001))
             End Using
         End Using
     End Sub

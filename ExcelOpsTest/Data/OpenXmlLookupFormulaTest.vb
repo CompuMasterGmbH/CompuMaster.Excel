@@ -36,6 +36,11 @@ Public Class OpenXmlLookupFormulaTest
     <TestCase("VLOOKUP(3,D1:E4,2,FALSE)", 30.0)>
     <TestCase("VLOOKUP(5,D1:E4,2)", 31.0)>
     <TestCase("VLOOKUP(3,D1:E4,3,FALSE)", "#REF!")>
+    <TestCase("VLOOKUP(3,{1,101;2,102;4,104;6,106;3,199;9,109},2,TRUE)", 102.0)>
+    <TestCase("HLOOKUP(3,{1,2,4,6,3,9;101,102,104,106,199,109},2,TRUE)", 102.0)>
+    <TestCase("VLOOKUP(3,{1,101;2,102;4,104;6,106;3,199;9,109},2,FALSE)", 199.0)>
+    <TestCase("VLOOKUP(3,{1,101;6,106;4,104;2,102;3,199;9,109},2,TRUE)", 101.0)>
+    <TestCase("VLOOKUP(3,{1,101;2,102;3,103;3,105;3,199;9,109},2,TRUE)", 199.0)>
     <TestCase("XLOOKUP(3,D1:D4,E1:E4)", 30.0)>
     <TestCase("_xlfn.XLOOKUP(3,D1:D4,E1:E4,,0,-1)", 31.0)>
     <TestCase("XLOOKUP(5,D1:D4,E1:E4,""missing"")", "missing")>

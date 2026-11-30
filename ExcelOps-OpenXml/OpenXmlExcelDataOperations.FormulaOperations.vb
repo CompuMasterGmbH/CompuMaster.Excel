@@ -57,6 +57,13 @@ Namespace ExcelOps
                     Case "^"
                         If a = 0.0 AndAlso b < 0.0 Then Return New FormulaError("#DIV/0!")
                         If a = 0.0 AndAlso b = 0.0 Then Return New FormulaError("#NUM!")
+                        If a < 0.0 AndAlso b <> 0.0 AndAlso Math.Abs(b) < 1.0 Then
+                            Dim reciprocal = Math.Abs(1.0 / b)
+                            Dim degree = Math.Round(reciprocal)
+                            If degree Mod 2.0 = 1.0 AndAlso WorksheetNumbersEqual(reciprocal, degree) Then
+                                Return FiniteNumber(-Math.Pow(-a, b))
+                            End If
+                        End If
                         Return FiniteNumber(Math.Pow(a, b))
                     Case Else : Throw New NotSupportedException("Unsupported binary operator " & operation & ".")
                 End Select
@@ -155,7 +162,13 @@ Namespace ExcelOps
                         Return EvaluateTextConversion(name.ToUpperInvariant().Replace("_XLFN.", ""), arguments, formulaCell)
                     Case "TEXTBEFORE", "_XLFN.TEXTBEFORE", "TEXTAFTER", "_XLFN.TEXTAFTER", "TEXTSPLIT", "_XLFN.TEXTSPLIT"
                         Return EvaluateTextDelimiterFunction(name.ToUpperInvariant().Replace("_XLFN.", ""), arguments, formulaCell)
-                    Case "CONCAT", "_XLFN.CONCAT", "TEXTJOIN", "_XLFN.TEXTJOIN"
+                    Case "CONCAT"
+                        ' Excel treats an unprefixed CONCAT in the stored formula as an unregistered function.
+                        If If(_run.OfflineCache?.Compatibility.HasFlag(OpenXmlCalculationCompatibility.ExcelWorksheetErrors), False) Then
+                            Return New FormulaError("#NAME?")
+                        End If
+                        Return EvaluateTextJoin(name, arguments, formulaCell)
+                    Case "_XLFN.CONCAT", "TEXTJOIN", "_XLFN.TEXTJOIN"
                         Return EvaluateTextJoin(name.ToUpperInvariant().Replace("_XLFN.", ""), arguments, formulaCell)
                     Case "REGEXTEST", "_XLFN.REGEXTEST", "REGEXEXTRACT", "_XLFN.REGEXEXTRACT", "REGEXREPLACE", "_XLFN.REGEXREPLACE"
                         Return EvaluateRegexFunction(name.ToUpperInvariant().Replace("_XLFN.", ""), arguments, formulaCell)
@@ -456,10 +469,11 @@ Namespace ExcelOps
                     Dim parsed As Double
                     Dim text = DirectCast(value, String)
                     If Double.TryParse(text, NumberStyles.Float, ConversionCulture, parsed) Then Return FiniteNumber(parsed)
-                    If coerceDateText Then
-                        Dim format = ConversionCulture.NumberFormat
+                    Dim format = ConversionCulture.NumberFormat
+                    If coerceDateText OrElse
+                        (format.NumberGroupSeparator.Length > 0 AndAlso text.Contains(format.NumberGroupSeparator)) Then
                         Dim formattedNumber = ReadWorksheetNumber(text.Trim(), format.NumberDecimalSeparator,
-                                                                  format.NumberGroupSeparator, looseGrouping:=False)
+                                                                  format.NumberGroupSeparator, looseGrouping:=False, allowSingleWideGroup:=True)
                         If formattedNumber.HasValue Then Return formattedNumber.Value
                     End If
                     ' Excel accepts trailing whitespace for date and time text in arithmetic. Leading whitespace requires VALUE or DATEVALUE.
