@@ -65,19 +65,23 @@ Namespace ExcelOps
                 chart.ChartSpace.Elements(XName.Get("AlternateContent", "http://schemas.openxmlformats.org/markup-compatibility/2006")).
                     Descendants(ChartNamespace + "style")).FirstOrDefault()
             _hasStylePreset = preset IsNot Nothing
-            _darkBubblePreset = chart.Groups(0).Kind = "bubbleChart" AndAlso CStr(preset?.Attribute("val")) = "42"
+            Dim styleId = IntValue(preset?.Parent, "style", 0)
+            _classicStyle = If(styleId >= 1 AndAlso styleId <= 48, styleId, 0)
+            _darkPreset = _classicStyle >= 41
+            _darkBubblePreset = chart.PrimaryGroup.Kind = "bubbleChart" AndAlso _darkPreset
             _date1904 = date1904
-            Dim dateAxis = chart.CategoryAxis(chart.Groups(0))
+            Dim dateAxis = chart.CategoryAxis(chart.PrimaryGroup)
             If dateAxis?.Name = ChartNamespace + "dateAx" Then
                 _dateScale = New DateCategoryScale(dateAxis, chart.Categories.FirstOrDefault(), chart.Count, date1904,
-                                                  allowGaps:=Not chart.Groups(0).IsSpatial)
+                                                  allowGaps:=Not chart.PrimaryGroup.IsSpatial)
             End If
             _legend = Child(chart.Chart, "legend")
-            _legendText = ReadTextStyle(_legend, AxisFontSize, If(_darkBubblePreset, "#FFFFFF", "#595959"))
+            _legendText = ReadTextStyle(_legend, AxisFontSize, If(_darkPreset, "#FFFFFF", "#595959"))
             _legendPosition = Value(_legend, "legendPos", "r")
             If Not IsCircular AndAlso Not IsNumeric AndAlso Not IsRadar Then
-                _cartesianBands = _chart.Groups.Select(Function(item) New CartesianGroup(item, _chart.Count, _dateScale)).ToArray()
-                Dim group = _chart.Groups(0)
+                _cartesianBands = _chart.Groups.Where(Function(item) Not item.HasNumericCoordinates).
+                    Select(Function(item) New CartesianGroup(item, _chart.Count, _dateScale)).ToArray()
+                Dim group = _chart.PrimaryGroup
                 If group.IsSpatial Then
                     Dim axis = _chart.Axis(group, "valAx")
                     Dim tickSpacing = If(group.IsSurface, 95.0, If(group.Kind = "bar3DChart", 32.0, 43.0))
@@ -93,19 +97,19 @@ Namespace ExcelOps
 
         Private ReadOnly Property IsCircular As Boolean
             Get
-                Return _chart.Groups(0).IsCircular
+                Return _chart.PrimaryGroup.IsCircular
             End Get
         End Property
 
         Private ReadOnly Property IsNumeric As Boolean
             Get
-                Return _chart.Groups(0).HasNumericCoordinates
+                Return _chart.PrimaryGroup.HasNumericCoordinates
             End Get
         End Property
 
         Private ReadOnly Property IsRadar As Boolean
             Get
-                Return _chart.Groups(0).Kind = "radarChart"
+                Return _chart.PrimaryGroup.Kind = "radarChart"
             End Get
         End Property
 
@@ -117,16 +121,16 @@ Namespace ExcelOps
             _writer.WriteEndElement()
             Dim frame = Child(_chart.ChartSpace, "spPr")
             Dim frameLine = frame?.Element(Art + "ln")
-            Rect(0, 0, _width, _height, Paint(frame, If(_darkBubblePreset, "#000000", "#FFFFFF")),
-                 Paint(frameLine, If(_darkBubblePreset, "none", "#D9D9D9")), ReadStrokeWidth(frameLine))
+            Rect(0, 0, _width, _height, Paint(frame, If(_darkPreset, "#000000", "#FFFFFF")),
+                 Paint(frameLine, If(_darkPreset, "none", If(_classicStyle > 0, "#898989", "#D9D9D9"))), ReadStrokeWidth(frameLine))
             Dim plotStyle = Child(_chart.Plot, "spPr")
             Dim plotLine = plotStyle?.Element(Art + "ln")
-            Rect(_plot.Left, _plot.Top, _plot.Width, _plot.Height, Paint(plotStyle, If(_darkBubblePreset, "#3F3F3F", "none")),
-                 Paint(plotLine, If(_darkBubblePreset, "#868686", "none")), ReadStrokeWidth(plotLine))
+            Rect(_plot.Left, _plot.Top, _plot.Width, _plot.Height, Paint(plotStyle, PresetPlotFill()),
+                 Paint(plotLine, If(_darkPreset AndAlso Not IsCircular, "#868686", "none")), ReadStrokeWidth(plotLine))
 
-            If _chart.Groups(0).IsSpatial Then
+            If _chart.PrimaryGroup.IsSpatial Then
                 DrawSpatial()
-            ElseIf _chart.Groups(0).Kind = "ofPieChart" Then
+            ElseIf _chart.PrimaryGroup.Kind = "ofPieChart" Then
                 DrawSplitPie()
             ElseIf IsCircular Then
                 DrawCircular()
@@ -134,7 +138,7 @@ Namespace ExcelOps
             ElseIf IsRadar Then
                 DrawRadar()
             ElseIf IsNumeric Then
-                DrawNumeric(_chart.Groups(0))
+                DrawNumeric(_chart.PrimaryGroup)
             Else
                 DrawCartesian()
             End If
@@ -149,13 +153,13 @@ Namespace ExcelOps
 
         Private Function GetPlotBounds(ByRef categoryAngle As Double) As Bounds
             Dim left = PlotSideInset
-            Dim circular2d = _chart.Groups(0).Kind = "pieChart" OrElse _chart.Groups(0).Kind = "doughnutChart"
+            Dim circular2d = _chart.PrimaryGroup.Kind = "pieChart" OrElse _chart.PrimaryGroup.Kind = "doughnutChart"
             Dim right = _width - If(circular2d, 8, If(_darkBubblePreset, 17, 20))
             Dim title = Child(_chart.Chart, "title")
             Dim overlay = If(Child(title, "overlay") Is Nothing, title IsNot Nothing AndAlso Child(title, "tx") Is Nothing, Enabled(title, "overlay"))
             Dim top = If(String.IsNullOrEmpty(_titleText) OrElse overlay, 10,
                          22 + _titleStyle.Size * 1.2 * _titleText.Split(ChrW(10)).Length)
-            Dim useClassicMargins = Not IsRadar AndAlso Not _chart.Groups(0).IsSpatial
+            Dim useClassicMargins = Not IsRadar AndAlso Not _chart.PrimaryGroup.IsSpatial
             Dim bottom = _height - If(IsCircular OrElse useClassicMargins, 20, 12)
             If _legendItems.Count > 0 AndAlso Not Enabled(_legend, "overlay") Then
                 Select Case _legendPosition
@@ -166,13 +170,14 @@ Namespace ExcelOps
                 End Select
             End If
             Dim outerPlot As New Bounds(left, top, right - left, bottom - top)
-            If IsNumeric Then
-                Dim axes = NumericScales(_chart.Groups(0), _width, _height)
+            If IsNumeric OrElse _chart.NumericOverlay IsNot Nothing Then
+                Dim axes = NumericScales(If(_chart.NumericOverlay, _chart.PrimaryGroup), _width, _height)
                 ReserveValueAxisMargins(axes.XAxis, axes.XScale, True, left, right, top, bottom)
                 ReserveValueAxisMargins(axes.YAxis, axes.YScale, False, left, right, top, bottom)
-            ElseIf Not IsCircular AndAlso Not IsRadar AndAlso Not _chart.Groups(0).IsSpatial Then
-                Dim horizontal = _chart.Groups(0).Horizontal
-                Dim primaryCategory = _chart.CategoryAxis(_chart.Groups(0))
+            End If
+            If Not IsNumeric AndAlso Not IsCircular AndAlso Not IsRadar AndAlso Not _chart.PrimaryGroup.IsSpatial Then
+                Dim horizontal = _chart.PrimaryGroup.Horizontal
+                Dim primaryCategory = _chart.CategoryAxis(_chart.PrimaryGroup)
                 For Each band In _cartesianBands.GroupBy(Function(item) _chart.Axis(item.Group, "valAx"))
                     Dim axis = band.Key
                     Dim scale = New AxisScale(axis, band.ToArray(), If(horizontal, right - left, bottom - top),
@@ -242,7 +247,7 @@ Namespace ExcelOps
             If _legend Is Nothing Then Return result
             If IsCircular Then
                 For index = 0 To _chart.Count - 1
-                    result.Add((Category(index), PointColor(_chart.Groups(0).Series(0), index, _chart.Accent(index)), False))
+                    result.Add((Category(index), PointColor(_chart.PrimaryGroup.Series(0), index, PresetAccent(index)), False))
                 Next
             ElseIf _surfaceBands IsNot Nothing Then
                 result.AddRange(_surfaceBands.Select(Function(band) (band.Label, band.Fill, False)))
@@ -379,7 +384,7 @@ Namespace ExcelOps
         Private Function SeriesColor(group As Group, series As SeriesData, index As Integer) As String
             Dim style = Child(series.Xml, "spPr")
             If UsesLineColor(group, series) Then style = style?.Element(Art + "ln")
-            Return If(group.IsSpatial, _chart.Fill(style, _chart.Accent(index)), Paint(style, _chart.Accent(index)))
+            Return If(group.IsSpatial, _chart.Fill(style, PresetAccent(index)), Paint(style, PresetAccent(index)))
         End Function
 
         Private Shared Function UsesLineColor(group As Group, series As SeriesData) As Boolean
@@ -392,7 +397,7 @@ Namespace ExcelOps
             Dim point As XElement = Nothing
             series.PointStyles.TryGetValue(index, point)
             Dim style = Child(point, "spPr")
-            Return If(_chart.Groups(0).IsSpatial, _chart.Fill(style, fallback), Paint(style, fallback))
+            Return If(_chart.PrimaryGroup.IsSpatial, _chart.Fill(style, fallback), Paint(style, fallback))
         End Function
 
         Private Function TextColor(element As XElement, fallback As String) As String

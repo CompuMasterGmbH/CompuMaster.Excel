@@ -7,6 +7,7 @@ Namespace ExcelOps
         Private ReadOnly _gradients As New Dictionary(Of XElement, String)
         Private ReadOnly _gradientDefinitions As New List(Of GradientDefinition)
         Private ReadOnly _bubbleGradients As New Dictionary(Of String, String)(StringComparer.Ordinal)
+        Private ReadOnly _presetBarGradients As New Dictionary(Of (Color As String, Horizontal As Boolean), String)
         Private _hasBubbleShadow As Boolean
 
         Private Function Paint(shape As XElement, fallback As String) As String
@@ -140,18 +141,48 @@ Namespace ExcelOps
             Dim paint As String = Nothing
             If _bubbleGradients.TryGetValue(color, paint) Then Return paint
             Dim id = "chart-bubble-" & (_bubbleGradients.Count + 1).ToString(CultureInfo.InvariantCulture)
+            Dim body = BlendSrgb(color, "#808080", -0.14)
             _gradientDefinitions.Add(New GradientDefinition With {
                 .Id = id, .Start = (0.5, 0), .Finish = (0.5, 1), .InterpolateSrgb = True,
-                .Stops = {New GradientStop(0, OpenXmlExcelDataOperations.ApplyChartTint(color, 0.58), 1),
-                          New GradientStop(0.045, OpenXmlExcelDataOperations.ApplyChartTint(color, 0.28), 1),
-                          New GradientStop(0.12, OpenXmlExcelDataOperations.ApplyChartTint(color, 0.08), 1),
-                          New GradientStop(0.54, OpenXmlExcelDataOperations.ApplyChartTint(color, -0.07), 1),
-                          New GradientStop(0.94, OpenXmlExcelDataOperations.ApplyChartTint(color, -0.21), 1),
-                          New GradientStop(1, OpenXmlExcelDataOperations.ApplyChartTint(color, -0.36), 1)}
+                .Stops = {New GradientStop(0, OpenXmlExcelDataOperations.ApplyChartTint(body, 0.54), 1),
+                          New GradientStop(0.029, OpenXmlExcelDataOperations.ApplyChartTint(body, 0.34), 1),
+                          New GradientStop(0.078, OpenXmlExcelDataOperations.ApplyChartTint(body, 0.1), 1),
+                          New GradientStop(0.54, OpenXmlExcelDataOperations.ApplyChartTint(body, -0.08), 1),
+                          New GradientStop(0.94, OpenXmlExcelDataOperations.ApplyChartTint(body, -0.21), 1),
+                          New GradientStop(1, OpenXmlExcelDataOperations.ApplyChartTint(body, -0.36), 1)}
             })
             paint = "url(#" & id & ")"
             _bubbleGradients.Add(color, paint)
             Return paint
+        End Function
+
+        Private Function AddPresetBarGradient(color As String, horizontal As Boolean) As String
+            Dim paint As String = Nothing
+            If _presetBarGradients.TryGetValue((color, horizontal), paint) Then Return paint
+            Dim id = "chart-preset-bar-" & (_presetBarGradients.Count + 1).ToString(CultureInfo.InvariantCulture)
+            _gradientDefinitions.Add(New GradientDefinition With {
+                .Id = id, .Start = If(horizontal, (1.0, 0.5), (0.5, 0.0)), .Finish = If(horizontal, (0.0, 0.5), (0.5, 1.0)),
+                .InterpolateSrgb = True,
+                .Stops = {New GradientStop(0, BlendSrgb(color, "#D9D9D9", 0.24), 1),
+                          New GradientStop(0.58, color, 1),
+                          New GradientStop(1, OpenXmlExcelDataOperations.ApplyChartTint(color, -0.18), 1)}
+            })
+            paint = "url(#" & id & ")"
+            _presetBarGradients.Add((color, horizontal), paint)
+            Return paint
+        End Function
+
+        Private Shared Function BlendSrgb(first As String, last As String, weight As Double) As String
+            Dim startColor = Integer.Parse(first.Substring(1), NumberStyles.HexNumber, CultureInfo.InvariantCulture)
+            Dim endColor = Integer.Parse(last.Substring(1), NumberStyles.HexNumber, CultureInfo.InvariantCulture)
+            Dim rgb = 0
+            For shift = 0 To 16 Step 8
+                Dim startChannel = (startColor >> shift) And 255
+                Dim endChannel = (endColor >> shift) And 255
+                Dim channel = Math.Max(0, Math.Min(255, CInt(startChannel + (endChannel - startChannel) * weight)))
+                rgb = rgb Or (channel << shift)
+            Next
+            Return "#" & rgb.ToString("X6", CultureInfo.InvariantCulture)
         End Function
 
         Private Sub DrawLinearGradient(id As String, beginning As (X As Double, Y As Double), ending As (X As Double, Y As Double),

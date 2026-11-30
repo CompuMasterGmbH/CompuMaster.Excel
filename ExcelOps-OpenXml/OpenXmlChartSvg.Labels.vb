@@ -5,10 +5,11 @@ Namespace ExcelOps
 
     Friend NotInheritable Partial Class OpenXmlChartSvg
         Private Sub DrawCircular()
-            Dim chartGroup = _chart.Groups(0)
+            Dim chartGroup = _chart.PrimaryGroup
             Dim hole = If(chartGroup.Kind = "pieChart", 0.0, Math.Max(0.1, Math.Min(0.9, IntValue(chartGroup.Xml, "holeSize", 50) / 100.0)))
             Dim outsideLabels = chartGroup.Xml.Descendants(ChartNamespace + "dLblPos").
-                Any(Function(position) CStr(position.Attribute("val")) = "outEnd")
+                Any(Function(position) CStr(position.Attribute("val")) = "outEnd" OrElse
+                    (CStr(position.Attribute("val")) = "bestFit" AndAlso Child(position.Parent, "layout") Is Nothing))
             Dim topClearance = If(outsideLabels, Math.Min(24, _plot.Height * 0.2), 0)
             Dim bottomClearance = If(outsideLabels, Math.Min(12, _plot.Height * 0.1), 0)
             Dim sideClearance = If(outsideLabels, Math.Min(80, _plot.Width * 0.15), 0)
@@ -38,12 +39,14 @@ Namespace ExcelOps
                     Dim explosion = IntValue(point, "explosion", IntValue(series.Xml, "explosion", 0)) / 100.0
                     Dim x = centerX + Math.Cos(middle) * outside * explosion
                     Dim y = centerY + Math.Sin(middle) * outside * explosion
-                    Dim fill = PointColor(series, index, If(Value(chartGroup.Xml, "varyColors", "1") = "0", _chart.Accent(seriesIndex), _chart.Accent(index)))
+                    Dim fill = PointColor(series, index, If(Value(chartGroup.Xml, "varyColors", "1") = "0", PresetAccent(seriesIndex), PresetAccent(index)))
                     Dim stroke = _chart.Fill(Child(point, "spPr")?.Element(Art + "ln"), "#FFFFFF")
                     DrawSector(x, y, inside, outside, angle, finish, fill, stroke)
                     Dim dataLabelInfo = DataLabel(chartGroup, series, index, raw, share)
                     If dataLabelInfo.Text.Length > 0 Then
-                        Dim external = dataLabelInfo.Position = "outEnd"
+                        Dim external = dataLabelInfo.Position = "outEnd" OrElse
+                            (dataLabelInfo.Position = "bestFit" AndAlso dataLabelInfo.ManualLayout Is Nothing AndAlso
+                             Not FitsPieSliceLabel(dataLabelInfo, inside, outside, angle, finish))
                         Dim labelRadius = If(external, outside + 10, If(dataLabelInfo.Position = "inEnd", outside - 7, (inside + outside) / 2))
                         Dim cosine = Math.Cos(middle)
                         Dim sine = Math.Sin(middle)
@@ -64,6 +67,28 @@ Namespace ExcelOps
                 StyledLabel(position.X, position.Y, item.Info.Text, position.Align, item.Info.Style)
             Next
         End Sub
+
+        Private Shared Function FitsPieSliceLabel(info As ChartDataLabel, inner As Double, outer As Double,
+                                                   startAngle As Double, endAngle As Double) As Boolean
+            Const turn As Double = 2 * Math.PI
+            Dim lines = info.Text.Split(ChrW(10))
+            Dim halfWidth = lines.Max(Function(lineText) Measure(lineText, info.Style)) / 2 + 2
+            Dim halfHeight = lines.Length * info.Size * 0.58 + 2
+            Dim radius = (inner + outer) / 2
+            Dim middle = (startAngle + endAngle) / 2
+            Dim x = radius * Math.Cos(middle)
+            Dim y = radius * Math.Sin(middle)
+            For Each dx In {-halfWidth, halfWidth}
+                For Each dy In {-halfHeight, halfHeight}
+                    Dim distance = Math.Sqrt((x + dx) ^ 2 + (y + dy) ^ 2)
+                    If distance > outer OrElse distance < inner Then Return False
+                    Dim angle = (Math.Atan2(y + dy, x + dx) - startAngle) Mod turn
+                    If angle < 0 Then angle += turn
+                    If angle > endAngle - startAngle Then Return False
+                Next
+            Next
+            Return True
+        End Function
 
         Private Sub DrawSector(x As Double, y As Double, inner As Double, outer As Double,
                                startAngle As Double, finish As Double, fill As String, stroke As String)
@@ -161,7 +186,7 @@ Namespace ExcelOps
             Dim leader = If(LabelOption(options, "showLeaderLines", "0") = "1",
                             options.Select(Function(node) Child(node, "leaderLines")).FirstOrDefault(Function(item) item IsNot Nothing), Nothing)
             Return New ChartDataLabel(String.Join(If(separator, ", "), valueList), position,
-                                      ReadTextStyle(style, If(IsCircular, 12, 11), "#404040"), manualLayout, leader)
+                                      ReadTextStyle(style, If(IsCircular, 12, 11), If(_darkPreset, "#FFFFFF", "#404040")), manualLayout, leader)
         End Function
 
         Private Sub DrawPointDataLabel(info As ChartDataLabel, x As Double, y As Double)

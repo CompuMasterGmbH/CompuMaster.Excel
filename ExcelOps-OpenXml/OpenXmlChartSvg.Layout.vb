@@ -44,7 +44,7 @@ Namespace ExcelOps
             bottom = Math.Min(_height, bottom)
             If right <= left OrElse bottom <= top Then Return Nothing
             Dim plot As New Bounds(left, top, right - left, bottom - top)
-            If _chart.Groups(0).Kind = "barChart" AndAlso _chart.Groups(0).Horizontal Then Return FitManualBarPlotLabels(plot)
+            If _chart.PrimaryGroup.Kind = "barChart" AndAlso _chart.PrimaryGroup.Horizontal Then Return FitManualBarPlotLabels(plot)
             Return plot
         End Function
 
@@ -151,8 +151,8 @@ Namespace ExcelOps
             Dim italic = properties.Select(Function(item) CStr(item.Attribute("i"))).FirstOrDefault(Function(value) value IsNot Nothing)
             Dim family = properties.Select(Function(item) CStr(item.Element(Art + "latin")?.Attribute("typeface"))).
                 FirstOrDefault(Function(value) Not String.IsNullOrWhiteSpace(value) AndAlso Not value.StartsWith("+", StringComparison.Ordinal))
-            Return (If(size, 1800) / 75.0, If(color, If(_darkBubblePreset, "#FFFFFF", If(defaultPreset, _chart.Palette(1), "#595959"))),
-                    If(bold Is Nothing, defaultPreset OrElse _darkBubblePreset, bold = "1" OrElse bold = "true"),
+            Return (If(size, 1800) / 75.0, If(color, If(_darkPreset, "#FFFFFF", If(_classicStyle > 0, _chart.Palette(1), "#595959"))),
+                    If(bold Is Nothing, _classicStyle > 0, bold = "1" OrElse bold = "true"),
                     italic = "1" OrElse italic = "true", family, defaultPreset)
         End Function
 

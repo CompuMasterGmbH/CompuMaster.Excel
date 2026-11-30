@@ -5,12 +5,13 @@ Imports CompuMaster.Excel.ExcelOps.OpenXmlChartModel
 Namespace ExcelOps
 
     Friend NotInheritable Partial Class OpenXmlChartSvg
+        Private _plotClipDefined As Boolean
 
         Private Sub DrawCartesian()
-            Dim horizontal = _chart.Groups(0).Horizontal
+            Dim horizontal = _chart.PrimaryGroup.Horizontal
             Dim bands = _cartesianBands
             Dim axisGroups = bands.GroupBy(Function(band) _chart.Axis(band.Group, "valAx")).ToArray()
-            Dim primaryCategory = _chart.CategoryAxis(_chart.Groups(0))
+            Dim primaryCategory = _chart.CategoryAxis(_chart.PrimaryGroup)
             Dim categoryReversed = Value(Child(primaryCategory, "scaling"), "orientation") = "maxMin"
             Dim dimension = If(horizontal, _plot.Width, _plot.Height)
             Dim tickSpacing = If(horizontal, HorizontalValueTickSpacing, VerticalValueTickSpacing)
@@ -33,9 +34,11 @@ Namespace ExcelOps
                 DrawCategories(categoryAxis, axisGroups(axisIndex).Key, valueScales(axisIndex), horizontal, reverse, onTicks)
             Next
 
+            Dim overlay = _chart.NumericOverlay
+            If overlay IsNot Nothing Then DrawNumericAxes(NumericScales(overlay, _plot.Width, _plot.Height))
             StartPlotClip()
-            Dim seriesOffset = 0
             For Each band In bands
+                Dim seriesOffset = _chart.Groups.TakeWhile(Function(group) group IsNot band.Group).Sum(Function(group) group.Series.Length)
                 Dim scale = valueScales(Array.FindIndex(axisGroups, Function(group) group.Key Is _chart.Axis(band.Group, "valAx")))
                 Select Case band.Group.Kind
                     Case "barChart"
@@ -46,7 +49,6 @@ Namespace ExcelOps
                         DrawStock(band.Group, scale, seriesOffset, categoryReversed, onTicks)
                 End Select
                 If band.Group.Kind <> "stockChart" Then DrawCartesianAnnotations(band, scale, horizontal, categoryReversed, onTicks)
-                seriesOffset += band.Group.Series.Length
             Next
             _writer.WriteEndElement()
 
@@ -54,14 +56,18 @@ Namespace ExcelOps
                 Dim scale = valueScales(Array.FindIndex(axisGroups, Function(group) group.Key Is _chart.Axis(band.Group, "valAx")))
                 DrawCartesianLabels(band, scale, horizontal, categoryReversed, onTicks)
             Next
+            If overlay IsNot Nothing Then DrawNumeric(overlay, drawAxes:=False)
         End Sub
 
         Private Sub StartPlotClip()
-            Start("defs")
-            Start("clipPath", "id", "plot")
-            Rect(_plot.Left, _plot.Top, _plot.Width, _plot.Height, "white")
-            _writer.WriteEndElement()
-            _writer.WriteEndElement()
+            If Not _plotClipDefined Then
+                Start("defs")
+                Start("clipPath", "id", "plot")
+                Rect(_plot.Left, _plot.Top, _plot.Width, _plot.Height, "white")
+                _writer.WriteEndElement()
+                _writer.WriteEndElement()
+                _plotClipDefined = True
+            End If
             Start("g", "clip-path", "url(#plot)")
         End Sub
 
@@ -70,10 +76,10 @@ Namespace ExcelOps
             Dim position = Value(axis, "axPos", If(horizontal, "b", If(primary, "l", "r")))
             Dim far = position = "r" OrElse position = "t"
             Dim coordinate = If(crossing, If(horizontal, If(far, _plot.Top, _plot.Bottom), If(far, _plot.Right, _plot.Left)))
-            Dim axisStroke = ReadAxisStroke(axis, If(_darkBubblePreset, "#868686", "#BFBFBF"))
-            Dim majorGrid = ReadGridStroke(Child(axis, "majorGridlines"), If(_darkBubblePreset, "#868686", "#D9D9D9"))
+            Dim axisStroke = ReadAxisStroke(axis, If(_darkPreset, "#868686", "#BFBFBF"))
+            Dim majorGrid = ReadGridStroke(Child(axis, "majorGridlines"), If(_darkPreset, "#868686", "#D9D9D9"))
             Dim minorGrid = Child(axis, "minorGridlines")
-            Dim minorStroke = ReadGridStroke(minorGrid, If(_darkBubblePreset, "#696969", "#E7E7E7"))
+            Dim minorStroke = ReadGridStroke(minorGrid, If(_darkPreset, "#696969", "#E7E7E7"))
             Dim majorMark = Value(axis, "majorTickMark")
             Dim minorMark = Value(axis, "minorTickMark")
             Dim side = If(horizontal Xor far, 1.0, -1.0)
@@ -161,7 +167,7 @@ Namespace ExcelOps
             End If
             If labelPosition <> "none" Then
                 If labelPosition = "nextTo" Then coordinate += TickLabelClearance(axis) * If(horizontal Xor far, -1, 1)
-                Dim angle = If(horizontal OrElse axis Is _chart.CategoryAxis(_chart.Groups(0)), _categoryLabelAngle,
+                Dim angle = If(horizontal OrElse axis Is _chart.CategoryAxis(_chart.PrimaryGroup), _categoryLabelAngle,
                                CategoryLabelAngle(axis, CategoryLabelWidth(textStyle), available / Math.Max(1, _chart.Count)))
                 If _dateScale Is Nothing Then
                     Dim stepSize = Math.Max(1, IntValue(axis, "tickLblSkip", CInt(Math.Ceiling((textStyle.Size + 2) / Math.Max(0.01, available) * _chart.Count))))
@@ -216,7 +222,10 @@ Namespace ExcelOps
                     Dim extent = BarWidth(band.Group, horizontal)
                     Dim origin = ValuePosition(band.Lower(i)(index), scale, horizontal)
                     Dim peak = ValuePosition(band.Upper(i)(index).Value, scale, horizontal)
-                    Dim fill = PointColor(series, index, If(Enabled(band.Group.Xml, "varyColors"), _chart.Accent(index), color))
+                    Dim fill = PointColor(series, index, If(Enabled(band.Group.Xml, "varyColors"), PresetAccent(index), color))
+                    Dim styledPoint As XElement = Nothing
+                    series.PointStyles.TryGetValue(index, styledPoint)
+                    fill = PresetBarPaint(fill, Child(series.Xml, "spPr"), Child(styledPoint, "spPr"), horizontal)
                     If fill.StartsWith("url(#chart-gradient-", StringComparison.Ordinal) Then
                         ' Excel fits the gradient to the bar within the visible value range.
                         Dim near = If(horizontal, _plot.Left, _plot.Top)
@@ -538,8 +547,8 @@ Namespace ExcelOps
                 If preferredMajorUnit.HasValue AndAlso (maximum - minimum) / preferredMajorUnit.Value > 10 Then preferredMajorUnit = Nothing
                 _unit = If(_logBase > 0, 1, If(explicitUnit, If(preferredMajorUnit, If(automaticUnit, NiceUnit((maximum - minimum) / target)))))
                 If _unit <= 0 OrElse Double.IsInfinity(_unit) OrElse Double.IsNaN(_unit) Then Throw New NotSupportedException("The value axis scale exceeds the SVG renderer's numeric range.")
-                _minimum = If(explicitMin.HasValue OrElse Percent, minimum, Math.Floor(minimum / _unit) * _unit)
-                _maximum = If(explicitMax.HasValue OrElse Percent, maximum, Math.Ceiling(maximum / _unit) * _unit)
+                _minimum = If(explicitMin.HasValue OrElse Percent, minimum, Math.Floor(Math.Round(minimum / _unit, 10)) * _unit)
+                _maximum = If(explicitMax.HasValue OrElse Percent, maximum, Math.Ceiling(Math.Round(maximum / _unit, 10)) * _unit)
                 If Double.IsInfinity(_maximum - _minimum) Then Throw New NotSupportedException("The value axis scale exceeds the SVG renderer's numeric range.")
                 If _logBase > 0 AndAlso (Math.Pow(_logBase, _minimum) <= 0 OrElse Double.IsInfinity(Math.Pow(_logBase, _maximum))) Then
                     Throw New NotSupportedException("The logarithmic value axis bounds exceed the SVG renderer's numeric range.")
@@ -671,7 +680,8 @@ Namespace ExcelOps
             Private Shared Function NiceUnit(value As Double, Optional allowTwoAndHalf As Boolean = True) As Double
                 Dim power = Math.Pow(10, Math.Floor(Math.Log10(value)))
                 If power = 0 Then Return value
-                Dim factor = value / power
+                ' Binary rounding in a narrow decimal range can place an exact step just above its threshold.
+                Dim factor = Math.Round(value / power, 10)
                 Return If(factor <= 1, 1, If(factor <= 2, 2, If(allowTwoAndHalf AndAlso factor <= 2.5, 2.5, If(factor <= 5, 5, 10)))) * power
             End Function
         End Class

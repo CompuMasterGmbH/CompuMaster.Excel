@@ -78,11 +78,9 @@ Namespace ExcelOps
                 Try
                     Dim bounds = ReadChartAnchor(anchor, grid)
                     If Not bounds.HasValue Then Continue For
-                    Dim group = anchor.Element(DrawingNamespace + "grpSp")
-                    Dim frames As IEnumerable(Of (Frame As XElement, Bounds As ChartRectangle)) =
-                        If(group Is Nothing, {(anchor, bounds.Value)}, ReadGroupedChartFrames(group, bounds.Value))
-                    For Each frame In frames
-                        Dim rectangle = frame.Bounds
+                    For Each frame In ReadChartFrames(anchor, bounds.Value)
+                        Dim placement = frame.Placement
+                        Dim rectangle = placement.Bounds
                         If viewport.HasValue AndAlso Not rectangle.Intersects(viewport.Value) Then Continue For
                         Dim frameProperties = frame.Frame.Descendants(DrawingNamespace + "cNvPr").FirstOrDefault()
                         name = If(CStr(frameProperties?.Attribute("name")), If(grid Is Nothing, sheetName, $"Chart {result.Count + 1}"))
@@ -110,15 +108,15 @@ Namespace ExcelOps
                         If classicPart IsNot Nothing Then
                             Dim model = New OpenXmlChartModel(chartSpace, palette, Function(formula) ReadChartReference(formula, referenceSheet),
                                                               Function(id) ReadEmbeddedChartPicture(classicPart, id))
-                            svg = OpenXmlChartSvg.Render(model, name, rectangle.Width, rectangle.Height, If(font, "Calibri"), date1904, majorFont)
+                            svg = OpenXmlChartSvg.Render(model, name, placement.Width, placement.Height, If(font, "Calibri"), date1904, majorFont)
                             title = model.Title
                         Else
                             Dim model = New OpenXmlExtendedChart(chartSpace, Function(formula, levelRows) ReadExtendedChartReference(formula, referenceSheet, levelRows),
                                                                  options?.MapRegionSource)
-                            svg = model.Render(name, rectangle.Width, rectangle.Height, If(font, "Calibri"), palette)
+                            svg = model.Render(name, placement.Width, placement.Height, If(font, "Calibri"), palette)
                             title = model.Title
                         End If
-                        Dim image As New RenderedChart(svg, "image/svg+xml", "svg", If(String.IsNullOrEmpty(title), name, title))
+                        Dim image As New RenderedChart(placement.Apply(svg), "image/svg+xml", "svg", If(String.IsNullOrEmpty(title), name, title))
                         If format <> "svg" Then image = options.RasterEncoder.Encode(image, format, rectangle.Width, rectangle.Height)
                         result.Add((image, rectangle))
                     Next

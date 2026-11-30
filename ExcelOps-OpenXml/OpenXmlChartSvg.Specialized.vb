@@ -7,7 +7,7 @@ Namespace ExcelOps
     Friend NotInheritable Partial Class OpenXmlChartSvg
         Private Sub DrawRadar()
             If _chart.Count = 0 Then Return
-            Dim group = _chart.Groups(0)
+            Dim group = _chart.PrimaryGroup
             Dim valueAxis = _chart.Axis(group, "valAx")
             Dim categoryAxis = _chart.Axis(group, "catAx")
             Dim scale = New AxisScale(valueAxis, group.Series.SelectMany(Function(series) series.Values), Math.Max(260, Math.Min(_plot.Width, _plot.Height)))
@@ -149,7 +149,7 @@ Namespace ExcelOps
         End Sub
 
         Private Sub DrawSplitPie()
-            Dim group = _chart.Groups(0)
+            Dim group = _chart.PrimaryGroup
             Dim series = group.Series(0)
             Dim points = series.Values.Select(Function(value) Math.Abs(value.GetValueOrDefault())).ToArray()
             Dim largest = points.DefaultIfEmpty().Max()
@@ -180,12 +180,12 @@ Namespace ExcelOps
             For index = 0 To points.Length - 1
                 If split(index) OrElse points(index) = 0 Then Continue For
                 Dim finish = angle + points(index) / total * 2 * Math.PI
-                DrawSector(mainX, centerY, 0, mainRadius, angle, finish, PointColor(series, index, _chart.Accent(index)), "#FFFFFF")
+                DrawSector(mainX, centerY, 0, mainRadius, angle, finish, PointColor(series, index, PresetAccent(index)), "#FFFFFF")
                 DrawSplitPieLabel(group, series, index, (angle + finish) / 2, mainX, centerY, mainRadius, points(index) / total)
                 angle = finish
             Next
             If secondaryTotal = 0 Then Return
-            DrawSector(mainX, centerY, 0, mainRadius, primaryAngle, primaryAngle + secondaryTotal / total * 2 * Math.PI, _chart.Accent(points.Length), "#FFFFFF")
+            DrawSector(mainX, centerY, 0, mainRadius, primaryAngle, primaryAngle + secondaryTotal / total * 2 * Math.PI, PresetAccent(points.Length), "#FFFFFF")
             Dim connections = Child(group.Xml, "serLines")
             Dim connectionColor = _chart.Fill(Child(connections, "spPr")?.Element(Art + "ln"), "#A6A6A6")
             Dim secondLeft = secondX - If(bar, secondRadius * 0.35, 0)
@@ -197,7 +197,7 @@ Namespace ExcelOps
             Dim bottom = centerY + secondRadius
             For Each index In secondary
                 Dim share = points(index) / secondaryTotal
-                Dim color = PointColor(series, index, _chart.Accent(index))
+                Dim color = PointColor(series, index, PresetAccent(index))
                 If bar Then
                     Dim height = 2 * secondRadius * share
                     Rect(secondLeft, bottom - height, secondRadius * 0.7, height, color, "#FFFFFF", 1)

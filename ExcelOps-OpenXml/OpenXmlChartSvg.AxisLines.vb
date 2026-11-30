@@ -25,7 +25,13 @@ Namespace ExcelOps
 
         Private Function ReadGridStroke(grid As XElement, fallback As String) As (Color As String, Width As Double, Dash As String, Cap As String)
             ' Legacy charts can save a gridline element without a stroke or a chart-style preset.
-            If grid IsNot Nothing AndAlso Not _hasStylePreset Then fallback = "#868686"
+            If grid IsNot Nothing Then
+                If Not _hasStylePreset Then
+                    fallback = "#868686"
+                ElseIf _classicStyle > 0 AndAlso grid.Name = ChartNamespace + "majorGridlines" AndAlso Not _darkBubblePreset Then
+                    fallback = "#898989"
+                End If
+            End If
             Return ReadAxisStroke(grid, fallback)
         End Function
 

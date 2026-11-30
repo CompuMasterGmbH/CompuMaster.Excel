@@ -5,7 +5,7 @@ Namespace ExcelOps
 
     Friend NotInheritable Partial Class OpenXmlChartSvg
         Private Function DateAxisFormat() As String
-            Dim axis = _chart.CategoryAxis(_chart.Groups(0))
+            Dim axis = _chart.CategoryAxis(_chart.PrimaryGroup)
             Dim code = CStr(Child(axis, "numFmt")?.Attribute("formatCode"))
             Return If(String.IsNullOrEmpty(code) OrElse code = "General", "yyyy-mm-dd", code)
         End Function

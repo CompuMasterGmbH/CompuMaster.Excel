@@ -49,6 +49,18 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
+    <Test>
+    Public Sub OpenXmlChartExport_RendersKnownCountriesWithoutAProvider()
+        Using workbook = ExtendedChartWorkbook("regionMap", savedCache:=True, countryNames:=True)
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+            Dim paths = svg.Elements(SvgNs + "path").ToArray()
+            Assert.That(paths, Has.Length.EqualTo(4))
+            Assert.That(paths.Select(Function(path) path.Element(SvgNs + "title").Value),
+                        [Is].EqualTo({"Deutschland 1", "FRA 2", "ITA 4", "Austria 8"}))
+            Assert.That(paths.All(Function(path) CStr(path.Attribute("d")).Length > 200), [Is].True)
+        End Using
+    End Sub
+
     Private NotInheritable Class SyntheticMapBoundaries
         Implements IChartMapRegionSource
 
@@ -90,13 +102,15 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
-    Private Shared Function ExtendedChartWorkbook(kind As String, savedCache As Boolean, Optional linkedCache As Boolean = False) As OpenXmlExcelDataOperations
+    Private Shared Function ExtendedChartWorkbook(kind As String, savedCache As Boolean, Optional linkedCache As Boolean = False,
+                                                   Optional countryNames As Boolean = False) As OpenXmlExcelDataOperations
         Dim categorical = kind <> "clusteredColumn" AndAlso kind <> "paretoLine"
         Dim hierarchy = kind = "sunburst" OrElse kind = "treemap"
         Dim layout = If(kind = "paretoLine", "clusteredColumn", kind)
         Dim values = {"1", "2", "4", "8"}
         Dim parents = {"Parent A", "Parent A", "Parent B", "Parent B"}
         Dim labels = If(kind = "boxWhisker", {"East", "East", "West", "West"}, {"Leaf 1", "Leaf 2", "Leaf 3", "Leaf 4"})
+        If countryNames Then labels = {"Deutschland", "FRA", "ITA", "Austria"}
         Dim valueReference = "_xlchart.v1.1"
         Dim categoryReference = "_xlchart.v1.2"
         Dim numeric = New XElement(ChartExNs + "numDim", New XAttribute("type", If(hierarchy, "size", If(kind = "regionMap", "colorVal", "val"))))
