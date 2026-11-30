@@ -180,9 +180,9 @@
                 If area Is Nothing AndAlso table Is Nothing Then Return New FormulaError("#N/A")
                 Dim rowCount = If(area Is Nothing, table.Rows, area.LastRow - area.FirstRow + 1)
                 Dim columnCount = If(area Is Nothing, table.Columns, area.LastColumn - area.FirstColumn + 1)
-                Dim needles = AsMatrix(EvaluateExpression(arguments(0), formulaCell))
-                Dim modes = AsMatrix(If(arguments.Count = 4, EvaluateExpression(arguments(3), formulaCell), True))
-                Dim indexInput = EvaluateExpression(arguments(2), formulaCell)
+                Dim needles = AsMatrix(EvaluateLiftableArgument(arguments(0), formulaCell))
+                Dim modes = AsMatrix(If(arguments.Count = 4, EvaluateLiftableArgument(arguments(3), formulaCell), True))
+                Dim indexInput = EvaluateLiftableArgument(arguments(2), formulaCell)
                 ' Excel uses only the first result index when the lookup value or match option is an array.
                 If needles.Values.Length > 1 OrElse modes.Values.Length > 1 Then
                     Dim indexArea = TryCast(indexInput, FormulaArea)

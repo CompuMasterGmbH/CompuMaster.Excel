@@ -67,10 +67,13 @@ Namespace ExcelOps
                 EnsureCalculationEnabled()
                 Using scope As New ExternalCalculationScope(Me, mode)
                     Dim trace = If(mode = OpenXmlExternalReferenceMode.OpenLinkedWorkbooks, Nothing, New OfflineFormulaCacheTrace(False))
-                    recalculate(trace, scope)
-                    Dim report = If(trace?.Report(), Array.Empty(Of OpenXmlExternalFormulaCacheUse)())
-                    If wholeWorkbook OrElse report.Count > 0 Then RecalculationRequired = report.Count > 0
-                    Return report
+                    Try
+                        recalculate(trace, scope)
+                    Finally
+                        If If(trace?.HasUses(), False) Then RecalculationRequired = True
+                    End Try
+                    If wholeWorkbook AndAlso Not If(trace?.HasUses(), False) Then RecalculationRequired = False
+                    Return If(trace?.Report(), Array.Empty(Of OpenXmlExternalFormulaCacheUse)())
                 End Using
             End Using
         End Function

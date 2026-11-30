@@ -494,6 +494,116 @@ Public Class OpenXmlFormulaCalculationTest
         End Using
     End Sub
 
+    <TestCase("SUM('Input''s data'!A1:'Input''s data'!A2)", 12.0)>
+    <TestCase("SUM(A1:A1:A2)", 8.0)>
+    <TestCase("SUM(A1:INDEX(A1:A3,2))", 8.0)>
+    <TestCase("SUM(A1:OFFSET(A1,2,0))", 15.0)>
+    <TestCase("SUM(A1:'Input''s data'!A2)", "#VALUE!")>
+    Public Sub RangeOperatorAcceptsQualifiedAndCalculatedEndpoints(formula As String, expected As Object)
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options())
+            workbook.WriteCellFormula(SheetName, 1, 0, "5", immediatelyCalculateCellValue:=False)
+            workbook.WriteCellFormula(SheetName, 2, 0, "7", immediatelyCalculateCellValue:=False)
+            workbook.WriteCellFormula(SheetName, 0, 3, formula, immediatelyCalculateCellValue:=False)
+            Assert.That(ReadResult(workbook, "D1", FormulaCalculationMode.CalculateIfMissing), [Is].EqualTo(expected))
+        End Using
+    End Sub
+
+    <TestCase("{1,2}", "D3", 1.0)>
+    <TestCase("SUM({1,2})", "D3", 3.0)>
+    <TestCase("IF(A1:B1>0.5,10,20)", "A3", 20.0)>
+    <TestCase("IF(A1:B1>0.5,10,20)", "B3", 10.0)>
+    <TestCase("IF(A1:B1>0.5,10,20)", "D3", "#VALUE!")>
+    <TestCase("SUM(IF(A1:B1>0.5,10,20))", "B3", 10.0)>
+    <TestCase("SUMPRODUCT(IF(A1:B1>0.5,10,20))", "D3", 30.0)>
+    <TestCase("D2+ACOS(A1:B1)", "B3", 0.7227342478134157)>
+    <TestCase("VLOOKUP(A1:B1,A1:B2,2,FALSE)", "B3", "#N/A")>
+    <TestCase("VLOOKUP(A1:B1,A1:B2,2,FALSE)", "A3", 0.75)>
+    Public Sub LegacyScalarArgumentsIntersectTheCallerAndArrayContextsKeepTheirShape(
+        formula As String, address As String, expected As Object)
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options())
+            workbook.WriteCellValue(SheetName, 0, 0, 0.25)
+            workbook.WriteCellValue(SheetName, 0, 1, 0.75)
+            workbook.WriteCellValue(SheetName, 1, 0, 0.5)
+            workbook.WriteCellValue(SheetName, 1, 1, 8.0)
+            workbook.WriteCellValue(SheetName, 1, 3, 0.0)
+            Dim target As New ExcelCell(SheetName, address, ExcelCell.ValueTypes.All)
+            workbook.WriteCellFormula(SheetName, target.RowIndex, target.ColumnIndex, formula, immediatelyCalculateCellValue:=False)
+            Dim actual = ReadResult(workbook, address, FormulaCalculationMode.CalculateIfMissing)
+            If TypeOf expected Is Double Then
+                Assert.That(actual, [Is].EqualTo(expected).Within(0.000000000000001))
+            Else
+                Assert.That(actual, [Is].EqualTo(expected))
+            End If
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub ExplicitCurrentWorkbookQualifierUsesTheWorkbookScopedName()
+        Using stream As New MemoryStream()
+            Dim bytes = CreateWorkbook()
+            stream.Write(bytes, 0, bytes.Length)
+            Using document = SpreadsheetDocument.Open(stream, True)
+                document.WorkbookPart.Workbook.DefinedNames = New DefinedNames(
+                    New DefinedName("6") With {.Name = "Metric"},
+                    New DefinedName("10") With {.Name = "Metric", .LocalSheetId = 0UI})
+            End Using
+            Using workbook As New OpenXmlExcelDataOperations(stream.ToArray(), Options())
+                workbook.WriteCellFormula(SheetName, 0, 1, "[0]!Metric+Metric", immediatelyCalculateCellValue:=False)
+                Assert.That(ReadResult(workbook, "B1", FormulaCalculationMode.CalculateIfMissing), [Is].EqualTo(16.0))
+            End Using
+        End Using
+    End Sub
+
+    <TestCase("""0%""*5", 0.0)>
+    <TestCase("""12,5%""*8", 1.0)>
+    <TestCase(""" 25% ""*4", 1.0)>
+    <TestCase("""25%%""*16", "#VALUE!")>
+    <TestCase("""1.234,56""*2", 2469.12)>
+    <TestCase("DOLLAR(1234.56)*2", 2469.12)>
+    <TestCase("""1,234.56""*2", "#VALUE!")>
+    Public Sub ArithmeticCoercesLocalizedNumbersFromText(formula As String, expected As Object)
+        Dim options = OpenXmlFormulaCalculationTest.Options()
+        options.FormulaEvaluationCulture = CultureInfo.GetCultureInfo("de-DE")
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), options)
+            workbook.WriteCellFormula(SheetName, 0, 3, formula, immediatelyCalculateCellValue:=False)
+            Assert.That(ReadResult(workbook, "D1", FormulaCalculationMode.CalculateIfMissing), [Is].EqualTo(expected))
+        End Using
+    End Sub
+
+    <TestCase(True, 2.99, 299.0, 0.0036, 1230.0)>
+    <TestCase(False, 2.9892, 298.92, 0.0035833333333333, 1234.56789)>
+    Public Sub DisplayedPrecisionChangesTheResultAndItsDependents(enabled As Boolean, number As Double, dependent As Double,
+                                                                percentage As Double, scientific As Double)
+        Using stream As New MemoryStream()
+            Dim bytes = CreateWorkbook()
+            stream.Write(bytes, 0, bytes.Length)
+            Using document = SpreadsheetDocument.Open(stream, True)
+                Dim part = document.WorkbookPart
+                part.Workbook.CalculationProperties = New CalculationProperties With {.FullPrecision = Not enabled}
+                Dim styles = part.AddNewPart(Of WorkbookStylesPart)()
+                styles.Stylesheet = New Stylesheet(New CellFormats(
+                    New CellFormat With {.NumberFormatId = 0UI},
+                    New CellFormat With {.NumberFormatId = 2UI},
+                    New CellFormat With {.NumberFormatId = 10UI},
+                    New CellFormat With {.NumberFormatId = 11UI}))
+                Dim grid = DirectCast(part.GetPartById(part.Workbook.Sheets.Elements(Of Sheet)().First().Id.Value), WorksheetPart)
+                Dim row = grid.Worksheet.GetFirstChild(Of SheetData)().GetFirstChild(Of Row)()
+                row.Append(
+                    New Cell With {.CellReference = "B1", .StyleIndex = 1UI, .CellFormula = New CellFormula("2.9892")},
+                    New Cell With {.CellReference = "C1", .CellFormula = New CellFormula("B1*100")},
+                    New Cell With {.CellReference = "D1", .StyleIndex = 2UI, .CellFormula = New CellFormula("0.0035833333333333")},
+                    New Cell With {.CellReference = "E1", .StyleIndex = 3UI, .CellFormula = New CellFormula("1234.56789")})
+            End Using
+            Using workbook As New OpenXmlExcelDataOperations(stream.ToArray(), Options())
+                workbook.RecalculateAll()
+                Assert.That(ReadResult(workbook, "B1"), [Is].EqualTo(number))
+                Assert.That(ReadResult(workbook, "C1"), [Is].EqualTo(dependent).Within(0.0000000000001))
+                Assert.That(ReadResult(workbook, "D1"), [Is].EqualTo(percentage))
+                Assert.That(ReadResult(workbook, "E1"), [Is].EqualTo(scientific))
+            End Using
+        End Using
+    End Sub
+
     ' Nested formulas evaluate ROW and COLUMN using their own addresses.
     <Test>
     Public Sub AddressFunctionsUseThePrecedentsLocation()

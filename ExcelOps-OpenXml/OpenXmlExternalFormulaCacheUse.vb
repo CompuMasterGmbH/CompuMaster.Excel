@@ -8,6 +8,8 @@
         FormulaResult = 1
         ''' <summary>Calculates a new result from another formula that used cached data.</summary>
         Precedent = 2
+        ''' <summary>Uses an omitted cell from a saved external worksheet cache as a blank.</summary>
+        ExternalLinkBlank = 3
     End Enum
 
     ''' <summary>Describes a formula result affected by cached external data during recalculation.</summary>

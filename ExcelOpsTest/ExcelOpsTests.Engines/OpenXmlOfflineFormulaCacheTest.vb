@@ -106,20 +106,95 @@ Partial Public Class OpenXmlExcelOpsTest
         End Try
     End Sub
 
-    Private Shared Sub CreateExternalPolicySource(path As String)
+    <Test>
+    Public Sub ExternalReferencePolicies_ReportOmittedCellsFromAUsableSheetCacheAsBlank()
+        Using workbook = OpenOfflineCacheFixture(True, Nothing)
+            workbook.WriteCellFormula("Results", 0, 7, "ISBLANK('[1]Input'!F1)", immediatelyCalculateCellValue:=False)
+            workbook.WriteCellFormula("Results", 0, 8, "'[1]Input'!F1+1", immediatelyCalculateCellValue:=False)
+            Assert.That(Assert.Throws(Of FormulaComplexityNotSupportedException)(
+                Sub() workbook.RecalculateAllWithCachedExternalReferences()).Message, Does.Contain("no supported stored value"))
+
+            Dim uses = workbook.RecalculateAll(OpenXmlExternalReferenceMode.UseCachedLinkValues)
+            Assert.That(workbook.LookupCellValue(Of Boolean)("Results", 0, 7, FormulaCalculationMode.UseCachedValueOnly), [Is].True)
+            Assert.That(workbook.LookupCellValue(Of Double)("Results", 0, 8, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(1.0))
+            Dim blank = uses.Single(Function(item) item.Cell.EndsWith("!H1", StringComparison.Ordinal))
+            Assert.That(blank.Source, [Is].EqualTo(OpenXmlExternalFormulaCacheSource.ExternalLinkBlank))
+            Assert.That(blank.SourceCell, Does.EndWith("!F1"))
+        End Using
+    End Sub
+
+    <TestCase(False, False)>
+    <TestCase(True, True)>
+    Public Sub ExternalReferencePolicies_RequireCacheDataWhenTheSheetIsMissingOrRefreshFailed(
+        includeLinkValues As Boolean, refreshError As Boolean)
+        Using workbook = OpenOfflineCacheFixture(includeLinkValues, Nothing, refreshError:=refreshError)
+            workbook.WriteCellFormula("Results", 0, 7, "ISBLANK('[1]Input'!F1)", immediatelyCalculateCellValue:=False)
+            Assert.That(Assert.Throws(Of FormulaComplexityNotSupportedException)(
+                Sub() workbook.RecalculateCell("Results", 0, 7, OpenXmlExternalReferenceMode.PreferOpenWorkbooks)).Message,
+                Does.Contain("no supported stored value"))
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub ExternalReferencePolicies_MarkCommittedCachedErrorsForRecalculation()
+        Using workbook = OpenOfflineCacheFixture(True, Nothing)
+            workbook.RecalculationRequired = False
+            Assert.That(Assert.Throws(Of InvalidOperationException)(
+                Sub() workbook.RecalculateCell("Results", 0, 6, OpenXmlExternalReferenceMode.UseCachedLinkValues)).Message,
+                Does.Contain("#N/A"))
+            Assert.That(workbook.RecalculationRequired, [Is].True)
+            Assert.That(workbook.LookupCellValue(Of String)("Results", 0, 6, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo("#N/A"))
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub ExternalReferencePolicies_ResolveNestedPathsWithoutAnApplicationSession()
+        Dim directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))
+        Dim inputDirectory = Path.Combine(directory, "nested")
+        System.IO.Directory.CreateDirectory(inputDirectory)
+        Try
+            Dim consumerPath = Path.Combine(directory, "consumer.xlsx")
+            Dim sourcePath = Path.Combine(directory, "offline-source.xlsx")
+            Dim nestedPath = Path.Combine(inputDirectory, "input.xlsx")
+            CreateExternalPolicySource(sourcePath, "nested/input.xlsx")
+            Using consumer = OpenOfflineCacheFixture(True, Nothing, consumerPath)
+                Dim missing = Assert.Throws(Of FileNotFoundException)(
+                    Sub() consumer.RecalculateCell("Results", 0, 1, OpenXmlExternalReferenceMode.OpenLinkedWorkbooks))
+                Assert.That(missing.FileName, [Is].EqualTo(nestedPath))
+
+                CreateExternalPolicySource(nestedPath)
+                consumer.RecalculateCell("Results", 0, 1, OpenXmlExternalReferenceMode.OpenLinkedWorkbooks)
+                Assert.That(consumer.LookupCellValue(Of Double)("Results", 0, 1, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(51.0))
+            End Using
+        Finally
+            System.IO.Directory.Delete(directory, recursive:=True)
+        End Try
+    End Sub
+
+    Private Shared Sub CreateExternalPolicySource(path As String, Optional linkedSource As String = Nothing)
         Using document = SpreadsheetDocument.Create(path, SpreadsheetDocumentType.Workbook)
             Dim book = document.AddWorkbookPart()
             Dim worksheet = book.AddNewPart(Of WorksheetPart)()
             worksheet.Worksheet = New Worksheet(New SheetData(
-                New Row(New Cell With {.CellReference = "A1", .CellFormula = New CellFormula("A2*2"), .CellValue = New CellValue("2")},
+                New Row(New Cell With {.CellReference = "A1", .CellFormula = New CellFormula(If(linkedSource Is Nothing, "A2*2", "'[1]Input'!A1+1")),
+                            .CellValue = New CellValue("2")},
                         ValueCell("B1", 4)) With {.RowIndex = 1UI},
                 New Row(ValueCell("A2", 20)) With {.RowIndex = 2UI}))
             book.Workbook = New Workbook(New Sheets(New Sheet With {.Name = "Input", .SheetId = 1UI, .Id = book.GetIdOfPart(worksheet)}))
+            If linkedSource IsNot Nothing Then
+                Dim link = book.AddNewPart(Of ExternalWorkbookPart)()
+                Dim relationship = link.AddExternalRelationship(
+                    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLinkPath",
+                    New Uri(linkedSource, UriKind.Relative))
+                link.ExternalLink = New ExternalLink(New ExternalBook(New SheetNames(New SheetName With {.Val = "Input"})) With {.Id = relationship.Id})
+                book.Workbook.ExternalReferences = New ExternalReferences(New ExternalReference With {.Id = book.GetIdOfPart(link)})
+            End If
         End Using
     End Sub
 
     Private Shared Function OpenOfflineCacheFixture(includeLinkValues As Boolean, savedFormulaResult As String,
-                                                    Optional path As String = Nothing, Optional options As ExcelDataOperationsOptions = Nothing) As OpenXmlExcelDataOperations
+                                                    Optional path As String = Nothing, Optional options As ExcelDataOperationsOptions = Nothing,
+                                                    Optional refreshError As Boolean = False) As OpenXmlExcelDataOperations
         Using output As New MemoryStream()
             Using document = SpreadsheetDocument.Create(output, SpreadsheetDocumentType.Workbook)
                 Dim book = document.AddWorkbookPart()
@@ -139,7 +214,7 @@ Partial Public Class OpenXmlExcelOpsTest
                         ExternalCacheCell("B1", CellValues.Number, "13"),
                         ExternalCacheCell("C1", CellValues.Boolean, "1"),
                         ExternalCacheCell("D1", CellValues.String, "Saved text"),
-                        ExternalCacheCell("E1", CellValues.Error, "#N/A")) With {.RowIndex = 1UI}) With {.SheetId = 0UI}))
+                        ExternalCacheCell("E1", CellValues.Error, "#N/A")) With {.RowIndex = 1UI}) With {.SheetId = 0UI, .RefreshError = refreshError}))
                     row.Append(
                         New Cell With {.CellReference = "D1", .CellFormula = New CellFormula("SUM('[1]Input'!A1:B1)")},
                         New Cell With {.CellReference = "E1", .CellFormula = New CellFormula("'[1]Input'!C1")},

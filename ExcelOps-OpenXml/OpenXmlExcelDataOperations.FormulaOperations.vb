@@ -434,6 +434,12 @@ Namespace ExcelOps
                     Dim parsed As Double
                     Dim text = DirectCast(value, String)
                     If Double.TryParse(text, NumberStyles.Float, ConversionCulture, parsed) Then Return FiniteNumber(parsed)
+                    If coerceDateText Then
+                        Dim format = ConversionCulture.NumberFormat
+                        Dim formattedNumber = ReadWorksheetNumber(text.Trim(), format.NumberDecimalSeparator,
+                                                                  format.NumberGroupSeparator, looseGrouping:=False)
+                        If formattedNumber.HasValue Then Return formattedNumber.Value
+                    End If
                     ' Excel accepts trailing whitespace for date and time text in arithmetic. Leading whitespace requires VALUE or DATEVALUE.
                     If coerceDateText AndAlso text.Length > 0 AndAlso Not Char.IsWhiteSpace(text(0)) Then
                         Dim serial = ReadDateTimeText(text.TrimEnd())

@@ -37,6 +37,11 @@ Namespace ExcelOps
                     range.First.Column = column AndAlso range.Last.Column = column
             End Function
 
+            Friend Function EvaluateArrayConstant(value As FormulaMatrix) As Object
+                If Not _run.ArrayEvaluation AndAlso IsAtCellExpressionRoot Then Return FirstArrayResult(value)
+                Return value
+            End Function
+
             Private Function FirstArrayResult(value As Object) As Object
                 Dim area = TryCast(value, FormulaArea)
                 If area IsNot Nothing Then Return Scalar(SliceArea(area, 0, 0, 0, 0))

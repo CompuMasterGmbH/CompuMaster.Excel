@@ -80,7 +80,7 @@ Namespace ExcelOps
                     If owner.DataTable AndAlso UsesSavedDataTableResults Then
                         Dim stored As Cell = Nothing
                         worksheet.Cells.TryGetValue(coordinates, stored)
-                        value = ReadStoredCalculationValue(worksheet.Name, row, column, stored)
+                        value = ReadStoredCalculationValue(worksheet, row, column, stored)
                         Return True
                     End If
                     ReadCell(worksheet.Name, owner.First.Row, owner.First.Column)
@@ -104,7 +104,8 @@ Namespace ExcelOps
                 End If
                 If matrix Is Nothing Then
                     worksheet.SpillResults(spill) = Nothing
-                    Return If(Scalar(result), 0.0)
+                    Dim anchor = worksheet.Cells((spill.First.Row, spill.First.Column))
+                    Return ApplyDisplayedPrecision(If(Scalar(result), 0.0), worksheet, anchor, spill.First.Column)
                 End If
 
                 If _run.Active.Any(Function(cell) _run.IterationCells.Contains(cell)) Then
@@ -122,6 +123,18 @@ Namespace ExcelOps
                 If matrix.Values.Any(Function(item) TypeOf item Is FormulaArea) Then
                     matrix = New FormulaMatrix(matrix.Rows, matrix.Columns, matrix.Values.Select(
                         Function(item) If(TypeOf item Is FormulaArea, CObj(New FormulaError("#VALUE!")), item)).ToArray())
+                End If
+                If _precisionAsDisplayed Then
+                    Dim values = DirectCast(matrix.Values.Clone(), Object())
+                    For row = spill.First.Row To bottom
+                        For column = spill.First.Column To right
+                            Dim cell As Cell = Nothing
+                            worksheet.Cells.TryGetValue((row, column), cell)
+                            Dim index = (row - spill.First.Row) * matrix.Columns + column - spill.First.Column
+                            values(index) = ApplyDisplayedPrecision(values(index), worksheet, cell, column)
+                        Next
+                    Next
+                    matrix = New FormulaMatrix(matrix.Rows, matrix.Columns, values)
                 End If
                 worksheet.SpillResults(spill) = matrix
                 For row = spill.First.Row To bottom

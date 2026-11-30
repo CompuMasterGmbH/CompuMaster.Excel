@@ -22,8 +22,8 @@
                 Dim maximum = If(name = "LOG", 2, minimum)
                 If arguments.Count < minimum OrElse arguments.Count > maximum Then Return New FormulaError("#VALUE!")
 
-                Dim first = AsMatrix(EvaluateExpression(arguments(0), formulaCell))
-                Dim second = AsMatrix(If(arguments.Count = 2, EvaluateExpression(arguments(1), formulaCell), 10.0))
+                Dim first = AsMatrix(EvaluateLiftableArgument(arguments(0), formulaCell))
+                Dim second = AsMatrix(If(arguments.Count = 2, EvaluateLiftableArgument(arguments(1), formulaCell), 10.0))
                 Dim rows = Math.Max(first.Rows, second.Rows)
                 Dim columns = Math.Max(first.Columns, second.Columns)
                 Dim values = AllocateMatrixValues(rows, columns)

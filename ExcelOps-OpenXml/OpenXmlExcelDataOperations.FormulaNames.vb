@@ -28,12 +28,13 @@ Namespace ExcelOps
                 Return _localValues(key).Value
             End Function
 
-            Friend Function EvaluateDefinedName(name As String, sheetName As String, formulaCell As ExcelCell) As Object
+            Friend Function EvaluateDefinedName(name As String, sheetName As String, formulaCell As ExcelCell,
+                                                Optional workbookScopeOnly As Boolean = False) As Object
                 If Not IsValidDefinedNameToken(name) Then Throw New NotSupportedException("Unsupported worksheet reference or name " & name & ".")
                 Dim lookupSheet = If(sheetName, formulaCell.SheetName)
                 Dim sheetIndex = DefinedNameSheetIndex(lookupSheet)
                 If sheetIndex < 0 Then Return New FormulaError("#REF!")
-                Dim definition = FindDefinedName(name, sheetIndex)
+                Dim definition = FindDefinedName(name, If(workbookScopeOnly, -1, sheetIndex))
                 If definition Is Nothing Then Return EvaluateStructuredReference(name, New StructuredTableReference(), sheetName, formulaCell)
                 Dim context = If(sheetName Is Nothing, formulaCell,
                     New ExcelCell(lookupSheet, formulaCell.RowIndex, formulaCell.ColumnIndex, ExcelCell.ValueTypes.All))

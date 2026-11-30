@@ -72,6 +72,10 @@ Namespace ExcelOps
                 Return _origins.TryGetValue(location, origins) AndAlso origins.Any(Function(origin) origin.Kind = OpenXmlExternalFormulaCacheSource.FormulaResult)
             End Function
 
+            Friend Function HasUses() As Boolean
+                Return _origins.Count > 0
+            End Function
+
             Friend Function Report() As IReadOnlyList(Of OpenXmlExternalFormulaCacheUse)
                 Return _origins.SelectMany(Function(item) item.Value.Select(Function(origin)
                     Return New OpenXmlExternalFormulaCacheUse(DisplayWorkbook(item.Key), DisplayCell(item.Key),
@@ -89,23 +93,37 @@ Namespace ExcelOps
         End Class
 
         Private NotInheritable Partial Class FormulaCalculation
-            Private _offlineLinkCells As Dictionary(Of (Link As Integer, Sheet As String), Dictionary(Of (Row As Integer, Column As Integer), ExternalCell))
+            Private ReadOnly _offlineLinkSheets As New Dictionary(Of (Link As Integer, Sheet As String), CachedExternalSheet)
+
+            Private NotInheritable Class CachedExternalSheet
+                Friend ReadOnly Cells As New Dictionary(Of (Row As Integer, Column As Integer), ExternalCell)
+                Friend ReadOnly AllowsOmittedCells As Boolean
+
+                Friend Sub New(data As ExternalSheetData)
+                    AllowsOmittedCells = data IsNot Nothing AndAlso Not If(data.RefreshError?.Value, False)
+                End Sub
+            End Class
 
             Private Function ReadOfflineLinkCell(area As FormulaArea, row As Integer, column As Integer) As Object
                 Dim index = area.WorkbookIndex.Value
                 Dim key = (index, area.Sheet.ToUpperInvariant())
-                If _offlineLinkCells Is Nothing Then _offlineLinkCells = New Dictionary(Of (Integer, String), Dictionary(Of (Integer, Integer), ExternalCell))
-                Dim cells As Dictionary(Of (Row As Integer, Column As Integer), ExternalCell) = Nothing
-                If Not _offlineLinkCells.TryGetValue(key, cells) Then
-                    cells = ReadOfflineLinkSheet(index, area.Sheet)
-                    _offlineLinkCells.Add(key, cells)
+                Dim sheet As CachedExternalSheet = Nothing
+                If Not _offlineLinkSheets.TryGetValue(key, sheet) Then
+                    sheet = ReadOfflineLinkSheet(index, area.Sheet)
+                    _offlineLinkSheets.Add(key, sheet)
                 End If
                 Dim cell As ExternalCell = Nothing
+                sheet.Cells.TryGetValue((row, column), cell)
+                Dim stored = cell?.GetFirstChild(Of Xstring)()
                 Dim address = New ExcelCell(area.Sheet, row, column, ExcelCell.ValueTypes.All).Address(True)
                 Dim failure = "The external link cache has no supported stored value for " & address & "."
-                If Not cells.TryGetValue((row, column), cell) Then Throw New UnavailableExternalWorkbookException(index, failure)
-                Dim stored = cell.GetFirstChild(Of Xstring)()
-                If stored Is Nothing Then Throw New UnavailableExternalWorkbookException(index, failure)
+                If stored Is Nothing Then
+                    If _run.ExternalScope IsNot Nothing AndAlso sheet.AllowsOmittedCells AndAlso cell?.DataType Is Nothing Then
+                        RecordExternalCacheUse(index, address, OpenXmlExternalFormulaCacheSource.ExternalLinkBlank)
+                        Return Nothing
+                    End If
+                    Throw New UnavailableExternalWorkbookException(index, failure)
+                End If
                 Dim text = stored.Text
                 Dim result As Object
                 Select Case If(cell.DataType?.Value, CellValues.Number)
@@ -127,20 +145,23 @@ Namespace ExcelOps
                     Case Else
                         Throw New UnavailableExternalWorkbookException(index, failure)
                 End Select
-                _run.OfflineCache.Add(_run.ActiveLocation, OpenXmlExternalFormulaCacheSource.ExternalLink,
-                                      _owner.ExternalWorkbookUri(index)?.OriginalString, address, index)
+                RecordExternalCacheUse(index, address, OpenXmlExternalFormulaCacheSource.ExternalLink)
                 Return result
             End Function
 
-            Private Function ReadOfflineLinkSheet(index As Integer, sheet As String) As Dictionary(Of (Row As Integer, Column As Integer), ExternalCell)
-                Dim result As New Dictionary(Of (Row As Integer, Column As Integer), ExternalCell)
+            Private Sub RecordExternalCacheUse(index As Integer, address As String, source As OpenXmlExternalFormulaCacheSource)
+                _run.OfflineCache.Add(_run.ActiveLocation, source, _owner.ExternalWorkbookUri(index)?.OriginalString, address, index)
+            End Sub
+
+            Private Function ReadOfflineLinkSheet(index As Integer, sheet As String) As CachedExternalSheet
                 Dim external = _owner.ExternalWorkbookData(index)
                 Dim names = external?.SheetNames?.Elements(Of SheetName)().ToArray()
-                If names Is Nothing Then Return result
+                If names Is Nothing Then Return New CachedExternalSheet(Nothing)
                 Dim sheetIndex = Array.FindIndex(names, Function(item) String.Equals(item.Val?.Value, sheet, StringComparison.OrdinalIgnoreCase))
-                If sheetIndex < 0 Then Return result
+                If sheetIndex < 0 Then Return New CachedExternalSheet(Nothing)
                 Dim data = external.SheetDataSet?.Elements(Of ExternalSheetData)().SingleOrDefault(
                     Function(item) If(item.SheetId?.Value, UInteger.MaxValue) = CUInt(sheetIndex))
+                Dim result As New CachedExternalSheet(data)
                 If data Is Nothing Then Return result
                 For Each cell In data.Descendants(Of ExternalCell)()
                     Dim text = If(cell.CellReference?.Value, String.Empty)
@@ -149,7 +170,7 @@ Namespace ExcelOps
                     If position Is Nothing OrElse Not position.IsCell OrElse ending <> text.Length Then
                         Throw New InvalidDataException("An external link cache contains an invalid cell address.")
                     End If
-                    result.Add((position.Row, position.Column), cell)
+                    result.Cells.Add((position.Row, position.Column), cell)
                 Next
                 Return result
             End Function

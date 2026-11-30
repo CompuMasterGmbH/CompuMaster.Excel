@@ -136,6 +136,7 @@ Namespace ExcelOps
         Private NotInheritable Partial Class FormulaCalculation
             Private ReadOnly _owner As OpenXmlExcelDataOperations
             Private ReadOnly _unicodeTextPositions As Boolean
+            Private ReadOnly _precisionAsDisplayed As Boolean
             Private ReadOnly _usesIteration As Boolean
             Private ReadOnly _worksheets As New Dictionary(Of String, WorksheetSnapshot)(StringComparer.OrdinalIgnoreCase)
             Private ReadOnly _results As New Dictionary(Of Cell, (Part As WorksheetPart, Location As FormulaLocation, Result As Object))
@@ -154,6 +155,7 @@ Namespace ExcelOps
                 _owner = owner
                 _run = run
                 _usesIteration = IterationSettings(owner).Enabled
+                _precisionAsDisplayed = Not If(owner.WorkbookPart.Workbook.CalculationProperties?.FullPrecision?.Value, True)
                 Dim compatibility = owner.WorkbookPart.Workbook.Descendants(Of WorkbookTextVersion)().FirstOrDefault()
                 _unicodeTextPositions = If(compatibility?.SetVersion?.Value, 1UI) >= 2UI
                 run.Workbooks.Add(owner, Me)
@@ -304,7 +306,7 @@ Namespace ExcelOps
                     Throw UnsupportedFormula(worksheet.Name, rowIndex, columnIndex, formulaDefinition?.Text, "Grouped, array and data-table formulas are outside the supported calculation scope.")
                 End If
                 If formulaDefinition Is Nothing OrElse (spill IsNot Nothing AndAlso spill.DataTable AndAlso UsesSavedDataTableResults) Then
-                    Return ReadStoredCalculationValue(worksheet.Name, rowIndex, columnIndex, cell)
+                    Return ReadStoredCalculationValue(worksheet, rowIndex, columnIndex, cell)
                 End If
 
                 _owner.EnsureCalculationEnabled()
@@ -362,6 +364,7 @@ Namespace ExcelOps
                         If TypeOf value Is FormulaArea AndAlso IsMultiValue(value) Then value = ImplicitIntersection(value, address)
                         result = If(Scalar(value), 0.0)
                     End If
+                    If spill Is Nothing Then result = ApplyDisplayedPrecision(result, worksheet, cell, columnIndex)
                     _results.Add(cell, (worksheet.Part, location, result))
                     If _run.TrackDependencies Then _run.Dependencies(location) = _run.Frames.Peek()
                     Return result
@@ -436,10 +439,10 @@ Namespace ExcelOps
                 Return New FormulaComplexityNotSupportedException(address, formula, address.Address(True) & ": " & reason, inner)
             End Function
 
-            Private Function ReadStoredCalculationValue(sheetName As String, rowIndex As Integer, columnIndex As Integer, cell As Cell) As Object
+            Private Function ReadStoredCalculationValue(worksheet As WorksheetSnapshot, rowIndex As Integer, columnIndex As Integer, cell As Cell) As Object
                 If cell?.DataType?.Value = CellValues.Error Then Return New FormulaError(_owner.ReadStoredFormulaError(cell))
-                Dim value = _owner.ReadCellValue(sheetName, rowIndex, columnIndex, cell)
-                If TypeOf value Is Double Then Return FiniteNumber(DirectCast(value, Double))
+                Dim value = _owner.ReadCellValue(worksheet.Name, rowIndex, columnIndex, cell)
+                If TypeOf value Is Double Then Return ApplyDisplayedPrecision(FiniteNumber(DirectCast(value, Double)), worksheet, cell, columnIndex)
                 If TypeOf value Is DateTime Then Return ToExcelDateSerial(DirectCast(value, DateTime))
                 Return value
             End Function
@@ -482,6 +485,13 @@ Namespace ExcelOps
                 End If
                 Dim value = EvaluateWithIntersectingOperators(operand, formulaCell)
                 If TypeOf value Is FormulaArea AndAlso IsMultiValue(value) Then Return ImplicitIntersection(value, formulaCell)
+                Return value
+            End Function
+
+            Private Function EvaluateLiftableArgument(expression As FormulaExpression, formulaCell As ExcelCell) As Object
+                If _run.ArrayEvaluation Then Return EvaluateExpression(expression, formulaCell)
+                Dim value = EvaluateWithIntersectingOperators(expression, formulaCell)
+                If TypeOf value Is FormulaArea Then Return ImplicitIntersection(value, formulaCell)
                 Return value
             End Function
 

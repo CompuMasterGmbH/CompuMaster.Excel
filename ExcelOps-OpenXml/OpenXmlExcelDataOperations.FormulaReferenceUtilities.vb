@@ -27,6 +27,24 @@ Namespace ExcelOps
             Private Shared ReadOnly GermanRowColumn As New Regex("\AZ([1-9][0-9]*|\([+-]?[0-9]+\))?S([1-9][0-9]*|\([+-]?[0-9]+\))?\z",
                 RegexOptions.IgnoreCase Or RegexOptions.CultureInvariant)
             Private Shared ReadOnly UnquotedSheet As New Regex("\A[\p{L}_][\p{L}\p{M}\p{Nd}_.]*\z", RegexOptions.CultureInvariant)
+            Friend Function EvaluateReferenceRange(left As FormulaExpression, right As FormulaExpression, formulaCell As ExcelCell) As Object
+                Dim leftValue = EvaluateExpression(left, formulaCell)
+                If TypeOf leftValue Is FormulaError Then Return leftValue
+                Dim rightValue = EvaluateExpression(right, formulaCell)
+                If TypeOf rightValue Is FormulaError Then Return rightValue
+                Dim first = TryCast(leftValue, FormulaArea)
+                Dim last = TryCast(rightValue, FormulaArea)
+                If first Is Nothing OrElse last Is Nothing OrElse
+                    Not String.Equals(first.Sheet, last.Sheet, StringComparison.OrdinalIgnoreCase) OrElse
+                    Not Nullable.Equals(first.WorkbookIndex, last.WorkbookIndex) OrElse
+                    first.SourceWorkbook IsNot last.SourceWorkbook Then Return New FormulaError("#VALUE!")
+                Dim start As New ExcelCell(Nothing, Math.Min(first.FirstRow, last.FirstRow),
+                                           Math.Min(first.FirstColumn, last.FirstColumn), ExcelCell.ValueTypes.All)
+                Dim finish As New ExcelCell(Nothing, Math.Max(first.LastRow, last.LastRow),
+                                            Math.Max(first.LastColumn, last.LastColumn), ExcelCell.ValueTypes.All)
+                Return New FormulaArea(first.Sheet, start, finish, first.WorkbookIndex, first.SourceWorkbook)
+            End Function
+
             Friend Function EvaluateReferenceUnion(expressions As IReadOnlyList(Of FormulaExpression), formulaCell As ExcelCell) As Object
                 Dim areas As New List(Of FormulaArea)
                 For Each expression In expressions

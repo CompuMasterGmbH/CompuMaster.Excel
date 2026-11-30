@@ -126,7 +126,7 @@ Namespace ExcelOps
                         left = UnaryExpression(operation, left)
                     Else
                         Dim right = ParseExpression(precedence + 1)
-                        left = BinaryExpression(operation, left, right)
+                        left = If(operation = ":", RangeExpression(left, right), BinaryExpression(operation, left, right))
                     End If
                 Loop
                 Return left
@@ -179,11 +179,16 @@ Namespace ExcelOps
                     If sheetName.StartsWith("[", StringComparison.Ordinal) Then
                         Dim close = sheetName.IndexOf("]"c)
                         Dim index As Integer
-                        If close < 2 OrElse Not Integer.TryParse(sheetName.Substring(1, close - 1), NumberStyles.None, CultureInfo.InvariantCulture, index) OrElse index < 1 Then
+                        If close < 2 OrElse Not Integer.TryParse(sheetName.Substring(1, close - 1), NumberStyles.None, CultureInfo.InvariantCulture, index) Then
                             Throw New NotSupportedException("The external reference must use a workbook index from the XLSX package.")
                         End If
-                        workbookIndex = index
                         sheetName = sheetName.Substring(close + 1)
+                        If index > 0 Then
+                            workbookIndex = index
+                        ElseIf sheetName.Length = 0 Then
+                            Dim name = Consume()
+                            Return Function(calculation, formulaCell) calculation.EvaluateDefinedName(name, Nothing, formulaCell, workbookScopeOnly:=True)
+                        End If
                     End If
                     If (sheetName.Length = 0 AndAlso Not workbookIndex.HasValue) OrElse sheetName.IndexOfAny(UnsupportedSheetCharacters) >= 0 Then
                         Throw New NotSupportedException("Unsupported worksheet name or 3-D reference.")
@@ -232,7 +237,7 @@ Namespace ExcelOps
                 Loop While Match(";")
                 Expect("}")
                 Dim matrix As New FormulaMatrix(rows, columns, values.ToArray())
-                Return Function(calculation, formulaCell) matrix
+                Return Function(calculation, formulaCell) calculation.EvaluateArrayConstant(matrix)
             End Function
 
             Private Function ReadArrayConstantElement() As Object
@@ -363,10 +368,14 @@ Namespace ExcelOps
             Private Function ParseReference(sheetName As String, first As String, workbookIndex As Integer?) As FormulaExpression
                 Dim start = ParseAddress(first)
                 Dim finish = start
-                If Match(":") Then
-                    Dim last = Consume()
-                    If IsBrokenReference(last) Then Return Function(calculation, formulaCell) New FormulaError("#REF!")
-                    finish = ParseAddress(last)
+                If Current = ":" AndAlso _position + 1 < _tokens.Count Then
+                    Dim last = _tokens(_position + 1)
+                    Dim after = If(_position + 2 < _tokens.Count, _tokens(_position + 2), Nothing)
+                    If IsBrokenReference(last) OrElse (CellAddressPattern.IsMatch(last) AndAlso after <> "!" AndAlso after <> "(" AndAlso Not IsTableSelector(after)) Then
+                        _position += 2
+                        If IsBrokenReference(last) Then Return Function(calculation, formulaCell) New FormulaError("#REF!")
+                        finish = ParseAddress(last)
+                    End If
                 End If
                 Return Function(calculation, formulaCell) New FormulaArea(If(sheetName, formulaCell.SheetName), start, finish, workbookIndex)
             End Function
@@ -491,6 +500,10 @@ Namespace ExcelOps
                 Return Function(calculation, formulaCell) calculation.EvaluateUnary(operation, calculation.EvaluateOperatorOperand(argument, formulaCell))
             End Function
 
+            Private Shared Function RangeExpression(left As FormulaExpression, right As FormulaExpression) As FormulaExpression
+                Return Function(calculation, formulaCell) calculation.EvaluateReferenceRange(left, right, formulaCell)
+            End Function
+
             Private Shared Function BinaryExpression(operation As String, left As FormulaExpression, right As FormulaExpression) As FormulaExpression
                 Return Function(calculation, formulaCell) calculation.EvaluateBinary(operation,
                     calculation.EvaluateOperatorOperand(left, formulaCell), calculation.EvaluateOperatorOperand(right, formulaCell),
@@ -505,6 +518,7 @@ Namespace ExcelOps
                     Case "*", "/" : Return 4
                     Case "^" : Return 5
                     Case "%" : Return 6
+                    Case ":" : Return 8
                     Case Else : Return 0
                 End Select
             End Function
