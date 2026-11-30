@@ -113,6 +113,38 @@ Public Class OpenXmlFormulaCalculationTest
         End Using
     End Sub
 
+    ' Reference results from Excel's legacy Formula property intersect with the formula cell.
+    <Test>
+    Public Sub IntersectsAnOrdinaryReferenceResultAtTheFormulaCell()
+        Const source As String = "Input's data"
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options())
+            For row = 0 To 3
+                For column = 0 To 2
+                    workbook.WriteCellValue(source, row, column, (row + 1) * 100 + column + 1)
+                Next
+            Next
+            workbook.MergeCells(SheetName, 7, 1, 7, 3)
+            Dim cases As (Address As String, Formula As String, Expected As Object)() = {
+                ("B1", "'Input''s data'!A1:C1", 102.0),
+                ("B2", "@'Input''s data'!A2:C2", 202.0),
+                ("D3", "'Input''s data'!A3:C3", "#VALUE!"),
+                ("B4", "'Input''s data'!A3:C4", 402.0),
+                ("B5", "@'Input''s data'!A3:C4", "#VALUE!"),
+                ("G1", "'Input''s data'!A1:A4", 101.0),
+                ("G2", "SUM('Input''s data'!A1:C1)", 306.0),
+                ("B8", "'Input''s data'!A1:C1", 102.0)
+            }
+            For Each item In cases
+                Dim cell As New ExcelCell(SheetName, item.Address, ExcelCell.ValueTypes.All)
+                workbook.WriteCellFormula(SheetName, cell.RowIndex, cell.ColumnIndex, item.Formula, False)
+            Next
+            workbook.RecalculateAll()
+            For Each item In cases
+                Assert.That(ReadResult(workbook, item.Address), [Is].EqualTo(item.Expected), item.Address)
+            Next
+        End Using
+    End Sub
+
     ' Compare the exact result with the reference Excel build, including whether the operation is at the outermost level.
     <TestCase("(1+7*2^-52)-1", 0.0)>
     <TestCase("(1+8*2^-52)-1", 1.7763568394002505E-15)>

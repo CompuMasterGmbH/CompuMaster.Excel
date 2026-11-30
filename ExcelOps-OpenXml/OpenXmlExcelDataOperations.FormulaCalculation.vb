@@ -332,6 +332,10 @@ Namespace ExcelOps
                     Dim value = EvaluateExpression(expression, address)
                     If TypeOf value Is FormulaLambda Then value = New FormulaError(CalcErrorCode)
                     If value Is MissingLambdaArgument Then value = Nothing
+                    ' Ordinary stored formulas use implicit intersection for a reference result.
+                    If spill Is Nothing AndAlso TypeOf value Is FormulaArea AndAlso IsMultiValue(value) Then
+                        value = ImplicitIntersection(value, address)
+                    End If
                     Dim result = If(spill Is Nothing, If(Scalar(value), 0.0), StageSpill(worksheet, spill, value))
                     _results.Add(cell, (worksheet.Part, location, result))
                     If _run.TrackDependencies Then _run.Dependencies(location) = _run.Frames.Peek()
