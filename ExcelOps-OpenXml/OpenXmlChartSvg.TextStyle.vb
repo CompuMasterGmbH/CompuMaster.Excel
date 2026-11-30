@@ -12,7 +12,7 @@ Namespace ExcelOps
             Friend Italic As Boolean
         End Structure
 
-        Private Function ReadTextStyle(element As XElement, size As Double, color As String) As ChartTextStyle
+        Private Function ReadTextStyle(element As XElement, size As Double, color As String, Optional defaultBold As Boolean = False) As ChartTextStyle
             Dim defaults = Child(_chart.ChartSpace, "txPr")?.Descendants(Art + "defRPr").FirstOrDefault()
             Dim paragraph = Child(Child(element, "tx"), "rich")?.Element(Art + "p")
             Dim properties = {paragraph?.Element(Art + "r")?.Element(Art + "rPr"),
@@ -33,13 +33,17 @@ Namespace ExcelOps
                 .Size = If(fontSize.HasValue, fontSize.GetValueOrDefault() / 75.0, size),
                 .Color = If(fontColor, color),
                 .Typeface = If(String.IsNullOrWhiteSpace(family) OrElse family.StartsWith("+", StringComparison.Ordinal), Nothing, family),
-                .Bold = bold = "1" OrElse bold = "true",
+                .Bold = If(bold Is Nothing, defaultBold, bold = "1" OrElse bold = "true"),
                 .Italic = italic = "1" OrElse italic = "true"
             }
         End Function
 
         Private Function ReadAxisTextStyle(axis As XElement, Optional size As Double = AxisFontSize) As ChartTextStyle
-            Return ReadTextStyle(axis, size, If(_hasStylePreset, "#595959", _chart.Palette(1)))
+            Return ReadTextStyle(axis, size, If(_darkBubblePreset, "#FFFFFF", If(_hasStylePreset, "#595959", _chart.Palette(1))))
+        End Function
+
+        Private Function ReadAxisTitleTextStyle(title As XElement) As ChartTextStyle
+            Return ReadTextStyle(title, AxisFontSize, If(_darkBubblePreset, "#FFFFFF", _chart.Palette(1)), defaultBold:=True)
         End Function
 
         Private Sub StyledLabel(x As Double, y As Double, value As String, align As String, style As ChartTextStyle, Optional angle As Double = 0)

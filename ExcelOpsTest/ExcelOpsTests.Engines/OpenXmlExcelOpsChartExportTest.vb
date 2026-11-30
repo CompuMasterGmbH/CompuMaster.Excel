@@ -107,6 +107,59 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
+    <TestCase("default-frame-theme", "#FFFFFF")>
+    <TestCase("explicit-frame-theme", "#C7EDCC")>
+    Public Sub OpenXmlChartExport_UsesWhiteForAnImplicitChartFrame(kind As String, expectedFill As String)
+        Using workbook = ChartExportWorkbook(kind)
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+            Assert.That(CStr(svg.Element(SvgNs + "rect").Attribute("fill")), [Is].EqualTo(expectedFill))
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub OpenXmlChartExport_RendersDarkBubbleStyleAndScalesTheMaximumDiameter()
+        Using workbook = ChartExportWorkbook("bubble-dark")
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+            Assert.That(svg.Elements(SvgNs + "rect").Take(2).Select(Function(item) CStr(item.Attribute("fill"))),
+                        [Is].EqualTo({"#000000", "#3F3F3F"}))
+            Dim plot = svg.Elements(SvgNs + "g").Single(Function(item) item.Attribute("clip-path") IsNot Nothing)
+            Dim bubbles = plot.Elements(SvgNs + "circle").ToArray()
+            Assert.That(bubbles, Has.Length.EqualTo(3))
+            Assert.That(bubbles.Select(Function(item) CStr(item.Attribute("fill"))).Distinct(),
+                        [Is].EqualTo({"url(#chart-bubble-1)"}))
+            Assert.That(bubbles.Max(Function(item) CDbl(item.Attribute("r"))), [Is].EqualTo(320.0 / 9).Within(0.01))
+            Assert.That(plot.Elements(SvgNs + "ellipse").Count(), [Is].EqualTo(3))
+            Dim gradient = svg.Descendants(SvgNs + "linearGradient").Single()
+            Assert.That(CStr(gradient.Attribute("color-interpolation")), [Is].EqualTo("sRGB"))
+            Assert.That(gradient.Elements(SvgNs + "stop").Select(Function(item) CStr(item.Attribute("stop-color"))).Distinct().Count(),
+                        [Is].GreaterThan(2))
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub OpenXmlChartExport_UsesAxisTitleAndLegendLayout()
+        Using workbook = ChartExportWorkbook("manual-axis-annotations"),
+              overlay = ChartExportWorkbook("manual-axis-overlay")
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+            Dim overlaySvg = XElement.Parse(Encoding.UTF8.GetString(overlay.ExportWorksheetCharts("Data").Single().ToArray()))
+            Dim labels = svg.Descendants(SvgNs + "text")
+            Dim horizontal = labels.Single(Function(item) item.Value = "Category caption")
+            Assert.That(CDbl(horizontal.Attribute("x")), [Is].EqualTo(195.333).Within(0.01))
+            Assert.That(CDbl(horizontal.Attribute("y")), [Is].EqualTo(268).Within(0.01))
+            Dim vertical = labels.Single(Function(item) item.Value = "Value caption")
+            Assert.That(CDbl(vertical.Attribute("x")), [Is].EqualTo(32.533).Within(0.01))
+            Assert.That(CDbl(vertical.Attribute("y")), [Is].EqualTo(51.333).Within(0.01))
+            Assert.That(CStr(vertical.Attribute("transform")), Does.StartWith("rotate(-90 "))
+            Assert.That(CStr(vertical.Attribute("text-anchor")), [Is].EqualTo("end"))
+            Dim plotLeft = CDbl(svg.Elements(SvgNs + "rect").ElementAt(1).Attribute("x"))
+            Dim overlayPlotLeft = CDbl(overlaySvg.Elements(SvgNs + "rect").ElementAt(1).Attribute("x"))
+            Assert.That(plotLeft - overlayPlotLeft, [Is].GreaterThan(20))
+            Dim box = svg.Elements(SvgNs + "rect").Single(Function(item) CStr(item.Attribute("stroke")) = "#123456")
+            Assert.That(CDbl(box.Attribute("x")), [Is].EqualTo(258.667).Within(0.01))
+            Assert.That(CDbl(box.Attribute("width")), [Is].EqualTo(144).Within(0.01))
+        End Using
+    End Sub
+
     <Test>
     Public Sub OpenXmlChartExport_DrawsTheEntireHoleOfASingleSliceDoughnut()
         Using workbook = ChartExportWorkbook("doughnut-single")
@@ -550,6 +603,7 @@ Partial Public Class OpenXmlExcelOpsTest
             Dim stops = gradient.Elements(SvgNs + "stop").ToArray()
             Assert.That(stops.Select(Function(node) CStr(node.Attribute("stop-color"))), [Is].EqualTo({"#F00020", "#2070E0"}))
             Assert.That(stops.Select(Function(node) CStr(node.Attribute("stop-opacity"))), [Is].EqualTo({"1", "0.5"}))
+            Assert.That(CStr(gradient.Attribute("color-interpolation")), [Is].EqualTo("sRGB"))
         End Using
     End Sub
 
@@ -808,6 +862,17 @@ Partial Public Class OpenXmlExcelOpsTest
         Using output As New MemoryStream()
             Using document = SpreadsheetDocument.Create(output, SpreadsheetDocumentType.Workbook)
                 Dim book = document.AddWorkbookPart()
+                If group.EndsWith("-frame-theme", StringComparison.Ordinal) Then
+                    Dim theme = book.AddNewPart(Of ThemePart)()
+                    Dim slots = {"dk1", "dk2", "lt2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"}
+                    Dim remainingColors = String.Concat(slots.Select(Function(slot) $"<a:{slot}><a:srgbClr val='000000'/></a:{slot}>"))
+                    Dim themeXml = "<a:theme xmlns:a='http://schemas.openxmlformats.org/drawingml/2006/main' name='Test theme'>" &
+                        "<a:themeElements><a:clrScheme name='Colors'><a:lt1><a:sysClr val='window' lastClr='C7EDCC'/></a:lt1>" &
+                        remainingColors & "</a:clrScheme></a:themeElements></a:theme>"
+                    Using input As New MemoryStream(Encoding.UTF8.GetBytes(themeXml))
+                        theme.FeedData(input)
+                    End Using
+                End If
                 Dim area = book.AddNewPart(Of WorksheetPart)()
                 Dim tab = book.AddNewPart(Of ChartsheetPart)()
                 Dim areaDrawing = area.AddNewPart(Of DrawingsPart)()
@@ -877,12 +942,26 @@ Partial Public Class OpenXmlExcelOpsTest
         Dim second = FixtureSeries("Second", 1, {3, -3, 20})
         Dim plotLayout = ""
         Dim chartStyle = ""
+        Dim chartFrame = If(group = "explicit-frame-theme",
+            "<c:spPr><a:solidFill><a:schemeClr val='bg1'/></a:solidFill></c:spPr>", "")
         Dim legend = "<c:legend><c:legendPos val='b'/></c:legend>"
         Dim chartFlags = ""
         Dim title = "<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Example &lt;chart&gt; &amp; totals</a:t></a:r></a:p></c:rich></c:tx></c:title>"
         Dim groupParts = group.Split("-"c)
         If group.StartsWith("styled-units-", StringComparison.Ordinal) Then group = "styled-units"
         Select Case group
+            Case "default-frame-theme", "explicit-frame-theme"
+                primary = $"<c:barChart><c:barDir val='col'/><c:grouping val='clustered'/>{first}<c:axId val='1'/><c:axId val='2'/></c:barChart>"
+            Case "manual-axis-annotations", "manual-axis-overlay"
+                Dim isOverlay = group = "manual-axis-overlay"
+                Dim categoryTitle = FixtureAxisCaption("Category caption", "0.4", "0.8", isOverlay)
+                Dim valueTitle = FixtureAxisCaption("Value caption", "0.04", "0.15", isOverlay)
+                axes = axes.Replace("<c:catAx>", "<c:catAx>" & categoryTitle).Replace("<c:valAx>", "<c:valAx>" & valueTitle)
+                legend = "<c:legend><c:legendPos val='r'/><c:layout><c:manualLayout>" &
+                    "<c:xMode val='edge'/><c:yMode val='edge'/><c:x val='0.55'/><c:y val='0.15'/><c:w val='0.3'/><c:h val='0.15'/>" &
+                    "</c:manualLayout></c:layout><c:overlay val='1'/><c:spPr><a:solidFill><a:srgbClr val='ABCDEF'/></a:solidFill>" &
+                    "<a:ln><a:solidFill><a:srgbClr val='123456'/></a:solidFill></a:ln></c:spPr></c:legend>"
+                primary = $"<c:barChart><c:barDir val='col'/><c:grouping val='clustered'/>{first}{second}<c:axId val='1'/><c:axId val='2'/></c:barChart>"
             Case "styled-units"
                 first = FixtureSeries("First", 0, {1250000, 2500000, 3750000}).Replace(">General<", ">#,##0<")
                 primary = "<c:barChart><c:barDir val='col'/><c:grouping val='clustered'/>" & first &
@@ -1037,13 +1116,14 @@ Partial Public Class OpenXmlExcelOpsTest
                 plotLayout = $"<c:layout><c:manualLayout>{target}<c:xMode val='{positionMode}'/><c:yMode val='{positionMode}'/>" &
                     $"<c:wMode val='{sizeMode}'/><c:hMode val='{sizeMode}'/><c:x val='{x}'/><c:y val='{y}'/><c:w val='{w}'/><c:h val='{h}'/></c:manualLayout></c:layout>"
                 primary = $"<c:barChart><c:barDir val='col'/><c:grouping val='clustered'/>{first}{second}<c:axId val='1'/><c:axId val='2'/></c:barChart>"
-            Case "scatter-marker", "scatter-lineMarker", "scatter-smoothMarker", "scatter-scientific", "bubble-area", "bubble-w"
+            Case "scatter-marker", "scatter-lineMarker", "scatter-smoothMarker", "scatter-scientific", "bubble-area", "bubble-w", "bubble-dark"
                 Dim kindAndStyle = group.Split("-"c)
                 Dim tag = kindAndStyle(0) & "Chart"
                 Dim scatterStyle = If(group = "scatter-scientific", "marker", kindAndStyle(1))
                 Dim style = If(kindAndStyle(0) = "scatter", $"<c:scatterStyle val='{scatterStyle}'/>", "")
                 Dim sizes = If(kindAndStyle(0) = "bubble", $"<c:bubbleSize>{NumericFixturePoints({1, 4, 9})}</c:bubbleSize>", "")
-                Dim bubbleScale = If(kindAndStyle(0) = "bubble", $"<c:sizeRepresents val='{kindAndStyle(1)}'/>", "")
+                Dim bubbleScale = If(kindAndStyle(0) = "bubble", $"<c:sizeRepresents val='{If(group = "bubble-dark", "area", kindAndStyle(1))}'/>", "")
+                If group = "bubble-dark" Then chartStyle = "<c:style val='42'/>"
                 Dim series = $"<c:ser><c:idx val='0'/><c:order val='0'/><c:xVal>{NumericFixturePoints({1, 2, 10})}</c:xVal>" &
                     $"<c:yVal>{NumericFixturePoints({4, 8, 5})}</c:yVal>{sizes}</c:ser>"
                 primary = $"<c:{tag}>{style}{series}{bubbleScale}<c:axId val='1'/><c:axId val='2'/></c:{tag}>"
@@ -1180,11 +1260,17 @@ Partial Public Class OpenXmlExcelOpsTest
         End Select
         Dim content = "<c:chartSpace xmlns:c='http://schemas.openxmlformats.org/drawingml/2006/chart' xmlns:a='http://schemas.openxmlformats.org/drawingml/2006/main'>" &
             chartStyle & "<c:chart>" & title &
-            $"<c:view3D><c:rotX val='20'/><c:rotY val='30'/></c:view3D><c:plotArea>{plotLayout}{primary}{secondary}{axes}</c:plotArea>{legend}{chartFlags}</c:chart></c:chartSpace>"
+            $"<c:view3D><c:rotX val='20'/><c:rotY val='30'/></c:view3D><c:plotArea>{plotLayout}{primary}{secondary}{axes}</c:plotArea>{legend}{chartFlags}</c:chart>{chartFrame}</c:chartSpace>"
         Using input As New MemoryStream(Encoding.UTF8.GetBytes(content))
             chart.FeedData(input)
         End Using
     End Sub
+
+    Private Shared Function FixtureAxisCaption(text As String, x As String, y As String, overlay As Boolean) As String
+        Return $"<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>{text}</a:t></a:r></a:p></c:rich></c:tx>" &
+            $"<c:layout><c:manualLayout><c:xMode val='edge'/><c:yMode val='edge'/><c:x val='{x}'/><c:y val='{y}'/></c:manualLayout></c:layout>" &
+            $"<c:overlay val='{If(overlay, 1, 0)}'/></c:title>"
+    End Function
 
     Private Shared Function FixtureChartGroup(id As Integer, name As String, transform As String, children As String) As String
         Return $"<xdr:grpSp><xdr:nvGrpSpPr><xdr:cNvPr id='{id}' name='{name}'/><xdr:cNvGrpSpPr/></xdr:nvGrpSpPr>" &

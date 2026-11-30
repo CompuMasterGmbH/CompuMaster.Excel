@@ -21,6 +21,7 @@ Namespace ExcelOps
         Private ReadOnly _font As String
         Private ReadOnly _majorFont As String
         Private ReadOnly _hasStylePreset As Boolean
+        Private ReadOnly _darkBubblePreset As Boolean
         Private ReadOnly _legendText As ChartTextStyle
         Private ReadOnly _date1904 As Boolean
         Private ReadOnly _numberFormats As New Dictionary(Of String, NumberFormat)(StringComparer.Ordinal)
@@ -60,9 +61,11 @@ Namespace ExcelOps
             _height = height
             _font = font
             _majorFont = majorFont
-            _hasStylePreset = chart.ChartSpace.Elements(ChartNamespace + "style").Any() OrElse
+            Dim preset = chart.ChartSpace.Elements(ChartNamespace + "style").Concat(
                 chart.ChartSpace.Elements(XName.Get("AlternateContent", "http://schemas.openxmlformats.org/markup-compatibility/2006")).
-                    Descendants(ChartNamespace + "style").Any()
+                    Descendants(ChartNamespace + "style")).FirstOrDefault()
+            _hasStylePreset = preset IsNot Nothing
+            _darkBubblePreset = chart.Groups(0).Kind = "bubbleChart" AndAlso CStr(preset?.Attribute("val")) = "42"
             _date1904 = date1904
             Dim dateAxis = chart.CategoryAxis(chart.Groups(0))
             If dateAxis?.Name = ChartNamespace + "dateAx" Then
@@ -70,7 +73,7 @@ Namespace ExcelOps
                                                   allowGaps:=Not chart.Groups(0).IsSpatial)
             End If
             _legend = Child(chart.Chart, "legend")
-            _legendText = ReadTextStyle(_legend, AxisFontSize, "#595959")
+            _legendText = ReadTextStyle(_legend, AxisFontSize, If(_darkBubblePreset, "#FFFFFF", "#595959"))
             _legendPosition = Value(_legend, "legendPos", "r")
             If Not IsCircular AndAlso Not IsNumeric AndAlso Not IsRadar Then
                 _cartesianBands = _chart.Groups.Select(Function(item) New CartesianGroup(item, _chart.Count, _dateScale)).ToArray()
@@ -113,9 +116,13 @@ Namespace ExcelOps
             _writer.WriteString(If(String.IsNullOrEmpty(_chart.Title), name, _chart.Title))
             _writer.WriteEndElement()
             Dim frame = Child(_chart.ChartSpace, "spPr")
-            Rect(0, 0, _width, _height, Paint(frame, _chart.Palette(0)), Paint(frame?.Element(Art + "ln"), "#D9D9D9"), 1)
+            Dim frameLine = frame?.Element(Art + "ln")
+            Rect(0, 0, _width, _height, Paint(frame, If(_darkBubblePreset, "#000000", "#FFFFFF")),
+                 Paint(frameLine, If(_darkBubblePreset, "none", "#D9D9D9")), ReadStrokeWidth(frameLine))
             Dim plotStyle = Child(_chart.Plot, "spPr")
-            Rect(_plot.Left, _plot.Top, _plot.Width, _plot.Height, Paint(plotStyle, "none"), Paint(plotStyle?.Element(Art + "ln"), "none"), 1)
+            Dim plotLine = plotStyle?.Element(Art + "ln")
+            Rect(_plot.Left, _plot.Top, _plot.Width, _plot.Height, Paint(plotStyle, If(_darkBubblePreset, "#3F3F3F", "none")),
+                 Paint(plotLine, If(_darkBubblePreset, "#868686", "none")), ReadStrokeWidth(plotLine))
 
             If _chart.Groups(0).IsSpatial Then
                 DrawSpatial()
@@ -143,7 +150,7 @@ Namespace ExcelOps
         Private Function GetPlotBounds(ByRef categoryAngle As Double) As Bounds
             Dim left = PlotSideInset
             Dim circular2d = _chart.Groups(0).Kind = "pieChart" OrElse _chart.Groups(0).Kind = "doughnutChart"
-            Dim right = _width - If(circular2d, 8, 20)
+            Dim right = _width - If(circular2d, 8, If(_darkBubblePreset, 17, 20))
             Dim title = Child(_chart.Chart, "title")
             Dim overlay = If(Child(title, "overlay") Is Nothing, title IsNot Nothing AndAlso Child(title, "tx") Is Nothing, Enabled(title, "overlay"))
             Dim top = If(String.IsNullOrEmpty(_titleText) OrElse overlay, 10,
@@ -174,23 +181,23 @@ Namespace ExcelOps
                 Next
                 For Each categoryNode As XElement In _cartesianBands.Select(Function(band) _chart.CategoryAxis(band.Group)).
                     Where(Function(axis) axis IsNot Nothing OrElse primaryCategory Is Nothing).Distinct()
-                    If Enabled(categoryNode, "delete") OrElse Value(categoryNode, "tickLblPos") = "none" OrElse _chart.Count = 0 Then Continue For
+                    If Enabled(categoryNode, "delete") OrElse _chart.Count = 0 Then Continue For
                     Dim labelStyle = ReadAxisTextStyle(categoryNode)
-                    Dim fontSize = labelStyle.Size
-                    Dim labelWidth = CategoryLabelWidth(labelStyle)
+                    Dim hasLabels = Value(categoryNode, "tickLblPos") <> "none"
+                    Dim labelWidth = If(hasLabels, CategoryLabelWidth(labelStyle), 0)
                     Dim far = AxisLabelsAtFarSide(categoryNode)
-                    Dim axisTitle = Child(categoryNode, "title")
-                    Dim titleSpace = If(axisTitle Is Nothing, 0, Math.Max(17, ReadAxisTextStyle(axisTitle, 12).Size + 5))
+                    Dim titleSpace = AxisTitleClearance(categoryNode, Not horizontal)
                     If horizontal Then
-                        Dim reserve = Math.Min(_width * 0.38, labelWidth + 5) + titleSpace + TickLabelClearance(categoryNode)
+                        Dim reserve = If(hasLabels, Math.Min(_width * 0.38, labelWidth + 5), 0) + titleSpace + TickLabelClearance(categoryNode)
                         If far Then right -= reserve Else left += reserve
                     Else
                         Dim slot = Math.Max(1.0, right - left) / _chart.Count
                         Dim angle = CategoryLabelAngle(categoryNode, labelWidth, slot)
                         If categoryNode Is primaryCategory Then categoryAngle = angle
                         Dim radians = Math.Abs(angle) * Math.PI / 180
-                        Dim reserve = fontSize + 5 + Math.Min(_height * 0.45, Math.Sin(radians) * labelWidth) + titleSpace + TickLabelClearance(categoryNode)
-                        If Not Enabled(categoryNode, "noMultiLvlLbl") Then reserve += Math.Max(0, _chart.Categories.Length - 1) * Math.Max(15, fontSize + 1)
+                        Dim reserve = If(hasLabels, labelStyle.Size + 5 + Math.Min(_height * 0.45, Math.Sin(radians) * labelWidth), 0) +
+                            titleSpace + TickLabelClearance(categoryNode)
+                        If hasLabels AndAlso Not Enabled(categoryNode, "noMultiLvlLbl") Then reserve += Math.Max(0, _chart.Categories.Length - 1) * Math.Max(15, labelStyle.Size + 1)
                         If far Then top += reserve Else bottom -= reserve
                     End If
                 Next
@@ -210,19 +217,18 @@ Namespace ExcelOps
 
         Private Sub ReserveValueAxisMargins(axis As XElement, scale As AxisScale, horizontal As Boolean,
                                             ByRef left As Double, ByRef right As Double, ByRef top As Double, ByRef bottom As Double)
-            If Enabled(axis, "delete") OrElse Value(axis, "tickLblPos") = "none" Then Return
+            If Enabled(axis, "delete") Then Return
             Dim labelStyle = ReadAxisTextStyle(axis)
-            Dim reserve As Double
-            If horizontal Then
-                reserve = labelStyle.Size + 5
-            Else
-                Dim format = AxisFormat(axis, scale)
-                Dim displayUnit = AxisDisplayUnit(axis)
-                reserve = scale.Ticks().Select(Function(tick) Measure(FormatNumber(tick / displayUnit, format), labelStyle)).DefaultIfEmpty().Max() + 7
+            Dim reserve = AxisTitleClearance(axis, horizontal) + TickLabelClearance(axis)
+            If Value(axis, "tickLblPos") <> "none" Then
+                If horizontal Then
+                    reserve += labelStyle.Size + 5
+                Else
+                    Dim format = AxisFormat(axis, scale)
+                    Dim displayUnit = AxisDisplayUnit(axis)
+                    reserve += scale.Ticks().Select(Function(tick) Measure(FormatNumber(tick / displayUnit, format), labelStyle)).DefaultIfEmpty().Max() + 7
+                End If
             End If
-            Dim title = Child(axis, "title")
-            If title IsNot Nothing Then reserve += Math.Max(17, ReadAxisTextStyle(title, 12).Size + 5)
-            reserve += TickLabelClearance(axis)
             Dim far = AxisLabelsAtFarSide(axis)
             If horizontal Then
                 If far Then top += reserve Else bottom -= reserve
@@ -290,9 +296,14 @@ Namespace ExcelOps
                 Dim x = If(_legendPosition = "l", 10, _width - LegendWidth() + 2)
                 Dim rowHeight = Math.Max(16, fontSize + 2)
                 Dim y = If(_legendPosition = "tr", _plot.Top + 12, (_height - _legendItems.Count * rowHeight) / 2 + 12)
+                If _darkBubblePreset AndAlso _legendPosition <> "tr" Then
+                    rowHeight = Math.Max(rowHeight, fontSize * 1.8)
+                    y = (_plot.Top + _height - 10 - (_legendItems.Count - 1) * rowHeight) / 2 + 4
+                End If
                 Dim position = ReadManualAnnotationPosition(manual, x - padding, y - firstBaseline)
                 If position.X.HasValue Then x = position.X.Value + padding
                 If position.Y.HasValue Then y = position.Y.Value + firstBaseline
+                DrawLegendBox(manual, x - padding, y - firstBaseline, LegendWidth(), rowHeight * _legendItems.Count + padding)
                 Dim lineKeyWidth = If(position.X.HasValue OrElse position.Y.HasValue, fontSize * 2, 9)
                 For Each item In _legendItems
                     DrawLegendItem(item, x, y, lineKeyWidth)
@@ -304,6 +315,9 @@ Namespace ExcelOps
             Dim rowY = If(_legendPosition = "t", _plot.Top - rows.Count * LegendRowHeight + 10, _height - rows.Count * LegendRowHeight - 6)
             Dim manualY = ReadManualAnnotationPosition(manual, 0, rowY - firstBaseline).Y
             If manualY.HasValue Then rowY = manualY.Value + firstBaseline
+            Dim boxWidth = rows.Max(Function(row) row.Sum(Function(item) LegendItemWidth(item.Name))) + padding * 2
+            Dim boxX = ReadManualAnnotationPosition(manual, (_width - boxWidth) / 2, 0).X
+            DrawLegendBox(manual, boxX.GetValueOrDefault((_width - boxWidth) / 2), rowY - firstBaseline, boxWidth, rows.Count * LegendRowHeight + padding)
             For Each row In rows
                 Dim rowX = Math.Max(5, (_width - row.Sum(Function(item) LegendItemWidth(item.Name))) / 2)
                 Dim manualX = ReadManualAnnotationPosition(manual, rowX - padding, 0).X
@@ -316,9 +330,32 @@ Namespace ExcelOps
             Next
         End Sub
 
+        Private Sub DrawLegendBox(manual As XElement, x As Double, y As Double, width As Double, height As Double)
+            Dim style = Child(_legend, "spPr")
+            If style Is Nothing Then Return
+            Dim fill = Paint(style, "none")
+            Dim lineStyle = style.Element(Art + "ln")
+            Dim stroke = Paint(lineStyle, "none")
+            If fill = "none" AndAlso stroke = "none" Then Return
+            width = LegendBoxLength(manual, "w", _width, x, width)
+            height = LegendBoxLength(manual, "h", _height, y, height)
+            Rect(x, y, width, height, fill, stroke, ReadStrokeWidth(lineStyle))
+        End Sub
+
+        Private Shared Function LegendBoxLength(manual As XElement, coordinate As String, chartSize As Double, start As Double, fallback As Double) As Double
+            Dim fraction = Number(Value(manual, coordinate))
+            If Not fraction.HasValue OrElse fraction.Value <= 0 OrElse fraction.Value > 1 Then Return fallback
+            Dim length = fraction.Value * chartSize
+            If Value(manual, coordinate & "Mode") = "edge" Then length -= ManualLayoutOriginInset + start
+            Return If(length > 0, length, fallback)
+        End Function
+
         Private Sub DrawLegendItem(item As (Name As String, Color As String, IsLine As Boolean), x As Double, y As Double, Optional lineWidth As Double = 9)
             If item.IsLine Then
                 Line(x, y - 4, x + lineWidth, y - 4, item.Color, 2)
+            ElseIf _darkBubblePreset AndAlso item.Color.StartsWith("#", StringComparison.Ordinal) Then
+                Start("circle", "cx", N(x + 4), "cy", N(y - 4), "r", "4", "fill", ShadedBubblePaint(item.Color))
+                _writer.WriteEndElement()
             Else
                 Rect(x, y - 8, 8, 8, item.Color)
             End If

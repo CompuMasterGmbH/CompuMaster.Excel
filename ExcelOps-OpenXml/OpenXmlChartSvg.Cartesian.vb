@@ -70,10 +70,10 @@ Namespace ExcelOps
             Dim position = Value(axis, "axPos", If(horizontal, "b", If(primary, "l", "r")))
             Dim far = position = "r" OrElse position = "t"
             Dim coordinate = If(crossing, If(horizontal, If(far, _plot.Top, _plot.Bottom), If(far, _plot.Right, _plot.Left)))
-            Dim axisStroke = ReadAxisStroke(axis, "#BFBFBF")
-            Dim majorGrid = ReadGridStroke(Child(axis, "majorGridlines"), "#D9D9D9")
+            Dim axisStroke = ReadAxisStroke(axis, If(_darkBubblePreset, "#868686", "#BFBFBF"))
+            Dim majorGrid = ReadGridStroke(Child(axis, "majorGridlines"), If(_darkBubblePreset, "#868686", "#D9D9D9"))
             Dim minorGrid = Child(axis, "minorGridlines")
-            Dim minorStroke = ReadGridStroke(minorGrid, "#E7E7E7")
+            Dim minorStroke = ReadGridStroke(minorGrid, If(_darkBubblePreset, "#696969", "#E7E7E7"))
             Dim majorMark = Value(axis, "majorTickMark")
             Dim minorMark = Value(axis, "minorTickMark")
             Dim side = If(horizontal Xor far, 1.0, -1.0)
@@ -201,18 +201,6 @@ Namespace ExcelOps
                     start = finish
                 End While
             Next
-        End Sub
-
-        Private Sub DrawAxisTitle(axis As XElement, horizontal As Boolean, far As Boolean)
-            Dim title = Child(axis, "title")
-            If title Is Nothing Then Return
-            Dim value = ReadText(title, _chart.ReadReference)
-            Dim style = ReadAxisTextStyle(title, 12)
-            Dim x = If(horizontal, _plot.Left + _plot.Width / 2, If(far, _width - 6, 12))
-            Dim y = If(horizontal, If(far, style.Size + 3, _height - If(_legendPosition = "b", 24, 5)), _plot.Top + _plot.Height / 2)
-            If Not horizontal Then Start("g", "transform", "rotate(-90 " & N(x) & " " & N(y) & ")")
-            StyledLabel(x, y, value, "middle", style)
-            If Not horizontal Then _writer.WriteEndElement()
         End Sub
 
         Private Sub DrawBars(band As CartesianGroup, scale As AxisScale, seriesOffset As Integer, horizontal As Boolean, reversed As Boolean)

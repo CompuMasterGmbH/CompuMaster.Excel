@@ -6,6 +6,8 @@ Namespace ExcelOps
     Friend NotInheritable Partial Class OpenXmlChartSvg
         Private ReadOnly _gradients As New Dictionary(Of XElement, String)
         Private ReadOnly _gradientDefinitions As New List(Of GradientDefinition)
+        Private ReadOnly _bubbleGradients As New Dictionary(Of String, String)(StringComparer.Ordinal)
+        Private _hasBubbleShadow As Boolean
 
         Private Function Paint(shape As XElement, fallback As String) As String
             Dim pattern = shape?.Element(Art + "pattFill")
@@ -36,6 +38,7 @@ Namespace ExcelOps
                 Dim reach = 0.5 / Math.Max(Math.Abs(dx), Math.Abs(dy))
                 definition.Start = (0.5 - dx * reach, 0.5 - dy * reach)
                 definition.Finish = (0.5 + dx * reach, 0.5 + dy * reach)
+                definition.InterpolateSrgb = True
             Else
                 definition.FocalArea = GradientFocalArea(path.Element(Art + "fillToRect"))
                 definition.Stops = SamplePathGradient(stops)
@@ -107,23 +110,53 @@ Namespace ExcelOps
         End Function
 
         Private Sub DrawGradientDefinitions()
-            If _gradientDefinitions.Count = 0 Then Return
+            If _gradientDefinitions.Count = 0 AndAlso Not _hasBubbleShadow Then Return
             Start("defs")
             For Each gradient In _gradientDefinitions
                 If Not gradient.FocalArea.HasValue Then
-                    DrawLinearGradient(gradient.Id, gradient.Start, gradient.Finish, gradient.Stops, "objectBoundingBox")
+                    DrawLinearGradient(gradient.Id, gradient.Start, gradient.Finish, gradient.Stops, "objectBoundingBox", gradient.InterpolateSrgb)
                 ElseIf gradient.Rectangular Then
                     DrawRectangularGradient(gradient, gradient.FocalArea.Value)
                 Else
                     DrawCircularGradient(gradient, gradient.FocalArea.Value)
                 End If
             Next
+            If _hasBubbleShadow Then
+                Start("radialGradient", "id", "chart-bubble-shadow")
+                DrawGradientStops({New GradientStop(0.78, "#000000", 0.52),
+                                   New GradientStop(0.93, "#000000", 0.32),
+                                   New GradientStop(1, "#000000", 0)})
+                _writer.WriteEndElement()
+            End If
             _writer.WriteEndElement()
         End Sub
 
+        Private Function BubbleShadow() As String
+            _hasBubbleShadow = True
+            Return "url(#chart-bubble-shadow)"
+        End Function
+
+        Private Function ShadedBubblePaint(color As String) As String
+            Dim paint As String = Nothing
+            If _bubbleGradients.TryGetValue(color, paint) Then Return paint
+            Dim id = "chart-bubble-" & (_bubbleGradients.Count + 1).ToString(CultureInfo.InvariantCulture)
+            _gradientDefinitions.Add(New GradientDefinition With {
+                .Id = id, .Start = (0.5, 0), .Finish = (0.5, 1), .InterpolateSrgb = True,
+                .Stops = {New GradientStop(0, OpenXmlExcelDataOperations.ApplyChartTint(color, 0.58), 1),
+                          New GradientStop(0.045, OpenXmlExcelDataOperations.ApplyChartTint(color, 0.28), 1),
+                          New GradientStop(0.12, OpenXmlExcelDataOperations.ApplyChartTint(color, 0.08), 1),
+                          New GradientStop(0.54, OpenXmlExcelDataOperations.ApplyChartTint(color, -0.07), 1),
+                          New GradientStop(0.94, OpenXmlExcelDataOperations.ApplyChartTint(color, -0.21), 1),
+                          New GradientStop(1, OpenXmlExcelDataOperations.ApplyChartTint(color, -0.36), 1)}
+            })
+            paint = "url(#" & id & ")"
+            _bubbleGradients.Add(color, paint)
+            Return paint
+        End Function
+
         Private Sub DrawLinearGradient(id As String, beginning As (X As Double, Y As Double), ending As (X As Double, Y As Double),
-                                       stops As GradientStop(), units As String)
-            Start("linearGradient", "id", id, "gradientUnits", units, "color-interpolation", "linearRGB",
+                                       stops As GradientStop(), units As String, Optional interpolateSrgb As Boolean = False)
+            Start("linearGradient", "id", id, "gradientUnits", units, "color-interpolation", If(interpolateSrgb, "sRGB", "linearRGB"),
                   "x1", N(beginning.X), "y1", N(beginning.Y), "x2", N(ending.X), "y2", N(ending.Y))
             DrawGradientStops(stops)
             _writer.WriteEndElement()
@@ -186,6 +219,7 @@ Namespace ExcelOps
             Friend Finish As (X As Double, Y As Double)
             Friend FocalArea As Bounds?
             Friend Rectangular As Boolean
+            Friend InterpolateSrgb As Boolean
             Friend Stops As GradientStop()
         End Structure
 

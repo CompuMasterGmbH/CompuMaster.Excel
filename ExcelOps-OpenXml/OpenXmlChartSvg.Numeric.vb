@@ -147,13 +147,17 @@ Namespace ExcelOps
             Dim largest = positiveSizes.DefaultIfEmpty().Max()
             If largest <= 0 Then Return
             Dim scaleFactor = Math.Max(0, Math.Min(300, IntValue(group.Xml, "bubbleScale", 100))) / 100.0
-            Dim maxRadius = Math.Min(_plot.Width, _plot.Height) * 0.125 * scaleFactor
+            ' Excel scales the maximum diameter from the smaller chart dimension, independent of the plot margins.
+            Dim maxRadius = Math.Min(_width, _height) / 9 * (4.1 * scaleFactor / (3.1 + scaleFactor))
             If maxRadius <= 0 Then Return
             Dim scaleArea = Value(group.Xml, "sizeRepresents", "area") <> "w"
             For index = 0 To group.Series.Length - 1
                 Dim series = group.Series(index)
                 Dim style = Child(series.Xml, "spPr")
-                Dim border = _chart.Fill(style?.Element(Art + "ln"), "none")
+                Dim line = style?.Element(Art + "ln")
+                Dim border = _chart.Fill(line, "none")
+                Dim borderWidth = ReadStrokeWidth(line)
+                Dim shaded = _darkBubblePreset OrElse Enabled(series.Xml, "bubble3D") OrElse Enabled(group.Xml, "bubble3D")
                 Dim color = SeriesColor(group, series, index)
                 For point = 0 To Math.Min(series.Values.Length, series.Sizes.Length) - 1
                     Dim x = NumericX(series, point)
@@ -163,8 +167,17 @@ Namespace ExcelOps
                     Dim ratio = magnitude / largest
                     Dim radius = maxRadius * If(scaleArea, Math.Sqrt(ratio), ratio)
                     Dim fallback = If(Enabled(group.Xml, "varyColors"), _chart.Accent(point), color)
-                    Start("circle", "cx", N(ValuePosition(x.Value, xScale, True)), "cy", N(ValuePosition(y.Value, yScale, False)),
-                        "r", N(radius), "fill", PointColor(series, point, fallback), "stroke", border)
+                    Dim pointX = ValuePosition(x.Value, xScale, True)
+                    Dim pointY = ValuePosition(y.Value, yScale, False)
+                    Dim fill = PointColor(series, point, fallback)
+                    If shaded AndAlso fill.StartsWith("#", StringComparison.Ordinal) Then
+                        Start("ellipse", "cx", N(pointX + radius * 0.04), "cy", N(pointY + radius * 0.06),
+                              "rx", N(radius * 1.04), "ry", N(radius * 1.04), "fill", BubbleShadow())
+                        _writer.WriteEndElement()
+                        fill = ShadedBubblePaint(fill)
+                    End If
+                    Start("circle", "cx", N(pointX), "cy", N(pointY),
+                        "r", N(radius), "fill", fill, "stroke", border, "stroke-width", N(borderWidth))
                     _writer.WriteEndElement()
                 Next
             Next

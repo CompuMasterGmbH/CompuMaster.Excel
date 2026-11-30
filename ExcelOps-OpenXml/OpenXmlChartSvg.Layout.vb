@@ -82,6 +82,59 @@ Namespace ExcelOps
             Return offset.Value * chartSize + If(edge, -ManualLayoutOriginInset, automatic)
         End Function
 
+        Private Function AxisTitleClearance(axis As XElement, horizontal As Boolean) As Double
+            Dim title = Child(axis, "title")
+            If title Is Nothing OrElse Enabled(title, "overlay") Then Return 0
+            Dim style = ReadAxisTitleTextStyle(title)
+            Dim text = ReadText(title, _chart.ReadReference)
+            If String.IsNullOrEmpty(text) Then Return 0
+            Dim thickness = style.Size * (1.4 + (text.Split(ChrW(10)).Length - 1) * 1.16)
+            If horizontal Then Return thickness + 7
+
+            Dim layout = Child(Child(title, "layout"), "manualLayout")
+            Dim far = AxisLabelsAtFarSide(axis)
+            Dim edgeInset = 0.0
+            If Value(layout, "xMode") = "edge" Then
+                Dim position = ResolveAnnotationPosition(layout, "x", 0, _width)
+                If position.HasValue Then
+                    Dim distance = If(far, _width - position.Value - thickness, position.Value)
+                    If distance >= 0 AndAlso distance <= _width * 0.1 Then edgeInset = Math.Max(0, distance - PlotSideInset)
+                End If
+            End If
+            Return thickness + 6 + edgeInset
+        End Function
+
+        Private Sub DrawAxisTitle(axis As XElement, horizontal As Boolean, far As Boolean)
+            Dim title = Child(axis, "title")
+            If title Is Nothing Then Return
+            Dim text = ReadText(title, _chart.ReadReference)
+            If String.IsNullOrEmpty(text) Then Return
+            Dim style = ReadAxisTitleTextStyle(title)
+            Dim labelSpace = If(Value(axis, "tickLblPos") = "none", 0, ReadAxisTextStyle(axis).Size + 5) + TickLabelClearance(axis)
+            Dim centerX = If(horizontal, _plot.Left + _plot.Width / 2, If(far, _width - PlotSideInset, PlotSideInset + style.Size * 1.5))
+            Dim centerY = If(horizontal,
+                             If(far, _plot.Top - labelSpace - 6, _plot.Bottom + labelSpace + style.Size * 1.4 + 4),
+                             _plot.Top + _plot.Height / 2)
+            Dim textWidth = text.Split(ChrW(10)).Max(Function(line) Measure(line, style))
+            Dim padding = style.Size * 0.65
+            Dim manual = Child(Child(title, "layout"), "manualLayout")
+            Dim body = If(Child(Child(title, "tx"), "rich")?.Element(Art + "bodyPr"), Child(title, "txPr")?.Element(Art + "bodyPr"))
+            Dim angle = Number(CStr(body?.Attribute("rot"))).GetValueOrDefault(If(horizontal, 0, -5400000)) / 60000
+            Dim rotated = Math.Abs(angle) = 90
+            Dim position = ReadManualAnnotationPosition(manual,
+                centerX - If(rotated, style.Size * 1.4, textWidth / 2 + padding),
+                centerY - If(rotated, textWidth / 2 + padding, style.Size * 1.3))
+            Dim x = If(position.X.HasValue, position.X.GetValueOrDefault() + If(rotated, style.Size * 1.4, padding), centerX)
+            Dim y = If(position.Y.HasValue, position.Y.GetValueOrDefault() + If(rotated, padding, style.Size * 1.3), centerY)
+            Dim align = "middle"
+            If rotated AndAlso position.Y.HasValue Then
+                align = If(angle < 0, "end", "start")
+            ElseIf Not rotated AndAlso position.X.HasValue Then
+                align = "start"
+            End If
+            StyledLabel(x, y, text, align, style, angle)
+        End Sub
+
         Private Function ReadTitleStyle(title As XElement) As (Size As Double, Color As String, Bold As Boolean, Italic As Boolean, Typeface As String, ExcelDefault As Boolean)
             Dim compatibility = _chart.ChartSpace.Elements(XName.Get("AlternateContent", "http://schemas.openxmlformats.org/markup-compatibility/2006"))
             Dim defaultPreset = _chart.ChartSpace.Elements(ChartNamespace + "style").Concat(compatibility.Descendants(ChartNamespace + "style")).
@@ -98,8 +151,8 @@ Namespace ExcelOps
             Dim italic = properties.Select(Function(item) CStr(item.Attribute("i"))).FirstOrDefault(Function(value) value IsNot Nothing)
             Dim family = properties.Select(Function(item) CStr(item.Element(Art + "latin")?.Attribute("typeface"))).
                 FirstOrDefault(Function(value) Not String.IsNullOrWhiteSpace(value) AndAlso Not value.StartsWith("+", StringComparison.Ordinal))
-            Return (If(size, 1800) / 75.0, If(color, If(defaultPreset, _chart.Palette(1), "#595959")),
-                    If(bold Is Nothing, defaultPreset, bold = "1" OrElse bold = "true"),
+            Return (If(size, 1800) / 75.0, If(color, If(_darkBubblePreset, "#FFFFFF", If(defaultPreset, _chart.Palette(1), "#595959"))),
+                    If(bold Is Nothing, defaultPreset OrElse _darkBubblePreset, bold = "1" OrElse bold = "true"),
                     italic = "1" OrElse italic = "true", family, defaultPreset)
         End Function
 

@@ -6,7 +6,7 @@ Namespace ExcelOps
     Friend NotInheritable Partial Class OpenXmlChartSvg
         Private Function ReadAxisStroke(element As XElement, fallback As String) As (Color As String, Width As Double, Dash As String, Cap As String)
             Dim style = Child(element, "spPr")?.Element(Art + "ln")
-            Dim width = Math.Max(0, Number(CStr(style?.Attribute("w"))).GetValueOrDefault(9525) / 9525)
+            Dim width = ReadStrokeWidth(style)
             Dim preset = CStr(style?.Element(Art + "prstDash")?.Attribute("val"))
             Dim dottedHairline = width > 0 AndAlso width < 1 AndAlso preset = "sysDot"
             If dottedHairline Then width = 1
@@ -17,6 +17,10 @@ Namespace ExcelOps
                 Case "flat" : cap = "butt"
             End Select
             Return (_chart.Fill(style, fallback), width, LineDash(style, width), cap)
+        End Function
+
+        Private Shared Function ReadStrokeWidth(line As XElement) As Double
+            Return Math.Max(0, Number(CStr(line?.Attribute("w"))).GetValueOrDefault(9525) / 9525)
         End Function
 
         Private Function ReadGridStroke(grid As XElement, fallback As String) As (Color As String, Width As Double, Dash As String, Cap As String)
