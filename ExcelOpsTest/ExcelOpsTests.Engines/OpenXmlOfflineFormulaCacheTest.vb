@@ -136,6 +136,18 @@ Partial Public Class OpenXmlExcelOpsTest
     End Sub
 
     <Test>
+    Public Sub ExternalReferencePolicies_SearchWholeColumnsUsingTheExternalSheetCache()
+        Using workbook = OpenOfflineCacheFixture(True, Nothing)
+            workbook.WriteCellFormula("Results", 0, 7, "VLOOKUP(32,'[1]Input'!A:B,2,FALSE)", immediatelyCalculateCellValue:=False)
+            workbook.WriteCellFormula("Results", 1, 7, "COUNTIF('[1]Input'!A:A,"""")", immediatelyCalculateCellValue:=False)
+            Dim uses = workbook.RecalculateAll(OpenXmlExternalReferenceMode.PreferOpenWorkbooks)
+            Assert.That(workbook.LookupCellValue(Of Double)("Results", 0, 7, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(13.0))
+            Assert.That(workbook.LookupCellValue(Of Double)("Results", 1, 7, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(1048575.0))
+            Assert.That(uses.Select(Function(item) item.Source), Does.Contain(OpenXmlExternalFormulaCacheSource.ExternalLinkRange))
+        End Using
+    End Sub
+
+    <Test>
     Public Sub ExternalReferencePolicies_MarkCommittedCachedErrorsForRecalculation()
         Using workbook = OpenOfflineCacheFixture(True, Nothing)
             workbook.RecalculationRequired = False

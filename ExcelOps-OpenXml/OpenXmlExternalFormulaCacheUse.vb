@@ -10,6 +10,8 @@
         Precedent = 2
         ''' <summary>Uses an omitted cell from a saved external worksheet cache as a blank.</summary>
         ExternalLinkBlank = 3
+        ''' <summary>Uses the stored cells and implicit blanks of an external range without enumerating all positions.</summary>
+        ExternalLinkRange = 4
     End Enum
 
     ''' <summary>Describes a formula result affected by cached external data during recalculation.</summary>

@@ -104,7 +104,7 @@ Namespace ExcelOps
                 End Sub
             End Class
 
-            Private Function ReadOfflineLinkCell(area As FormulaArea, row As Integer, column As Integer) As Object
+            Private Function GetOfflineLinkSheet(area As FormulaArea) As CachedExternalSheet
                 Dim index = area.WorkbookIndex.Value
                 Dim key = (index, area.Sheet.ToUpperInvariant())
                 Dim sheet As CachedExternalSheet = Nothing
@@ -112,6 +112,13 @@ Namespace ExcelOps
                     sheet = ReadOfflineLinkSheet(index, area.Sheet)
                     _offlineLinkSheets.Add(key, sheet)
                 End If
+                Return sheet
+            End Function
+
+            Private Function ReadOfflineLinkCell(area As FormulaArea, row As Integer, column As Integer,
+                                                 Optional traceUse As Boolean = True) As Object
+                Dim index = area.WorkbookIndex.Value
+                Dim sheet = GetOfflineLinkSheet(area)
                 Dim cell As ExternalCell = Nothing
                 sheet.Cells.TryGetValue((row, column), cell)
                 Dim stored = cell?.GetFirstChild(Of Xstring)()
@@ -119,7 +126,7 @@ Namespace ExcelOps
                 Dim failure = "The external link cache has no supported stored value for " & address & "."
                 If stored Is Nothing Then
                     If _run.ExternalScope IsNot Nothing AndAlso sheet.AllowsOmittedCells AndAlso cell?.DataType Is Nothing Then
-                        RecordExternalCacheUse(index, address, OpenXmlExternalFormulaCacheSource.ExternalLinkBlank)
+                        If traceUse Then RecordExternalCacheUse(index, address, OpenXmlExternalFormulaCacheSource.ExternalLinkBlank)
                         Return Nothing
                     End If
                     Throw New UnavailableExternalWorkbookException(index, failure)
@@ -145,7 +152,7 @@ Namespace ExcelOps
                     Case Else
                         Throw New UnavailableExternalWorkbookException(index, failure)
                 End Select
-                RecordExternalCacheUse(index, address, OpenXmlExternalFormulaCacheSource.ExternalLink)
+                If traceUse Then RecordExternalCacheUse(index, address, OpenXmlExternalFormulaCacheSource.ExternalLink)
                 Return result
             End Function
 

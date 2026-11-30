@@ -142,7 +142,8 @@ Namespace ExcelOps
 
             Private Function ReadCriteriaValues(area As FormulaArea) As Object()
                 Dim size = CLng(area.LastRow - area.FirstRow + 1) * (area.LastColumn - area.FirstColumn + 1)
-                If _run.Session IsNot Nothing OrElse _usesIteration OrElse size < MinCachedCriteriaRangeSize Then Return MaterializeRange(area)
+                If _run.Session IsNot Nothing OrElse _usesIteration OrElse size < MinCachedCriteriaRangeSize OrElse
+                    (_run.OfflineCache IsNot Nothing AndAlso area.WorkbookIndex.HasValue) Then Return MaterializeRange(area)
                 Dim source = ResolveReference(area)
                 Dim sheet As WorksheetSnapshot = Nothing
                 If source._usesIteration OrElse Not source._worksheets.TryGetValue(area.Sheet, sheet) OrElse
@@ -200,7 +201,18 @@ Namespace ExcelOps
             End Function
 
             Private Function BindSparseRange(area As FormulaArea) As SparseRangeReader
-                Dim source = ResolveReference(area)
+                Dim source = ResolveReference(area, allowOffline:=_run.ExternalScope IsNot Nothing)
+                If source Is Nothing Then
+                    Dim cache = GetOfflineLinkSheet(area)
+                    If Not cache.AllowsOmittedCells Then
+                        Throw New UnavailableExternalWorkbookException(area.WorkbookIndex.Value, "The external link has no usable worksheet cache for a sparse range.")
+                    End If
+                    Dim first = New ExcelCell(area.Sheet, area.FirstRow, area.FirstColumn, ExcelCell.ValueTypes.All)
+                    Dim last = ExcelCell.LocalCellAddress(area.LastRow, area.LastColumn)
+                    RecordExternalCacheUse(area.WorkbookIndex.Value, first.Address(True) & ":" & last,
+                                           OpenXmlExternalFormulaCacheSource.ExternalLinkRange)
+                    Return New SparseRangeReader(Me, Nothing, area, cache)
+                End If
                 Dim worksheet As WorksheetSnapshot = Nothing
                 If Not source._worksheets.TryGetValue(area.Sheet, worksheet) Then Throw New NotSupportedException("The referenced worksheet is unavailable.")
                 RecordPrecedent(New FormulaPrecedent(New FormulaLocation(source._owner, area.Sheet, area.FirstRow, area.FirstColumn), area.LastRow, area.LastColumn))
@@ -212,18 +224,32 @@ Namespace ExcelOps
                 Private ReadOnly _source As FormulaCalculation
                 Private ReadOnly _worksheet As WorksheetSnapshot
                 Private ReadOnly _area As FormulaArea
+                Private ReadOnly _externalCache As CachedExternalSheet
 
-                Friend Sub New(source As FormulaCalculation, worksheet As WorksheetSnapshot, area As FormulaArea)
+                Friend Sub New(source As FormulaCalculation, worksheet As WorksheetSnapshot, area As FormulaArea,
+                               Optional externalCache As CachedExternalSheet = Nothing)
                     _source = source
                     _worksheet = worksheet
                     _area = area
+                    _externalCache = externalCache
                 End Sub
 
                 Friend Function Read(row As Integer, column As Integer) As Object
+                    If _externalCache IsNot Nothing Then
+                        Return _source.ReadOfflineLinkCell(_area, row + _area.FirstRow, column + _area.FirstColumn, traceUse:=False)
+                    End If
                     Return _source.ReadCell(_area.Sheet, row + _area.FirstRow, column + _area.FirstColumn, trackRead:=False)
                 End Function
 
                 Friend Sub AddStoredPositions(positions As HashSet(Of Long), columns As Integer)
+                    If _externalCache IsNot Nothing Then
+                        For Each coordinate In _externalCache.Cells.Keys
+                            If coordinate.Row < _area.FirstRow OrElse coordinate.Row > _area.LastRow OrElse
+                                coordinate.Column < _area.FirstColumn OrElse coordinate.Column > _area.LastColumn Then Continue For
+                            positions.Add(CLng(coordinate.Row - _area.FirstRow) * columns + coordinate.Column - _area.FirstColumn)
+                        Next
+                        Return
+                    End If
                     For Each coordinate In _worksheet.AddressesInRange(_area)
                         positions.Add(CLng(coordinate.RowIndex - _area.FirstRow) * columns + coordinate.ColumnIndex - _area.FirstColumn)
                     Next
