@@ -506,7 +506,75 @@ Public Class OpenXmlFormulaCalculationTest
     End Sub
 
     <Test>
-    Public Sub ReportsGroupedFormulasWithoutWritingCaches()
+    Public Sub RecalculatesAndClearsTheWholeFixedArrayRange()
+        Dim original = CreateWorkbook()
+        Dim bytes As Byte()
+        Using stream As New MemoryStream()
+            stream.Write(original, 0, original.Length)
+            Using file = SpreadsheetDocument.Open(stream, True)
+                Dim sheet = file.WorkbookPart.Workbook.Sheets.Elements(Of Sheet)().First()
+                Dim part = DirectCast(file.WorkbookPart.GetPartById(sheet.Id.Value), WorksheetPart)
+                part.Worksheet = New Worksheet(New SheetData(
+                    New Row(
+                        New Cell With {.CellReference = "B1", .CellFormula = New CellFormula("SUM(D5:E6)")},
+                        New Cell With {.CellReference = "C1", .CellFormula = New CellFormula("_xlfn.ANCHORARRAY(C5)")}) With {.RowIndex = 1UI},
+                    New Row(
+                        New Cell With {.CellReference = "C5",
+                            .CellFormula = New CellFormula("ABS('Input''s data'!A1:A2)") With {
+                                .FormulaType = CellFormulaValues.Array, .Reference = "C5:E7"}},
+                        New Cell With {.CellReference = "G5",
+                            .CellFormula = New CellFormula("'Input''s data'!A1:B2") With {
+                                .FormulaType = CellFormulaValues.Array, .Reference = "G5:G6"}}) With {.RowIndex = 5UI}))
+            End Using
+            bytes = stream.ToArray()
+        End Using
+        Dim output = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") & ".xlsx")
+        Try
+            Using workbook As New OpenXmlExcelDataOperations(bytes, Options())
+                workbook.WriteCellValue("Input's data", 0, 0, 5)
+                workbook.WriteCellValue("Input's data", 1, 0, -6)
+                workbook.WriteCellValue("Input's data", 0, 1, 7)
+                workbook.WriteCellValue("Input's data", 1, 1, 8)
+                Assert.That(workbook.HasMissingCachedFormulaResult(SheetName, 5, 4), [Is].True)
+                Assert.That(ReadResult(workbook, "E6", FormulaCalculationMode.CalculateIfMissing), [Is].EqualTo(6.0))
+                Assert.That(ReadResult(workbook, "C5"), [Is].EqualTo(5.0))
+                Assert.That(ReadResult(workbook, "D5"), [Is].EqualTo(5.0))
+                Assert.That(ReadResult(workbook, "E7"), [Is].EqualTo("#N/A"))
+                Assert.That(ReadResult(workbook, "B1", FormulaCalculationMode.CalculateIfMissing), [Is].EqualTo(22.0))
+                Assert.That(ReadResult(workbook, "C1", FormulaCalculationMode.CalculateIfMissing), [Is].EqualTo("#REF!"))
+                Assert.Throws(Of NotSupportedException)(Sub() workbook.WriteCellValue(SheetName, 5, 4, 9))
+
+                workbook.ResetCellValueFromFormulaCell(SheetName, 4, 2)
+                Assert.That(workbook.HasMissingCachedFormulaResult(SheetName, 5, 4), [Is].True)
+                workbook.ResetCellValueFromFormulaCellInWholeWorkbook()
+                Assert.That(workbook.HasMissingCachedFormulaResult(SheetName, 5, 6), [Is].True)
+                workbook.WriteCellValue("Input's data", 1, 0, -9)
+                workbook.RecalculateAll()
+                workbook.SaveCopyAs(output, recalculateWorkbook:=False, SaveOptionsForDisabledCalculationEngines.NoReset)
+            End Using
+            Using reopened As New OpenXmlExcelDataOperations(output, OpenMode.OpenExistingFile, Options())
+                Assert.That(ReadResult(reopened, "E6"), [Is].EqualTo(9.0))
+                Assert.That(ReadResult(reopened, "E7"), [Is].EqualTo("#N/A"))
+                Assert.That(ReadResult(reopened, "G5"), [Is].EqualTo(5.0))
+                Assert.That(ReadResult(reopened, "G6"), [Is].EqualTo(-9.0))
+                Assert.That(ReadResult(reopened, "B1"), [Is].EqualTo(28.0))
+            End Using
+            Using file = SpreadsheetDocument.Open(output, False)
+                Dim sheet = file.WorkbookPart.Workbook.Sheets.Elements(Of Sheet)().First()
+                Dim part = DirectCast(file.WorkbookPart.GetPartById(sheet.Id.Value), WorksheetPart)
+                Dim anchors = part.Worksheet.Descendants(Of Cell)().Where(
+                    Function(cell) If(cell.CellFormula?.FormulaType?.Value, CellFormulaValues.Normal) = CellFormulaValues.Array).ToArray()
+                Assert.That(anchors.Select(Function(cell) cell.CellFormula.Reference.Value).ToArray(),
+                            [Is].EqualTo({"C5:E7", "G5:G6"}))
+                Assert.That(anchors.All(Function(cell) cell.CellMetaIndex Is Nothing), [Is].True)
+            End Using
+        Finally
+            If File.Exists(output) Then File.Delete(output)
+        End Try
+    End Sub
+
+    <Test>
+    Public Sub RejectsObstructedFixedArrayWithoutWritingCaches()
         Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(arrayFormula:=True), Options())
             Dim unsupported = Assert.Throws(Of FormulaComplexityNotSupportedException)(
                 Sub() ReadResult(workbook, "A1", FormulaCalculationMode.CalculateIfMissing))
@@ -592,6 +660,10 @@ Public Class OpenXmlFormulaCalculationTest
                 End If
                 grid.Worksheet = New Worksheet(New SheetData(
                     New Row(New Cell With {.CellReference = "A1", .CellFormula = formula}) With {.RowIndex = 1UI}))
+                If arrayFormula Then
+                    grid.Worksheet.GetFirstChild(Of SheetData)().Append(New Row(New Cell With {.CellReference = "A2",
+                        .CellFormula = New CellFormula("8")}) With {.RowIndex = 2UI})
+                End If
                 input.Worksheet = New Worksheet(New SheetData(
                     New Row(New Cell With {.CellReference = "A1", .CellValue = New CellValue("4")}) With {.RowIndex = 1UI},
                     New Row(New Cell With {.CellReference = "A2", .CellFormula = New CellFormula("A1*2")}) With {.RowIndex = 2UI},

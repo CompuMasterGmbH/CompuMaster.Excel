@@ -616,7 +616,7 @@ Namespace ExcelOps
                             HasRowFilterCriteria(part.Worksheet.GetFirstChild(Of AutoFilter)()) OrElse
                             part.TableDefinitionParts.Any(Function(tablePart) HasRowFilterCriteria(tablePart.Table?.AutoFilter)))
                     _spillAnchors = New Lazy(Of Dictionary(Of (RowIndex As Integer, ColumnIndex As Integer), SpillArea))(
-                        Function() ReadDynamicSpills(metadata, Cells.Values).ToDictionary(Function(item) (item.First.Row, item.First.Column)))
+                        Function() ReadCalculatedArrayRanges(metadata, Cells.Values).ToDictionary(Function(item) (item.First.Row, item.First.Column)))
                 End Sub
 
                 Friend Sub SetCell(address As (RowIndex As Integer, ColumnIndex As Integer), cell As Cell)

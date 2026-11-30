@@ -44,10 +44,9 @@ Namespace ExcelOps
                     If cell?.CellFormula Is Nothing Then
                         Throw New ArgumentException("Cell " & New ExcelCell(sheetName, rowIndex, columnIndex, ExcelCell.ValueTypes.All).Address(True) & " doesn't contain a formula.")
                     End If
+                    Dim arrays = ReadCalculatedArrayRanges(FormulaCellMetadata, {cell}).ToArray()
                     Dim changed = ClearFormulaResult(cell)
-                    If IsDynamicFormulaAnchor(FormulaCellMetadata, cell) Then
-                        changed = ClearSpillChildResults(GetSheetData(part).Descendants(Of Cell)(), {New SpillArea(cell, Nothing)}) OrElse changed
-                    End If
+                    changed = ClearSpillChildResults(GetSheetData(part).Descendants(Of Cell)(), arrays) OrElse changed
                     If changed Then MarkFormulaResultsCleared(part)
             End Using
         End Sub
@@ -73,7 +72,7 @@ Namespace ExcelOps
 
         Private Shared Function ClearFormulaResults(data As SheetData, Optional metadata As Metadata = Nothing) As Boolean
             Dim cells = data.Descendants(Of Cell)()
-            Dim changed = metadata IsNot Nothing AndAlso ClearSpillChildResults(cells, ReadDynamicSpills(metadata, cells).ToArray())
+            Dim changed = ClearSpillChildResults(cells, ReadCalculatedArrayRanges(metadata, cells).ToArray())
             For Each cell In cells
                 If ClearFormulaResult(cell) Then changed = True
             Next

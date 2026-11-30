@@ -20,6 +20,20 @@ Namespace ExcelOps
             Next
         End Function
 
+        Private Shared Iterator Function ReadCalculatedArrayRanges(metadata As Metadata, cells As IEnumerable(Of Cell)) As IEnumerable(Of SpillArea)
+            For Each cell In cells
+                Dim formula = cell.CellFormula
+                If If(formula?.FormulaType?.Value, CellFormulaValues.Normal) <> CellFormulaValues.Array OrElse
+                    formula.Reference Is Nothing Then Continue For
+                If IsDynamicFormulaAnchor(metadata, cell) Then
+                    Yield New SpillArea(cell, Nothing)
+                ElseIf formula.Reference.Value.Contains(":"c) Then
+                    Dim group As New SpillArea(cell, Nothing, fixedSize:=True)
+                    If group.Height > 1 OrElse group.Width > 1 Then Yield group
+                End If
+            Next
+        End Function
+
         Private NotInheritable Partial Class FormulaCalculation
 
             Private Function EvaluateSpillReference(arguments As IReadOnlyList(Of FormulaExpression), formulaCell As ExcelCell) As Object
@@ -38,7 +52,7 @@ Namespace ExcelOps
                 If Not _worksheets.TryGetValue(reference.Sheet, worksheet) Then Return New FormulaError("#REF!")
                 Dim coordinates = (reference.FirstRow, reference.FirstColumn)
                 Dim spill As SpillArea = Nothing
-                If Not worksheet.SpillAnchors.TryGetValue(coordinates, spill) Then Return New FormulaError("#REF!")
+                If Not worksheet.SpillAnchors.TryGetValue(coordinates, spill) OrElse spill.FixedSize Then Return New FormulaError("#REF!")
                 Dim anchorValue = ReadCell(worksheet.Name, coordinates.FirstRow, coordinates.FirstColumn)
                 If TypeOf anchorValue Is FormulaError Then Return anchorValue
                 Dim matrix As FormulaMatrix = Nothing
@@ -73,7 +87,11 @@ Namespace ExcelOps
             Private Function StageSpill(worksheet As WorksheetSnapshot, spill As SpillArea, result As Object) As Object
                 ' A saved dynamic anchor can return a scalar or an error after its inputs change.
                 Dim matrix = TryCast(result, FormulaMatrix)
-                If matrix Is Nothing AndAlso TypeOf result Is FormulaArea AndAlso IsMultiValue(result) Then matrix = AsMatrix(result)
+                If spill.FixedSize Then
+                    matrix = ResizeFixedArray(spill, AsMatrix(result))
+                ElseIf matrix Is Nothing AndAlso TypeOf result Is FormulaArea AndAlso IsMultiValue(result) Then
+                    matrix = AsMatrix(result)
+                End If
                 If matrix Is Nothing Then
                     worksheet.SpillResults(spill) = Nothing
                     Return If(Scalar(result), 0.0)
@@ -86,6 +104,7 @@ Namespace ExcelOps
                 Dim right = spill.First.Column + matrix.Columns - 1
                 If bottom >= RowCount OrElse right >= ColumnCount OrElse
                     SpillIsBlocked(worksheet, spill, bottom, right) Then
+                    If spill.FixedSize Then Throw New NotSupportedException("The fixed array output range is obstructed.")
                     worksheet.SpillResults(spill) = Nothing
                     Return New FormulaError(SpillErrorCode)
                 End If
@@ -102,6 +121,16 @@ Namespace ExcelOps
                     Next
                 Next
                 Return If(matrix.At(0, 0), 0.0)
+            End Function
+
+            Private Shared Function ResizeFixedArray(group As SpillArea, matrix As FormulaMatrix) As FormulaMatrix
+                Dim values = AllocateMatrixValues(group.Height, group.Width)
+                For row = 0 To group.Height - 1
+                    For column = 0 To group.Width - 1
+                        values(row * group.Width + column) = matrix.BroadcastAt(row, column)
+                    Next
+                Next
+                Return New FormulaMatrix(group.Height, group.Width, values)
             End Function
 
             Private Function SpillIsBlocked(worksheet As WorksheetSnapshot, spill As SpillArea, bottom As Integer, right As Integer) As Boolean

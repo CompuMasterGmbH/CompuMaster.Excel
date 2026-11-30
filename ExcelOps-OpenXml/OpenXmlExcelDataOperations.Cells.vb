@@ -148,9 +148,11 @@ Namespace ExcelOps
             Using LockWorkbookOperation()
                 Dim cell = GetCell(sheetName, rowIndex, columnIndex)
                 If cell?.CellFormula IsNot Nothing Then Return IsMissingFormulaResult(cell)
-                If cell?.CellValue IsNot Nothing OrElse cell?.InlineString IsNot Nothing OrElse FormulaCellMetadata Is Nothing Then Return False
-                Dim cells = GetSheetData(GetWorksheetPart(sheetName)).Descendants(Of Cell)().Where(AddressOf IsMissingFormulaResult)
-                Return ReadDynamicSpills(FormulaCellMetadata, cells).Any(Function(spill) spill.Contains(rowIndex, columnIndex))
+                If cell?.CellValue IsNot Nothing OrElse cell?.InlineString IsNot Nothing Then Return False
+                Dim part = GetWorksheetPart(sheetName)
+                If Not IsGroupedFormulaCell(part, sheetName, rowIndex, columnIndex, Nothing, includeShared:=False) Then Return False
+                Dim cells = GetSheetData(part).Descendants(Of Cell)()
+                Return ReadCalculatedArrayRanges(FormulaCellMetadata, cells).Any(Function(spill) spill.Contains(rowIndex, columnIndex))
             End Using
         End Function
 
