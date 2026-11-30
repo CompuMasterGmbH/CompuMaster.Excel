@@ -272,6 +272,72 @@ Public Class OpenXmlFormulaCalculationTest
         End Using
     End Sub
 
+    <Test>
+    Public Sub CriteriaMatchDateSerialsAndDateTextLikeExcel()
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options(),
+                                                          formulaEvaluationCulture:=CultureInfo.GetCultureInfo("de-DE"))
+            workbook.WriteCellFormula(SheetName, 0, 0, "DATE(2024,1,2)", False)
+            workbook.WriteCellValue(SheetName, 1, 0, "2024-01-02")
+            workbook.WriteCellFormula(SheetName, 2, 0, "DATE(2024,1,3)", False)
+            workbook.WriteCellValue(SheetName, 3, 0, "2024-01-03")
+            workbook.WriteCellValue(SheetName, 4, 0, "blue")
+            workbook.WriteCellValue(SheetName, 5, 0, 2)
+            Dim amounts = {13, 100, 17, 200}
+            For index = 0 To amounts.Length - 1
+                workbook.WriteCellValue(SheetName, index, 1, amounts(index))
+            Next
+            Dim cases As (Formula As String, Expected As Double)() = {
+                ("COUNTIF(A1:A6,""2024-01-02"")", 2.0),
+                ("COUNTIF(A1:A6,""<>2024-01-02"")", 5.0),
+                ("COUNTIF(A1:A6,"">2024-01-02"")", 1.0),
+                ("COUNTIF(A1:A6,""<2024-01-03"")", 2.0),
+                ("COUNTIF(A1:A6,""2024-01-*"")", 2.0),
+                ("COUNTIF(A1:A6,"">=02.01.2024"")", 2.0),
+                ("COUNTIFS(A1:A4,"">=""&A2,A1:A4,""<=""&A4)", 2.0),
+                ("AVERAGEIFS(B1:B4,A1:A4,"">=""&A2,A1:A4,""<=""&A4)", 15.0),
+                ("COUNTIF(A1:A6,A1)", 2.0)
+            }
+            For index = 0 To cases.Length - 1
+                workbook.WriteCellFormula(SheetName, index, 3, cases(index).Formula, False)
+            Next
+            workbook.RecalculateAll()
+            For index = 0 To cases.Length - 1
+                Assert.That(ReadResult(workbook, ExcelCell.LocalCellAddress(index, 3)),
+                            [Is].EqualTo(cases(index).Expected), cases(index).Formula)
+            Next
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub DateAndTimeComponentsReadDateTextInScalarArguments()
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options(),
+                                                          formulaEvaluationCulture:=CultureInfo.GetCultureInfo("de-DE"))
+            workbook.WriteCellValue(SheetName, 0, 0, "2024-01-02")
+            workbook.WriteCellValue(SheetName, 1, 0, "18:30:45")
+            Dim cases As (Formula As String, Expected As Object)() = {
+                ("YEAR(A1)", 2024.0),
+                ("MONTH(A1)", 1.0),
+                ("DAY(A1)", 2.0),
+                ("MONTH(""02.01.2024"")", 1.0),
+                ("DAY(""2024-01-02 "")", 2.0),
+                ("DAY("" 2024-01-02"")", "#VALUE!"),
+                ("HOUR(A2)", 18.0),
+                ("MINUTE(A2)", 30.0),
+                ("SECOND(A2)", 45.0),
+                ("HOUR("" 18:30:45"")", "#VALUE!"),
+                ("MONTH(""2024-02-30"")", "#VALUE!")
+            }
+            For index = 0 To cases.Length - 1
+                workbook.WriteCellFormula(SheetName, index, 3, cases(index).Formula, False)
+            Next
+            workbook.RecalculateAll()
+            For index = 0 To cases.Length - 1
+                Assert.That(ReadResult(workbook, ExcelCell.LocalCellAddress(index, 3)),
+                            [Is].EqualTo(cases(index).Expected), cases(index).Formula)
+            Next
+        End Using
+    End Sub
+
     ' Compare the exact result with the reference Excel build, including whether the operation is at the outermost level.
     <TestCase("(1+7*2^-52)-1", 0.0)>
     <TestCase("(1+8*2^-52)-1", 1.7763568394002505E-15)>

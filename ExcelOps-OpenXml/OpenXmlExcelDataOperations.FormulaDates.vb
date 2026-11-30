@@ -43,7 +43,7 @@
                         Return (seconds Mod SecondsPerDay) / SecondsPerDay
                     Case Else
                         If arguments.Count <> 1 Then Return New FormulaError("#VALUE!")
-                        Dim input = NumberValue(Scalar(EvaluateExpression(arguments(0), formulaCell)))
+                        Dim input = NumberValue(Scalar(EvaluateExpression(arguments(0), formulaCell)), coerceDateText:=True)
                         If TypeOf input Is FormulaError Then Return input
                         Dim serial = DirectCast(input, Double)
                         If serial < 0 Then Return New FormulaError("#NUM!")

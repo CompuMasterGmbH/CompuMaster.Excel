@@ -267,6 +267,8 @@ Namespace ExcelOps
                 If Double.TryParse(text, NumberStyles.Float, ConversionCulture, number) AndAlso Not Double.IsInfinity(number) AndAlso Not Double.IsNaN(number) Then
                     Return NumericCriterion(operation, number)
                 End If
+                Dim dateSerial = ReadDateTimeText(text.Trim())
+                If dateSerial.HasValue Then Return NumericCriterion(operation, dateSerial.Value)
                 If text.Length = 0 Then
                     If operation = "=" Then Return Function(actual) actual Is Nothing OrElse (TypeOf actual Is String AndAlso DirectCast(actual, String).Length = 0)
                     If operation = "<>" Then Return Function(actual) actual IsNot Nothing
@@ -312,8 +314,11 @@ Namespace ExcelOps
                            If TypeOf actual Is Double Then Return EvaluateComparison(operation, actual, number)
                            If operation = "<>" Then Return True
                            If operation <> "=" OrElse Not TypeOf actual Is String Then Return False
+                           Dim text = DirectCast(actual, String)
                            Dim parsed As Double
-                           Return Double.TryParse(DirectCast(actual, String), NumberStyles.Float, ConversionCulture, parsed) AndAlso parsed = number
+                           If Double.TryParse(text, NumberStyles.Float, ConversionCulture, parsed) Then Return parsed = number
+                           Dim dateSerial = ReadDateTimeText(text.Trim())
+                           Return dateSerial.HasValue AndAlso dateSerial.Value = number
                        End Function
             End Function
 
