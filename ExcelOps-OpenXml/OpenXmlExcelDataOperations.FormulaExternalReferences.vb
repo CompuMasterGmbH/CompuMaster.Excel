@@ -42,7 +42,8 @@ Namespace ExcelOps
                 Dim workbook = If(_run.ExternalScope?.Mode = OpenXmlExternalReferenceMode.UseCachedLinkValues,
                                   Nothing, FindExternalWorkbook(uri, allowOpen:=True))
                 If workbook Is Nothing Then
-                    If allowOffline AndAlso _run.OfflineCache IsNot Nothing Then Return Nothing
+                    If allowOffline AndAlso _run.OfflineCache IsNot Nothing AndAlso
+                        If(_run.ExternalScope?.Mode, OpenXmlExternalReferenceMode.PreferOpenWorkbooks) <> OpenXmlExternalReferenceMode.OpenLinkedWorkbooks Then Return Nothing
                     Throw New UnavailableExternalWorkbookException(index)
                 End If
                 source = ForWorkbook(workbook)

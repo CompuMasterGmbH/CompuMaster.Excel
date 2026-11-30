@@ -10,15 +10,24 @@
                 If Not TypeOf condition Is FormulaMatrix AndAlso Not IsMultiValue(condition) Then
                     Dim truth = LogicalOptionValue(Scalar(condition))
                     If TypeOf truth Is FormulaError Then Return truth
-                    If DirectCast(truth, Boolean) Then Return If(EvaluateExpression(arguments(1), formulaCell), 0.0)
-                    If arguments.Count = 3 Then Return If(EvaluateExpression(arguments(2), formulaCell), 0.0)
-                    Return False
+                    Dim branch = If(DirectCast(truth, Boolean), 1, 2)
+                    If branch = arguments.Count Then Return False
+                    Dim result = If(_run.ArrayEvaluation, EvaluateExpression(arguments(branch), formulaCell),
+                                    EvaluateWithIntersectingOperators(arguments(branch), formulaCell))
+                    Return If(result, 0.0)
                 End If
 
                 ' For an array condition, both branches participate in the output dimensions.
                 Dim conditions = AsMatrix(condition)
                 Dim whenTrue = AsMatrix(If(EvaluateExpression(arguments(1), formulaCell), 0.0))
                 Dim whenFalse = AsMatrix(If(arguments.Count = 3, If(EvaluateExpression(arguments(2), formulaCell), 0.0), False))
+                Dim sparse = BroadcastSparseColumn({conditions, whenTrue, whenFalse},
+                    Function(operands)
+                        Dim truth = LogicalOptionValue(operands(0))
+                        If TypeOf truth Is FormulaError Then Return truth
+                        Return If(If(DirectCast(truth, Boolean), operands(1), operands(2)), 0.0)
+                    End Function)
+                If sparse IsNot Nothing Then Return sparse
                 Dim rows = Math.Max(conditions.Rows, Math.Max(whenTrue.Rows, whenFalse.Rows))
                 Dim columns = Math.Max(conditions.Columns, Math.Max(whenTrue.Columns, whenFalse.Columns))
                 Dim values = AllocateMatrixValues(rows, columns)

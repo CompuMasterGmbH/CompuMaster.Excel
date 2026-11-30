@@ -124,7 +124,7 @@
                 If area IsNot Nothing AndAlso (policy <> StatisticInput.Mode OrElse IsMultiValue(area)) Then
                     values = RangeValues(area)
                 ElseIf matrix IsNot Nothing Then
-                    values = matrix.Values
+                    values = If(matrix.StoredRows Is Nothing, matrix.Values.AsEnumerable(), SparseStatisticValues(matrix, policy))
                 Else
                     Dim value = Scalar(input)
                     If policy = StatisticInput.Mode Then
@@ -146,6 +146,24 @@
                     End If
                 Next
                 Return Nothing
+            End Function
+
+            Private Shared Iterator Function SparseStatisticValues(matrix As FormulaMatrix, policy As StatisticInput) As IEnumerable(Of Object)
+                Dim numericCount = 0
+                For Each run In matrix.StoredValuesAndBlankRuns()
+                    If TypeOf run.Value Is FormulaError Then
+                        Yield run.Value
+                        Return
+                    End If
+                    If Not TypeOf run.Value Is Double AndAlso Not (policy = StatisticInput.AverageWithText AndAlso TypeOf run.Value Is String) Then Continue For
+                    numericCount += run.Repetitions
+                    If numericCount > MaxMaterializedReferenceCells Then
+                        Throw New NotSupportedException("The statistic requires a bounded array for repeated numeric values.")
+                    End If
+                    For repeat = 1 To run.Repetitions
+                        Yield run.Value
+                    Next
+                Next
             End Function
 
             Private Function EvaluateRank(values As List(Of Double), number As Double, order As Object, averageTies As Boolean) As Object

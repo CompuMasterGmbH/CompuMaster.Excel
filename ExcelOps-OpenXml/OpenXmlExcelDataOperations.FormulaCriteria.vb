@@ -208,11 +208,11 @@ Namespace ExcelOps
                 Next
             End Function
 
-            Private Function BindSparseRange(area As FormulaArea) As SparseRangeReader
+            Private Function BindSparseRange(area As FormulaArea, Optional allowMissingCachedKeys As Boolean = False) As SparseRangeReader
                 Dim source = ResolveReference(area, allowOffline:=_run.ExternalScope IsNot Nothing)
                 If source Is Nothing Then
                     Dim cache = GetOfflineLinkSheet(area)
-                    If Not cache.AllowsOmittedCells Then
+                    If Not cache.AllowsOmittedCells AndAlso Not allowMissingCachedKeys Then
                         Throw New UnavailableExternalWorkbookException(area.WorkbookIndex.Value, "The external link has no usable worksheet cache for a sparse range.")
                     End If
                     Dim first = New ExcelCell(area.Sheet, area.FirstRow, area.FirstColumn, ExcelCell.ValueTypes.All)
@@ -255,17 +255,20 @@ Namespace ExcelOps
                     Return _source.ReadCell(_area.Sheet, row + _area.FirstRow, column + _area.FirstColumn, trackRead:=False)
                 End Function
 
-                Friend Sub AddStoredPositions(positions As HashSet(Of Long), columns As Integer)
+                Friend Sub AddStoredPositions(positions As HashSet(Of Long), columns As Integer,
+                                              Optional maximumPositions As Integer = Integer.MaxValue)
                     If _externalCache IsNot Nothing Then
                         For Each coordinate In _externalCache.Cells.Keys
                             If coordinate.Row < _area.FirstRow OrElse coordinate.Row > _area.LastRow OrElse
                                 coordinate.Column < _area.FirstColumn OrElse coordinate.Column > _area.LastColumn Then Continue For
                             positions.Add(CLng(coordinate.Row - _area.FirstRow) * columns + coordinate.Column - _area.FirstColumn)
+                            If positions.Count > maximumPositions Then Throw New NotSupportedException("The range exceeds the limit for populated array positions.")
                         Next
                         Return
                     End If
                     For Each coordinate In _worksheet.AddressesInRange(_area)
                         positions.Add(CLng(coordinate.RowIndex - _area.FirstRow) * columns + coordinate.ColumnIndex - _area.FirstColumn)
+                        If positions.Count > maximumPositions Then Throw New NotSupportedException("The range exceeds the limit for populated array positions.")
                     Next
                 End Sub
             End Class

@@ -7,16 +7,44 @@ Namespace ExcelOps
         Private NotInheritable Class FormulaMatrix
             Friend ReadOnly Rows As Integer
             Friend ReadOnly Columns As Integer
-            Friend ReadOnly Values As Object()
+            Private ReadOnly _values As Object()
+            Friend ReadOnly StoredRows As SortedDictionary(Of Integer, Object)
+            Friend ReadOnly BlankRowValue As Object
 
             Friend Sub New(rows As Integer, columns As Integer, values As Object())
                 Me.Rows = rows
                 Me.Columns = columns
-                Me.Values = values
+                _values = values
             End Sub
 
+            Friend Sub New(rows As Integer, storedRows As SortedDictionary(Of Integer, Object), blankRowValue As Object)
+                Me.Rows = rows
+                Me.Columns = 1
+                Me.StoredRows = storedRows
+                Me.BlankRowValue = blankRowValue
+            End Sub
+
+            Friend ReadOnly Property Values As Object()
+                Get
+                    If _values Is Nothing Then Throw New NotSupportedException("This function requires a bounded array.")
+                    Return _values
+                End Get
+            End Property
+
             Friend Function At(row As Integer, column As Integer) As Object
-                Return Values(row * Columns + column)
+                If StoredRows Is Nothing Then Return _values(row * Columns + column)
+                Dim value As Object = Nothing
+                Return If(StoredRows.TryGetValue(row, value), value, BlankRowValue)
+            End Function
+
+            Friend Iterator Function StoredValuesAndBlankRuns() As IEnumerable(Of (Value As Object, Repetitions As Integer))
+                Dim nextRow = 0
+                For Each item In StoredRows
+                    If item.Key > nextRow Then Yield (BlankRowValue, item.Key - nextRow)
+                    Yield (item.Value, 1)
+                    nextRow = item.Key + 1
+                Next
+                If nextRow < Rows Then Yield (BlankRowValue, Rows - nextRow)
             End Function
 
             Friend Function BroadcastAt(row As Integer, column As Integer) As Object
@@ -47,7 +75,7 @@ Namespace ExcelOps
                 If area IsNot Nothing Then Return Scalar(SliceArea(area, 0, 0, 0, 0))
                 Dim matrix = TryCast(value, FormulaMatrix)
                 If matrix Is Nothing Then Return Scalar(value)
-                If matrix.Values.Length = 0 Then Return New FormulaError(CalcErrorCode)
+                If matrix.Rows = 0 OrElse matrix.Columns = 0 Then Return New FormulaError(CalcErrorCode)
                 Dim first = matrix.At(0, 0)
                 Return If(TypeOf first Is FormulaArea, CObj(New FormulaError("#VALUE!")), first)
             End Function
@@ -56,12 +84,21 @@ Namespace ExcelOps
                 Dim area = TryCast(value, FormulaArea)
                 If area IsNot Nothing Then Return area.FirstRow <> area.LastRow OrElse area.FirstColumn <> area.LastColumn
                 Dim matrix = TryCast(value, FormulaMatrix)
-                Return matrix IsNot Nothing AndAlso matrix.Values.Length > 1
+                Return matrix IsNot Nothing AndAlso CLng(matrix.Rows) * matrix.Columns > 1
             End Function
 
             Private Function AsMatrix(value As Object) As FormulaMatrix
                 Dim area = TryCast(value, FormulaArea)
                 If area IsNot Nothing Then
+                    If area.FirstRow = 0 AndAlso area.LastRow = RowCount - 1 AndAlso area.FirstColumn = area.LastColumn AndAlso
+                        Not area.WorkbookIndex.HasValue Then
+                        Dim vector = ReadSparseLookupVector(area, BindSparseRange(area), MaxMaterializedReferenceCells)
+                        Dim entries As New SortedDictionary(Of Integer, Object)
+                        For index = 0 To vector.Positions.Length - 1
+                            entries.Add(vector.Positions(index), vector.Values(index))
+                        Next
+                        Return New FormulaMatrix(RowCount, entries, Nothing)
+                    End If
                     Return New FormulaMatrix(area.LastRow - area.FirstRow + 1, area.LastColumn - area.FirstColumn + 1, MaterializeRange(area))
                 End If
                 Return If(TryCast(value, FormulaMatrix), New FormulaMatrix(1, 1, {value}))
@@ -74,7 +111,48 @@ Namespace ExcelOps
                 Return New Object(rows * columns - 1) {}
             End Function
 
+            Private Shared Function BroadcastSparseColumn(matrices As FormulaMatrix(), calculate As Func(Of Object(), Object)) As FormulaMatrix
+                Dim sparse = matrices.Where(Function(matrix) matrix.StoredRows IsNot Nothing).ToArray()
+                If sparse.Length = 0 Then Return Nothing
+                Dim rows = sparse(0).Rows
+                If matrices.Any(Function(matrix) matrix.Columns <> 1 OrElse (matrix.Rows <> 1 AndAlso
+                    (matrix.Rows <> rows OrElse matrix.StoredRows Is Nothing))) Then
+                    Throw New NotSupportedException("A whole-column expression requires aligned columns or scalar operands.")
+                End If
+                Dim positions As New SortedSet(Of Integer)
+                For Each matrix In sparse
+                    positions.UnionWith(matrix.StoredRows.Keys)
+                Next
+                If positions.Count > MaxMaterializedReferenceCells Then
+                    Throw New NotSupportedException("The column expression exceeds the limit for populated array positions.")
+                End If
+                Dim defaults = matrices.Select(Function(matrix) If(matrix.StoredRows Is Nothing, matrix.At(0, 0), matrix.BlankRowValue)).ToArray()
+                Dim blank = calculate(defaults)
+                Dim values(matrices.Length - 1) As Object
+                Dim result As New SortedDictionary(Of Integer, Object)
+                For Each row In positions
+                    For index = 0 To matrices.Length - 1
+                        values(index) = matrices(index).BroadcastAt(row, 0)
+                    Next
+                    Dim value = calculate(values)
+                    Dim errorValue = TryCast(value, FormulaError)
+                    Dim defaultError = TryCast(blank, FormulaError)
+                    If Not Object.Equals(value, blank) AndAlso
+                        (errorValue Is Nothing OrElse defaultError Is Nothing OrElse errorValue.Code <> defaultError.Code) Then
+                        result.Add(row, value)
+                    End If
+                Next
+                Return New FormulaMatrix(rows, result, blank)
+            End Function
+
+            Private Shared Function MapArrayValues(matrix As FormulaMatrix, evaluate As Func(Of Object, Object)) As FormulaMatrix
+                Return If(BroadcastSparseColumn({matrix}, Function(values) evaluate(values(0))),
+                          New FormulaMatrix(matrix.Rows, matrix.Columns, matrix.Values.Select(evaluate).ToArray()))
+            End Function
+
             Private Function EvaluateArrayBinary(operation As String, first As FormulaMatrix, second As FormulaMatrix) As FormulaMatrix
+                Dim sparse = BroadcastSparseColumn({first, second}, Function(operands) EvaluateBinary(operation, operands(0), operands(1)))
+                If sparse IsNot Nothing Then Return sparse
                 Dim rows = Math.Max(first.Rows, second.Rows)
                 Dim columns = Math.Max(first.Columns, second.Columns)
                 Dim values = AllocateMatrixValues(rows, columns)
@@ -91,7 +169,7 @@ Namespace ExcelOps
                 Dim input = EvaluateExpression(expression, formulaCell)
                 If Not _run.ArrayEvaluation OrElse Not IsMultiValue(input) Then Return evaluate(Scalar(input))
                 Dim matrix = AsMatrix(input)
-                Return New FormulaMatrix(matrix.Rows, matrix.Columns, matrix.Values.Select(evaluate).ToArray())
+                Return MapArrayValues(matrix, evaluate)
             End Function
 
             Private Function EvaluateSumProduct(arguments As IReadOnlyList(Of FormulaExpression), formulaCell As ExcelCell) As Object
@@ -110,16 +188,37 @@ Namespace ExcelOps
                 End If
 
                 Dim result As Double
-                For index = 0 To first.Values.Length - 1
-                    Dim product = 1.0
-                    For Each array In arrays
-                        Dim item = array.Values(index)
-                        If TypeOf item Is FormulaError Then Return item
-                        product *= If(TypeOf item Is Double, DirectCast(item, Double), 0.0)
+                Dim sparse = BroadcastSparseColumn(arrays, AddressOf SumProductCell)
+                If sparse IsNot Nothing Then
+                    For Each item In sparse.StoredValuesAndBlankRuns()
+                        If TypeOf item.Value Is FormulaError Then Return item.Value
+                        Dim number = DirectCast(item.Value, Double)
+                        If item.Repetitions > 1 AndAlso number <> 0 Then
+                            Throw New NotSupportedException("SUMPRODUCT over a whole column requires zero contributions from repeated blank positions.")
+                        End If
+                        result += number
                     Next
-                    result += product
+                    Return FiniteNumber(result)
+                End If
+                Dim values(arrays.Length - 1) As Object
+                For index = 0 To first.Values.Length - 1
+                    For operand = 0 To arrays.Length - 1
+                        values(operand) = arrays(operand).Values(index)
+                    Next
+                    Dim product = SumProductCell(values)
+                    If TypeOf product Is FormulaError Then Return product
+                    result += DirectCast(product, Double)
                 Next
                 Return FiniteNumber(result)
+            End Function
+
+            Private Shared Function SumProductCell(values As Object()) As Object
+                Dim product = 1.0
+                For Each value In values
+                    If TypeOf value Is FormulaError Then Return value
+                    product *= If(TypeOf value Is Double, DirectCast(value, Double), 0.0)
+                Next
+                Return product
             End Function
 
             Private Function EvaluateArrayFunction(name As String, arguments As IReadOnlyList(Of FormulaExpression), formulaCell As ExcelCell) As Object

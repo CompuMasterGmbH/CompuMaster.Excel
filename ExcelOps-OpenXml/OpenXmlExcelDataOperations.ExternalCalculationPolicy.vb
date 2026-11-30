@@ -12,6 +12,17 @@ Namespace ExcelOps
         OpenLinkedWorkbooks = 2
     End Enum
 
+    ''' <summary>Controls explicitly selected Excel fallback behavior during Open XML recalculation.</summary>
+    <Flags>
+    Public Enum OpenXmlCalculationCompatibility
+        ''' <summary>Raises calculation exceptions for unresolved workbook links, missing functions and circular dependencies.</summary>
+        Strict = 0
+        ''' <summary>Uses worksheet errors for unresolved external values and unregistered functions unknown to Excel.</summary>
+        ExcelWorksheetErrors = 1
+        ''' <summary>Retains saved values for non-iterative circular formulas, or stores empty text when no value exists.</summary>
+        PreserveCircularResults = 2
+    End Enum
+
     Partial Public Class OpenXmlExcelDataOperations
 
         ''' <summary>Recalculates the workbook using an explicit external workbook link policy.</summary>
@@ -26,6 +37,17 @@ Namespace ExcelOps
         Public Overloads Function RecalculateAll(externalReferences As OpenXmlExternalReferenceMode) As IReadOnlyList(Of OpenXmlExternalFormulaCacheUse)
             Return RecalculateWithExternalPolicy(externalReferences, True,
                 Sub(trace, scope) RecalculateSheets(Nothing, trace, scope))
+        End Function
+
+        ''' <inheritdoc cref="RecalculateAll(OpenXmlExternalReferenceMode)"/>
+        ''' <param name="compatibility">The Excel fallback behaviors to enable for this recalculation.</param>
+        ''' <returns>The cells affected by saved values, unavailable links or non-iterative circular references.</returns>
+        Public Overloads Function RecalculateAll(externalReferences As OpenXmlExternalReferenceMode,
+                                                 compatibility As OpenXmlCalculationCompatibility) As IReadOnlyList(Of OpenXmlExternalFormulaCacheUse)
+            Const supported = OpenXmlCalculationCompatibility.ExcelWorksheetErrors Or OpenXmlCalculationCompatibility.PreserveCircularResults
+            If (compatibility And Not supported) <> 0 Then Throw New ArgumentOutOfRangeException(NameOf(compatibility))
+            Return RecalculateWithExternalPolicy(externalReferences, True,
+                Sub(trace, scope) RecalculateSheets(Nothing, trace, scope), compatibility)
         End Function
 
         ''' <inheritdoc cref="RecalculateAll(OpenXmlExternalReferenceMode)"/>
@@ -61,12 +83,14 @@ Namespace ExcelOps
         End Function
 
         Private Function RecalculateWithExternalPolicy(mode As OpenXmlExternalReferenceMode, wholeWorkbook As Boolean,
-                                                       recalculate As Action(Of OfflineFormulaCacheTrace, ExternalCalculationScope)) As IReadOnlyList(Of OpenXmlExternalFormulaCacheUse)
+                                                       recalculate As Action(Of OfflineFormulaCacheTrace, ExternalCalculationScope),
+                                                       Optional compatibility As OpenXmlCalculationCompatibility = OpenXmlCalculationCompatibility.Strict) As IReadOnlyList(Of OpenXmlExternalFormulaCacheUse)
             If Not [Enum].IsDefined(GetType(OpenXmlExternalReferenceMode), mode) Then Throw New ArgumentOutOfRangeException(NameOf(mode))
             Using LockWorkbookOperation()
                 EnsureCalculationEnabled()
                 Using scope As New ExternalCalculationScope(Me, mode)
-                    Dim trace = If(mode = OpenXmlExternalReferenceMode.OpenLinkedWorkbooks, Nothing, New OfflineFormulaCacheTrace(False))
+                    Dim trace = If(mode = OpenXmlExternalReferenceMode.OpenLinkedWorkbooks AndAlso compatibility = OpenXmlCalculationCompatibility.Strict,
+                                   Nothing, New OfflineFormulaCacheTrace(False, compatibility))
                     Try
                         recalculate(trace, scope)
                     Finally

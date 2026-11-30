@@ -28,21 +28,26 @@ Namespace ExcelOps
             Inherits NotSupportedException
 
             Friend ReadOnly Index As Integer
+            Friend ReadOnly CanBecomeReferenceError As Boolean
 
-            Friend Sub New(index As Integer, Optional detail As String = Nothing)
+            Friend Sub New(index As Integer, Optional detail As String = Nothing, Optional canBecomeReferenceError As Boolean = True)
                 MyBase.New("External workbook [" & index.ToString(CultureInfo.InvariantCulture) & "] is unavailable. " &
                            If(detail, "Open its source workbook in the same calculation session."))
                 Me.Index = index
+                Me.CanBecomeReferenceError = canBecomeReferenceError
             End Sub
         End Class
 
         Private NotInheritable Class OfflineFormulaCacheTrace
             Friend ReadOnly AllowSavedFormulaResults As Boolean
+            Friend ReadOnly Compatibility As OpenXmlCalculationCompatibility
             Private ReadOnly _origins As New Dictionary(Of FormulaLocation, HashSet(Of (Kind As OpenXmlExternalFormulaCacheSource,
                 Workbook As String, Cell As String, Link As Integer?)))
 
-            Friend Sub New(allowSavedFormulaResults As Boolean)
+            Friend Sub New(allowSavedFormulaResults As Boolean,
+                           Optional compatibility As OpenXmlCalculationCompatibility = OpenXmlCalculationCompatibility.Strict)
                 Me.AllowSavedFormulaResults = allowSavedFormulaResults
+                Me.Compatibility = compatibility
             End Sub
 
             Friend Sub Clear(location As FormulaLocation)
@@ -69,7 +74,8 @@ Namespace ExcelOps
             Friend Function ReusedFormulaResult(location As FormulaLocation) As Boolean
                 Dim origins As HashSet(Of (Kind As OpenXmlExternalFormulaCacheSource, Workbook As String,
                                            Cell As String, Link As Integer?)) = Nothing
-                Return _origins.TryGetValue(location, origins) AndAlso origins.Any(Function(origin) origin.Kind = OpenXmlExternalFormulaCacheSource.FormulaResult)
+                Return _origins.TryGetValue(location, origins) AndAlso origins.Any(Function(origin) origin.Kind = OpenXmlExternalFormulaCacheSource.FormulaResult OrElse
+                    origin.Kind = OpenXmlExternalFormulaCacheSource.CircularFormulaResult)
             End Function
 
             Friend Function HasUses() As Boolean
@@ -117,6 +123,25 @@ Namespace ExcelOps
 
             Private Function ReadOfflineLinkCell(area As FormulaArea, row As Integer, column As Integer,
                                                  Optional traceUse As Boolean = True) As Object
+                Try
+                    Return ReadOfflineLinkCellCore(area, row, column, traceUse)
+                Catch ex As UnavailableExternalWorkbookException When CanUseExternalReferenceError(ex)
+                    Return ExternalReferenceError(ex)
+                End Try
+            End Function
+
+            Private Function CanUseExternalReferenceError(ex As UnavailableExternalWorkbookException) As Boolean
+                Return ex.CanBecomeReferenceError AndAlso
+                    If(_run.ExternalScope?.Mode, OpenXmlExternalReferenceMode.PreferOpenWorkbooks) <> OpenXmlExternalReferenceMode.OpenLinkedWorkbooks AndAlso
+                    If(_run.OfflineCache?.Compatibility.HasFlag(OpenXmlCalculationCompatibility.ExcelWorksheetErrors), False)
+            End Function
+
+            Private Function ExternalReferenceError(ex As UnavailableExternalWorkbookException) As FormulaError
+                RecordExternalCacheUse(ex.Index, Nothing, OpenXmlExternalFormulaCacheSource.UnavailableExternalReference)
+                Return New FormulaError("#REF!")
+            End Function
+
+            Private Function ReadOfflineLinkCellCore(area As FormulaArea, row As Integer, column As Integer, traceUse As Boolean) As Object
                 Dim index = area.WorkbookIndex.Value
                 Dim sheet = GetOfflineLinkSheet(area)
                 Dim cell As ExternalCell = Nothing
@@ -184,7 +209,7 @@ Namespace ExcelOps
 
             Private Shared Sub ValidateOfflineLinkRange(area As FormulaArea)
                 If CLng(area.LastRow - area.FirstRow + 1) * (area.LastColumn - area.FirstColumn + 1) > MaxMaterializedReferenceCells Then
-                    Throw New UnavailableExternalWorkbookException(area.WorkbookIndex.Value, "The external range is too large to validate against saved cells.")
+                    Throw New UnavailableExternalWorkbookException(area.WorkbookIndex.Value, "The external range is too large to validate against saved cells.", canBecomeReferenceError:=False)
                 End If
             End Sub
 

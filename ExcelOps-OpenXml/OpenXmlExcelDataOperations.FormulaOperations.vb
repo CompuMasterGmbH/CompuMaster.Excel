@@ -10,8 +10,7 @@ Namespace ExcelOps
                 If operation = "+" Then Return If(IsMultiValue(operand), AsMatrix(operand), Scalar(operand))
                 If IsMultiValue(operand) Then
                     Dim matrix = AsMatrix(operand)
-                    Return New FormulaMatrix(matrix.Rows, matrix.Columns,
-                        matrix.Values.Select(Function(item) EvaluateUnary(operation, item)).ToArray())
+                    Return MapArrayValues(matrix, Function(item) EvaluateUnary(operation, item))
                 End If
                 Dim value = NumberValue(Scalar(operand), coerceDateText:=True)
                 If TypeOf value Is FormulaError Then Return value
@@ -377,7 +376,7 @@ Namespace ExcelOps
                 For Each argument In arguments
                     Dim value = EvaluateExpression(argument, formulaCell)
                     Dim collection = TypeOf value Is FormulaArea OrElse TypeOf value Is FormulaMatrix OrElse TypeOf value Is FormulaReferenceUnion
-                    For Each item In ReferenceArgumentValues(value)
+                    For Each item In AggregateArgumentValues(name, value)
                         If collection AndAlso
                             Not TypeOf item Is Double AndAlso Not TypeOf item Is FormulaError Then Continue For
                         If item Is Nothing AndAlso name <> "COUNT" Then Continue For
@@ -408,6 +407,23 @@ Namespace ExcelOps
                     Case "MAX" : Return If(count = 0, 0.0, maximum)
                     Case Else : Return CDbl(count)
                 End Select
+            End Function
+
+            Private Iterator Function AggregateArgumentValues(name As String, value As Object) As IEnumerable(Of Object)
+                Dim matrix = TryCast(value, FormulaMatrix)
+                If matrix?.StoredRows Is Nothing Then
+                    For Each item In ReferenceArgumentValues(value)
+                        Yield item
+                    Next
+                    Return
+                End If
+                For Each item In matrix.StoredValuesAndBlankRuns()
+                    If item.Repetitions > 1 AndAlso TypeOf item.Value Is Double AndAlso
+                        name <> "MIN" AndAlso name <> "MAX" AndAlso (name <> "SUM" OrElse DirectCast(item.Value, Double) <> 0) Then
+                        Throw New NotSupportedException("This aggregate requires a bounded array for repeated numeric results.")
+                    End If
+                    Yield item.Value
+                Next
             End Function
 
             Private Shared Function NormalizeWorksheetUnderflow(number As Double) As Double

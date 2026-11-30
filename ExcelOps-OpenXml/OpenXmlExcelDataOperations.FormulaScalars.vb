@@ -186,8 +186,13 @@ Namespace ExcelOps
                 End If
 
                 Dim original = AsMatrix(input)
-                If Not original.Values.Any(Function(value) ReplacesFormulaError(value, onlyNotAvailable)) Then Return original
+                Dim candidates = If(original.StoredRows Is Nothing, original.Values.AsEnumerable(),
+                    original.StoredValuesAndBlankRuns().Select(Function(item) item.Value))
+                If Not candidates.Any(Function(value) ReplacesFormulaError(value, onlyNotAvailable)) Then Return original
                 Dim replacement = AsMatrix(EvaluateExpression(fallback, formulaCell))
+                Dim sparse = BroadcastSparseColumn({original, replacement},
+                    Function(operands) If(ReplacesFormulaError(operands(0), onlyNotAvailable), operands(1), operands(0)))
+                If sparse IsNot Nothing Then Return sparse
                 Dim rows = Math.Max(original.Rows, replacement.Rows)
                 Dim columns = Math.Max(original.Columns, replacement.Columns)
                 Dim values = AllocateMatrixValues(rows, columns)

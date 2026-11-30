@@ -80,6 +80,164 @@ Public Class OpenXmlFormulaCalculationTest
     End Sub
 
     <Test>
+    Public Sub EvaluatesQuotedAndUnquotedThreeDimensionalReferencesInWorkbookOrder()
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options())
+            workbook.WriteCellFormula(SheetName, 0, 1, "SUM('Grid:Input''s data'!A1)", False)
+            workbook.WriteCellFormula(SheetName, 0, 2, "SUM('Input''s data':Grid!A1:A2)", False)
+            workbook.WriteCellFormula(SheetName, 0, 3, "SUM('Input''s data':'Grid'!A1)", False)
+            workbook.WriteCellFormula(SheetName, 0, 4, "SUM(A1:A2 A1:B1)", False)
+            workbook.WriteCellFormula(SheetName, 0, 5, "SUM(A1:B1 A3:B3)", False)
+            workbook.RecalculateAll()
+            Assert.That(ReadResult(workbook, "B1"), [Is].EqualTo(7.0))
+            Assert.That(ReadResult(workbook, "C1"), [Is].EqualTo(15.0))
+            Assert.That(ReadResult(workbook, "D1"), [Is].EqualTo("#NAME?"))
+            Assert.That(ReadResult(workbook, "E1"), [Is].EqualTo(3.0))
+            Assert.That(ReadResult(workbook, "F1"), [Is].EqualTo("#NULL!"))
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub RetainsCircularFormulaResultsOnlyWhenRequestedAndReportsMissingCaches()
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options())
+            workbook.WriteCellValue(SheetName, 0, 3, 0)
+            workbook.WriteCellFormula(SheetName, 0, 0, "IF(D1=0,84,B1+1)", False)
+            workbook.WriteCellFormula(SheetName, 0, 1, "A1+9", False)
+            workbook.WriteCellFormula(SheetName, 0, 2, "A1+B1+D1", False)
+            workbook.RecalculateAll()
+            Assert.That(ReadResult(workbook, "A1"), [Is].EqualTo(84.0))
+            Assert.That(ReadResult(workbook, "C1"), [Is].EqualTo(177.0))
+
+            workbook.WriteCellValue(SheetName, 0, 3, 1)
+            workbook.WriteCellFormula(SheetName, 0, 4, "E1+1", False)
+            Assert.Throws(Of CircularReferenceException)(AddressOf workbook.RecalculateAll)
+            Dim trace = workbook.RecalculateAll(OpenXmlExternalReferenceMode.PreferOpenWorkbooks,
+                                                OpenXmlCalculationCompatibility.PreserveCircularResults)
+            Assert.That(ReadResult(workbook, "A1"), [Is].EqualTo(84.0))
+            Assert.That(ReadResult(workbook, "B1"), [Is].EqualTo(93.0))
+            Assert.That(ReadResult(workbook, "C1"), [Is].EqualTo(178.0))
+            Assert.That(ReadResult(workbook, "E1"), [Is].EqualTo(String.Empty))
+            Assert.That(trace.Where(Function(item) item.Source = OpenXmlExternalFormulaCacheSource.CircularFormulaResult).Count(), [Is].EqualTo(2))
+            Assert.That(trace.Single(Function(item) item.Source = OpenXmlExternalFormulaCacheSource.CircularFormulaWithoutResult).Cell, Does.EndWith("!E1"))
+            Assert.That(trace.Any(Function(item) item.Cell.EndsWith("!C1", StringComparison.Ordinal) AndAlso item.Source = OpenXmlExternalFormulaCacheSource.Precedent), [Is].True)
+            Assert.That(workbook.RecalculationRequired, [Is].True)
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub RetainsEveryCachedMemberOfALongDeferredCycle()
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options())
+            Const length = 25
+            workbook.WriteCellValue(SheetName, 0, 1, 0)
+            For row = 1 To length - 1
+                workbook.WriteCellFormula(SheetName, row - 1, 0, "A" & (row + 1).ToString(CultureInfo.InvariantCulture) & "+1", False)
+            Next
+            workbook.WriteCellFormula(SheetName, length - 1, 0, "IF(B1=0,1,A1+1)", False)
+            workbook.RecalculateAll()
+
+            workbook.WriteCellValue(SheetName, 0, 1, 1)
+            Dim trace = workbook.RecalculateAll(OpenXmlExternalReferenceMode.PreferOpenWorkbooks, OpenXmlCalculationCompatibility.PreserveCircularResults)
+            Assert.That(trace.Where(Function(item) item.Source = OpenXmlExternalFormulaCacheSource.CircularFormulaResult).Count(), [Is].EqualTo(length))
+            For row = 1 To length
+                Dim address = "A" & row.ToString(CultureInfo.InvariantCulture)
+                Assert.That(ReadResult(workbook, address), [Is].EqualTo(CDbl(length - row + 1)), address)
+            Next
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub UnknownFunctionCanProduceAWorksheetErrorWithoutHidingUnimplementedExcelFunctions()
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options())
+            workbook.WriteCellFormula(SheetName, 0, 0, "UnregisteredFunction(1)", False)
+            workbook.WriteCellFormula(SheetName, 0, 1, "IFERROR(_xll.UnregisteredFunction(),7)", False)
+            Assert.Throws(Of FormulaComplexityNotSupportedException)(AddressOf workbook.RecalculateAll)
+            Const policy = OpenXmlExternalReferenceMode.PreferOpenWorkbooks
+            Const compatibility = OpenXmlCalculationCompatibility.ExcelWorksheetErrors
+            workbook.RecalculateAll(policy, compatibility)
+            Assert.That(ReadResult(workbook, "A1"), [Is].EqualTo("#NAME?"))
+            Assert.That(ReadResult(workbook, "B1"), [Is].EqualTo(7.0))
+
+            workbook.WriteCellFormula(SheetName, 0, 0, "FORECAST.ETS(4,{1,2,3},{1,2,3})", False)
+            Assert.That(Assert.Throws(Of FormulaComplexityNotSupportedException)(
+                Sub() workbook.RecalculateAll(policy, compatibility)).Message, Does.Contain("FORECAST.ETS"))
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub SparseXLookupFindsTextAndBlankKeysWithoutMaterializingFullColumns()
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options())
+            workbook.WriteCellValue(SheetName, 0, 1, "alpha")
+            workbook.WriteCellValue(SheetName, 6, 1, "gamma")
+            workbook.WriteCellValue(SheetName, 1, 2, 23)
+            workbook.WriteCellValue(SheetName, 6, 2, 59)
+            workbook.WriteCellFormula(SheetName, 0, 0, "XLOOKUP(""g*"",B:B,C:C,-1,2)", False)
+            workbook.WriteCellFormula(SheetName, 1, 0, "XLOOKUP(D1,B:B,C:C,-1)", False)
+            workbook.RecalculateAll()
+            Assert.That(ReadResult(workbook, "A1"), [Is].EqualTo(59.0))
+            Assert.That(ReadResult(workbook, "A2"), [Is].EqualTo(23.0))
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub EvaluatesWholeColumnExpressionsAndRetainsOriginalLookupPositions()
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options())
+            workbook.WriteCellValue(SheetName, 0, 5, "keep")
+            workbook.WriteCellValue(SheetName, 3, 5, "skip")
+            workbook.WriteCellValue(SheetName, 499, 5, "keep")
+            workbook.WriteCellValue(SheetName, 0, 6, 3)
+            workbook.WriteCellValue(SheetName, 3, 6, 100)
+            workbook.WriteCellValue(SheetName, 499, 6, 4)
+            workbook.WriteCellFormula(SheetName, 0, 1, "SUMPRODUCT((F:F=""keep"")*G:G)", False)
+            workbook.WriteCellFormula(SheetName, 0, 2, "LOOKUP(2,1/(F:F<>""""),G:G)", False)
+            workbook.WriteCellFormula(SheetName, 0, 3, "SUMPRODUCT((F:F=""keep"")*(MONTH(G:G)=1))", False)
+            workbook.RecalculateAll()
+            Assert.That(ReadResult(workbook, "B1"), [Is].EqualTo(7.0))
+            Assert.That(ReadResult(workbook, "C1"), [Is].EqualTo(4.0))
+            Assert.That(ReadResult(workbook, "D1"), [Is].EqualTo(2.0))
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub ReadsPivotValuesByMonthNumberAndByReportFilterArea()
+        Using stream As New MemoryStream()
+            Dim bytes = CreateWorkbook()
+            stream.Write(bytes, 0, bytes.Length)
+            stream.Position = 0
+            Using document = SpreadsheetDocument.Open(stream, True)
+                Dim book = document.WorkbookPart
+                Dim sheet = book.Workbook.Sheets.Elements(Of Sheet)().First()
+                Dim grid = DirectCast(book.GetPartById(sheet.Id.Value), WorksheetPart)
+                grid.Worksheet.GetFirstChild(Of SheetData)().Append(New Row(
+                    New Cell With {.CellReference = "C6", .CellValue = New CellValue("789")}) With {.RowIndex = 6UI})
+                Dim pivot = grid.AddNewPart(Of PivotTablePart)()
+                pivot.PivotTableDefinition = New PivotTableDefinition(<![CDATA[<pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" name="SeasonalPivot" cacheId="1" dataCaption="Values">
+  <location ref="B4:C6" firstHeaderRow="1" firstDataRow="2" firstDataCol="1" rowPageCount="1" colPageCount="1"/>
+  <pivotFields count="3"><pivotField axis="axisCol"><items count="1"><item x="1"/></items></pivotField><pivotField dataField="1"/><pivotField axis="axisPage"/></pivotFields>
+  <colFields count="1"><field x="0"/></colFields><colItems count="1"><i><x v="0"/></i></colItems>
+  <pageFields count="1"><pageField fld="2"/></pageFields>
+  <dataFields count="1"><dataField name="Total" fld="1"/></dataFields>
+</pivotTableDefinition>]]>.Value)
+                Dim cache = pivot.AddNewPart(Of PivotTableCacheDefinitionPart)()
+                cache.PivotCacheDefinition = New PivotCacheDefinition(<![CDATA[<pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cacheSource type="worksheet"><worksheetSource ref="A1:C4" sheet="Input's data"/></cacheSource>
+  <cacheFields count="3"><cacheField name="Month"><fieldGroup base="0"><rangePr groupBy="months"/><groupItems count="14"><s v="Earlier"/><s v="Jan"/><s v="Feb"/><s v="Mar"/><s v="Apr"/><s v="May"/><s v="Jun"/><s v="Jul"/><s v="Aug"/><s v="Sep"/><s v="Oct"/><s v="Nov"/><s v="Dec"/><s v="Later"/></groupItems></fieldGroup></cacheField>
+  <cacheField name="Revenue"/><cacheField name="Region"/></cacheFields>
+</pivotCacheDefinition>]]>.Value)
+            End Using
+
+            Using workbook As New OpenXmlExcelDataOperations(stream.ToArray(), Options())
+                workbook.WriteCellFormula(SheetName, 0, 4, "GETPIVOTDATA(""Total"",B3,""Month"",1)", False)
+                workbook.WriteCellFormula(SheetName, 1, 4, "GETPIVOTDATA(""Total"",B4,""Month"",""Jan"")", False)
+                workbook.WriteCellFormula(SheetName, 2, 4, "GETPIVOTDATA(""Total"",B3,""Month"",13)", False)
+                workbook.WriteCellFormula(SheetName, 3, 4, "GETPIVOTDATA(""Total"",C7,""Month"",1)", False)
+                workbook.RecalculateAll()
+                Assert.That(ReadResult(workbook, "E1"), [Is].EqualTo(789.0))
+                Assert.That(ReadResult(workbook, "E2"), [Is].EqualTo(789.0))
+                Assert.That(ReadResult(workbook, "E3"), [Is].EqualTo("#REF!"))
+                Assert.That(ReadResult(workbook, "E4"), [Is].EqualTo("#REF!"))
+            End Using
+        End Using
+    End Sub
+
+    <Test>
     Public Sub RateConvergesFromTheDefaultGuessForALongLoan()
         Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options())
             workbook.WriteCellFormula(SheetName, 0, 0, "RATE(360,-1000,175000)", False)

@@ -61,6 +61,20 @@ Partial Public Class OpenXmlExcelOpsTest
     End Sub
 
     <Test>
+    Public Sub ExcelWorksheetErrors_ExposesUnavailableLinksAndLetsIfErrorHandleThem()
+        Using workbook = OpenOfflineCacheFixture(False, Nothing)
+            workbook.WriteCellFormula("Results", 0, 7, "IFERROR('[1]Input'!A1,99)", immediatelyCalculateCellValue:=False)
+            Dim uses = workbook.RecalculateAll(OpenXmlExternalReferenceMode.PreferOpenWorkbooks,
+                                               OpenXmlCalculationCompatibility.ExcelWorksheetErrors)
+            Assert.That(workbook.LookupCellValue(Of String)("Results", 0, 1, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo("#REF!"))
+            Assert.That(workbook.LookupCellValue(Of Double)("Results", 0, 7, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(99.0))
+            Assert.That(uses.Any(Function(item) item.Cell.EndsWith("!B1", StringComparison.Ordinal) AndAlso
+                item.Source = OpenXmlExternalFormulaCacheSource.UnavailableExternalReference AndAlso item.ExternalLinkIndex.GetValueOrDefault() = 1), [Is].True)
+            Assert.That(workbook.RecalculationRequired, [Is].True)
+        End Using
+    End Sub
+
+    <Test>
     Public Sub ExternalReferencePolicies_ChooseLiveOrSavedValuesAndReleaseAutoOpenedSources()
         Dim directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))
         System.IO.Directory.CreateDirectory(directory)

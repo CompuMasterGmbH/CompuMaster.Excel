@@ -45,6 +45,41 @@ Namespace ExcelOps
                 Return New FormulaArea(first.Sheet, start, finish, first.WorkbookIndex, first.SourceWorkbook)
             End Function
 
+            Friend Function EvaluateReferenceIntersection(left As FormulaExpression, right As FormulaExpression, formulaCell As ExcelCell) As Object
+                Dim firstValue = EvaluateExpression(left, formulaCell)
+                If TypeOf firstValue Is FormulaError Then Return firstValue
+                Dim lastValue = EvaluateExpression(right, formulaCell)
+                If TypeOf lastValue Is FormulaError Then Return lastValue
+                Dim first = TryCast(firstValue, FormulaArea)
+                Dim second = TryCast(lastValue, FormulaArea)
+                If first Is Nothing OrElse second Is Nothing Then Return New FormulaError("#VALUE!")
+                If Not String.Equals(first.Sheet, second.Sheet, StringComparison.OrdinalIgnoreCase) OrElse
+                    Not Nullable.Equals(first.WorkbookIndex, second.WorkbookIndex) OrElse first.SourceWorkbook IsNot second.SourceWorkbook Then
+                    Return New FormulaError("#NULL!")
+                End If
+                Dim top = Math.Max(first.FirstRow, second.FirstRow)
+                Dim leftColumn = Math.Max(first.FirstColumn, second.FirstColumn)
+                Dim bottom = Math.Min(first.LastRow, second.LastRow)
+                Dim rightColumn = Math.Min(first.LastColumn, second.LastColumn)
+                If top > bottom OrElse leftColumn > rightColumn Then Return New FormulaError("#NULL!")
+                Return SliceArea(first, top - first.FirstRow, leftColumn - first.FirstColumn,
+                                 bottom - first.FirstRow, rightColumn - first.FirstColumn)
+            End Function
+
+            Friend Function EvaluateThreeDimensionalReference(firstSheet As String, lastSheet As String, area As FormulaArea) As Object
+                Dim sheets = _owner.WorkbookSheets().Select(Function(sheet) sheet.Name.Value).ToArray()
+                Dim first = Array.FindIndex(sheets, Function(sheet) String.Equals(sheet, firstSheet, StringComparison.OrdinalIgnoreCase))
+                Dim last = Array.FindIndex(sheets, Function(sheet) String.Equals(sheet, lastSheet, StringComparison.OrdinalIgnoreCase))
+                If first < 0 OrElse last < 0 Then Return New FormulaError("#NAME?")
+                Dim start As New ExcelCell(Nothing, area.FirstRow, area.FirstColumn, ExcelCell.ValueTypes.All)
+                Dim finish As New ExcelCell(Nothing, area.LastRow, area.LastColumn, ExcelCell.ValueTypes.All)
+                Dim areas As New List(Of FormulaArea)
+                For index = Math.Min(first, last) To Math.Max(first, last)
+                    If _worksheets.ContainsKey(sheets(index)) Then areas.Add(New FormulaArea(sheets(index), start, finish, Nothing))
+                Next
+                Return New FormulaReferenceUnion(areas)
+            End Function
+
             Friend Function EvaluateReferenceUnion(expressions As IReadOnlyList(Of FormulaExpression), formulaCell As ExcelCell) As Object
                 Dim areas As New List(Of FormulaArea)
                 For Each expression In expressions
@@ -179,6 +214,12 @@ Namespace ExcelOps
 
             Private Shared Function BroadcastMatrices(matrices As FormulaMatrix(), calculate As Func(Of Object(), Object),
                                                      checkErrors As Boolean) As Object
+                Dim sparse = BroadcastSparseColumn(matrices,
+                    Function(operands)
+                        Dim failure = If(checkErrors, operands.OfType(Of FormulaError)().FirstOrDefault(), Nothing)
+                        Return If(failure, calculate(operands))
+                    End Function)
+                If sparse IsNot Nothing Then Return sparse
                 Dim rows = matrices.Max(Function(matrix) matrix.Rows)
                 Dim columns = matrices.Max(Function(matrix) matrix.Columns)
                 Dim results = AllocateMatrixValues(rows, columns)

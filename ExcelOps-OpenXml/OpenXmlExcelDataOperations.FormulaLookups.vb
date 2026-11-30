@@ -13,7 +13,17 @@
                 Dim table = AsMatrix(input)
                 Dim vertical = table.Rows >= table.Columns
                 Dim count = If(vertical, table.Rows, table.Columns)
-                Dim keys = Enumerable.Range(0, count).Select(Function(index) If(vertical, table.At(index, 0), table.At(0, index))).ToArray()
+                Dim sparsePositions As Integer() = Nothing
+                Dim keys As Object()
+                If table.StoredRows IsNot Nothing Then
+                    If table.BlankRowValue IsNot Nothing AndAlso Not TypeOf table.BlankRowValue Is FormulaError Then
+                        Throw New NotSupportedException("LOOKUP requires a bounded array for nonblank values at omitted positions.")
+                    End If
+                    sparsePositions = table.StoredRows.Keys.ToArray()
+                    keys = table.StoredRows.Values.ToArray()
+                Else
+                    keys = Enumerable.Range(0, count).Select(Function(index) If(vertical, table.At(index, 0), table.At(0, index))).ToArray()
+                End If
 
                 Dim selectValue As Func(Of Integer, Object)
                 If arguments.Count = 2 Then
@@ -33,6 +43,10 @@
                     End If
                 End If
 
+                If sparsePositions IsNot Nothing Then
+                    Dim pick = selectValue
+                    selectValue = Function(index) pick(sparsePositions(index))
+                End If
                 Dim positions = Enumerable.Range(0, keys.Length).Where(Function(index) keys(index) IsNot Nothing AndAlso
                     Not TypeOf keys(index) Is FormulaError).GroupBy(Function(index) keys(index).GetType()).
                     ToDictionary(Function(group) group.Key, Function(group) group.ToArray())
@@ -127,45 +141,64 @@
 
             Private Function EvaluateMatch(arguments As IReadOnlyList(Of FormulaExpression), formulaCell As ExcelCell) As Object
                 If arguments.Count < 2 OrElse arguments.Count > 3 Then Return New FormulaError("#VALUE!")
-                Dim needle = Scalar(EvaluateExpression(arguments(0), formulaCell))
+                Dim needle = EvaluateLiftableArgument(arguments(0), formulaCell)
                 If TypeOf needle Is FormulaError Then Return needle
                 Dim input = EvaluateExpression(arguments(1), formulaCell)
                 If TypeOf input Is FormulaError Then Return input
 
-                Dim mode = 1.0
+                Dim mode = 1
                 If arguments.Count = 3 Then
                     Dim optionValue = ReadIndex(arguments(2), formulaCell)
                     If TypeOf optionValue Is FormulaError Then Return optionValue
-                    mode = DirectCast(optionValue, Double)
+                    Dim optionNumber = DirectCast(optionValue, Double)
+                    If Math.Abs(optionNumber) > 1.0 Then Return New FormulaError("#N/A")
+                    mode = CInt(optionNumber)
                 End If
-                If Math.Abs(mode) > 1.0 Then Return New FormulaError("#N/A")
-                Dim matchMode = If(mode = 0, If(TypeOf needle Is String, 2, 0), -CInt(mode))
                 Dim area = TryCast(input, FormulaArea)
                 If area IsNot Nothing AndAlso area.FirstRow <> area.LastRow AndAlso area.FirstColumn <> area.LastColumn Then Return New FormulaError("#N/A")
-                Dim index As Integer
+                Dim keys As Object()
+                Dim positions As Integer() = Nothing
                 If area IsNot Nothing AndAlso Math.Max(area.LastRow - area.FirstRow + 1,
                                                        area.LastColumn - area.FirstColumn + 1) > MaxMaterializedReferenceCells Then
-                    index = MatchSparseVector(needle, area, matchMode, preferLastEqual:=mode <> 0)
+                    Dim vector = ReadSparseLookupVector(area)
+                    keys = vector.Values
+                    positions = vector.Positions
                 Else
-                    Dim keys = AsMatrix(input)
-                    If keys.Rows > 1 AndAlso keys.Columns > 1 Then Return New FormulaError("#N/A")
-                    index = FindLookupIndex(needle, keys.Values, matchMode, reverse:=False, preferLastEqual:=mode <> 0)
+                    Dim matrix = AsMatrix(input)
+                    If matrix.Rows > 1 AndAlso matrix.Columns > 1 Then Return New FormulaError("#N/A")
+                    keys = matrix.Values
                 End If
-                Return If(index < 0, CType(New FormulaError("#N/A"), Object), CDbl(index + 1))
+
+                If Not IsMultiValue(needle) Then Return MatchResult(Scalar(needle), keys, positions, mode)
+                Dim search = AsMatrix(needle)
+                Dim exactNumbers As New Dictionary(Of Double, Integer)
+                For index = 0 To keys.Length - 1
+                    If Not TypeOf keys(index) Is Double Then Continue For
+                    Dim key = DirectCast(keys(index), Double)
+                    If mode <> 0 OrElse Not exactNumbers.ContainsKey(key) Then exactNumbers(key) = index
+                Next
+                Return MapArrayValues(search, Function(value) MatchResult(value, keys, positions, mode, exactNumbers))
             End Function
 
-            Private Function MatchSparseVector(needle As Object, area As FormulaArea, mode As Integer, preferLastEqual As Boolean) As Integer
-                Dim vector = ReadSparseLookupVector(area)
-                Dim selected = FindLookupIndex(needle, vector.Values, mode, reverse:=False, preferLastEqual:=preferLastEqual)
-                Return If(selected < 0, -1, vector.Positions(selected))
+            Private Shared Function MatchResult(needle As Object, keys As Object(), positions As Integer(), mode As Integer,
+                                                Optional exactNumbers As Dictionary(Of Double, Integer) = Nothing) As Object
+                If TypeOf needle Is FormulaError Then Return needle
+                Dim index As Integer
+                If exactNumbers Is Nothing OrElse Not TypeOf needle Is Double OrElse
+                    Not exactNumbers.TryGetValue(DirectCast(needle, Double), index) Then
+                    Dim matchMode = If(mode = 0, If(TypeOf needle Is String, 2, 0), -mode)
+                    index = FindLookupIndex(needle, keys, matchMode, reverse:=False, preferLastEqual:=mode <> 0)
+                End If
+                If index < 0 Then Return New FormulaError("#N/A")
+                Return CDbl(If(positions Is Nothing, index, positions(index)) + 1)
             End Function
 
             Private _externalLookupVectors As Dictionary(Of (Link As Integer, Sheet As String, FirstRow As Integer,
                 FirstColumn As Integer, LastRow As Integer, LastColumn As Integer), (Values As Object(), Positions As Integer()))
             Private _externalLookupValueCount As Integer
 
-            Private Function ReadSparseLookupVector(area As FormulaArea) As (Values As Object(), Positions As Integer())
-                Dim reader = BindSparseRange(area)
+            Private Function ReadSparseLookupVector(area As FormulaArea, Optional allowMissingCachedKeys As Boolean = False) As (Values As Object(), Positions As Integer())
+                Dim reader = BindSparseRange(area, allowMissingCachedKeys)
                 If Not reader.UsesExternalCache Then Return ReadSparseLookupVector(area, reader)
                 If _externalLookupVectors Is Nothing Then
                     _externalLookupVectors = New Dictionary(Of (Integer, String, Integer, Integer, Integer, Integer),
@@ -183,10 +216,11 @@
                 Return vector
             End Function
 
-            Private Shared Function ReadSparseLookupVector(area As FormulaArea, reader As SparseRangeReader) As (Values As Object(), Positions As Integer())
+            Private Shared Function ReadSparseLookupVector(area As FormulaArea, reader As SparseRangeReader,
+                                                           Optional maximumPositions As Integer = Integer.MaxValue) As (Values As Object(), Positions As Integer())
                 Dim columns = area.LastColumn - area.FirstColumn + 1
                 Dim offsets As New HashSet(Of Long)
-                reader.AddStoredPositions(offsets, columns)
+                reader.AddStoredPositions(offsets, columns, maximumPositions)
                 Dim sorted = offsets.OrderBy(Function(offset) offset).ToArray()
                 Dim values = sorted.Select(Function(offset) reader.Read(CInt(offset \ columns), CInt(offset Mod columns))).ToArray()
                 Return (values, sorted.Select(Function(offset) CInt(offset)).ToArray())
@@ -222,15 +256,18 @@
                     Dim keyArea = SliceArea(area, 0, 0, If(horizontal, 0, rowCount - 1), If(horizontal, columnCount - 1, 0))
                     Dim keyCount = If(horizontal, columnCount, rowCount)
                     Dim sparseKeys = keyCount > MaxMaterializedReferenceCells
+                    Dim allowMissingCachedKeys = _run.ExternalScope IsNot Nothing AndAlso
+                        If(_run.OfflineCache?.Compatibility.HasFlag(OpenXmlCalculationCompatibility.ExcelWorksheetErrors), False)
                     If Not sparseKeys AndAlso keyArea.WorkbookIndex.HasValue AndAlso
                         _run.ExternalScope IsNot Nothing AndAlso _run.OfflineCache IsNot Nothing AndAlso
                         ResolveReference(keyArea, allowOffline:=True) Is Nothing Then
                         Dim cache = GetOfflineLinkSheet(keyArea)
                         Dim wholeRow = horizontal AndAlso columnCount = OpenXmlExcelDataOperations.ColumnCount
-                        sparseKeys = cache.AllowsOmittedCells AndAlso (wholeRow OrElse keyCount > cache.Cells.Count)
+                        sparseKeys = (cache.AllowsOmittedCells OrElse allowMissingCachedKeys) AndAlso
+                            (wholeRow OrElse keyCount > cache.Cells.Count)
                     End If
                     If sparseKeys Then
-                        Dim vector = ReadSparseLookupVector(keyArea)
+                        Dim vector = ReadSparseLookupVector(keyArea, allowMissingCachedKeys)
                         keys = vector.Values
                         keyPositions = vector.Positions
                     Else
@@ -304,22 +341,30 @@
                 Dim valueInput = EvaluateExpression(arguments(2), formulaCell)
                 If TypeOf keyInput Is FormulaError Then Return keyInput
                 If TypeOf valueInput Is FormulaError Then Return valueInput
-                Dim keys = AsMatrix(keyInput)
-                If keys.Rows > 1 AndAlso keys.Columns > 1 Then Return New FormulaError("#VALUE!")
-
+                Dim keyArea = TryCast(keyInput, FormulaArea)
                 Dim area = TryCast(valueInput, FormulaArea)
+                Dim keyRows = If(keyArea Is Nothing, 0, keyArea.LastRow - keyArea.FirstRow + 1)
+                Dim keyColumns = If(keyArea Is Nothing, 0, keyArea.LastColumn - keyArea.FirstColumn + 1)
+                Dim sparseKeys = Math.Max(keyRows, keyColumns) > MaxMaterializedReferenceCells
+                If keyRows > 1 AndAlso keyColumns > 1 Then Return New FormulaError("#VALUE!")
+                Dim keys = If(sparseKeys, Nothing, AsMatrix(keyInput))
+                If Not sparseKeys Then
+                    keyRows = keys.Rows
+                    keyColumns = keys.Columns
+                    If keyRows > 1 AndAlso keyColumns > 1 Then Return New FormulaError("#VALUE!")
+                End If
                 Dim matrix = If(area Is Nothing, AsMatrix(valueInput), Nothing)
                 Dim rows = If(area Is Nothing, matrix.Rows, area.LastRow - area.FirstRow + 1)
                 Dim columns = If(area Is Nothing, matrix.Columns, area.LastColumn - area.FirstColumn + 1)
-                Dim byRow = keys.Columns = 1 AndAlso rows = keys.Rows
-                If Not byRow AndAlso (keys.Rows <> 1 OrElse columns <> keys.Columns) Then Return New FormulaError("#VALUE!")
+                Dim byRow = keyColumns = 1 AndAlso rows = keyRows
+                If Not byRow AndAlso (keyRows <> 1 OrElse columns <> keyColumns) Then Return New FormulaError("#VALUE!")
 
                 Dim mode As Integer, search As Integer
                 Dim modeError = ReadModernLookupModes(arguments, 4, formulaCell, mode, search)
                 If modeError IsNot Nothing Then Return modeError
                 Dim fallback As New Lazy(Of Object)(
                     Function() If(If(arguments.Count >= 4, EvaluateExpression(arguments(3), formulaCell), Nothing), New FormulaError("#N/A")))
-                Return EvaluateLookupNeedles(needle, keys, mode, search,
+                Dim selectValue As Func(Of Integer, Object) =
                     Function(index)
                         If index < 0 Then Return fallback.Value
                         Dim firstRow = If(byRow, index, 0)
@@ -328,7 +373,25 @@
                         Dim lastColumn = If(byRow, columns - 1, index)
                         If area IsNot Nothing Then Return SliceArea(area, firstRow, firstColumn, lastRow, lastColumn)
                         Return SliceMatrix(matrix, firstRow, firstColumn, lastRow, lastColumn)
-                    End Function)
+                    End Function
+                If Not sparseKeys Then Return EvaluateLookupNeedles(needle, keys, mode, search, selectValue)
+
+                If IsMultiValue(needle) OrElse Math.Abs(search) = 2 Then
+                    Throw New NotSupportedException("XLOOKUP with array search values or binary search requires a bounded lookup vector.")
+                End If
+                Dim query = Scalar(needle)
+                Dim vector = ReadSparseLookupVector(keyArea)
+                If query Is Nothing Then
+                    Dim expected = If(search > 0, 0, Math.Max(keyRows, keyColumns) - 1)
+                    For offset = 0 To vector.Values.Length - 1
+                        Dim slot = If(search > 0, offset, vector.Values.Length - 1 - offset)
+                        If vector.Positions(slot) <> expected OrElse vector.Values(slot) Is Nothing Then Return selectValue(expected)
+                        expected += search
+                    Next
+                    Return selectValue(If(expected < 0 OrElse expected >= Math.Max(keyRows, keyColumns), -1, expected))
+                End If
+                Return SelectLookupValue(query, vector.Values, mode, search,
+                    Function(index) selectValue(If(index < 0, -1, vector.Positions(index))), Nothing)
             End Function
 
             Private Function ReadModernLookupModes(arguments As IReadOnlyList(Of FormulaExpression), firstOption As Integer,

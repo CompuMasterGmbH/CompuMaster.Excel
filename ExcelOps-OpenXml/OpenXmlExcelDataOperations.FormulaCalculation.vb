@@ -126,10 +126,21 @@ Namespace ExcelOps
 
             Friend ReadOnly Location As FormulaLocation
             Friend ReadOnly Formula As String
+            Friend ReadOnly Path As New List(Of FormulaLocation)
 
             Friend Sub New(location As FormulaLocation, formula As String)
                 Me.Location = location
                 Me.Formula = formula
+            End Sub
+        End Class
+
+        Private NotInheritable Class PreserveCircularFormulas
+            Inherits Exception
+
+            Friend ReadOnly First As Cell
+
+            Friend Sub New(first As Cell)
+                Me.First = first
             End Sub
         End Class
 
@@ -245,14 +256,37 @@ Namespace ExcelOps
             Private Function ReadAfterDeferredPrecedent(root As FormulaLocation, deferred As DeferredFormulaPrecedent) As Object
                 Dim pending As New Stack(Of FormulaLocation)
                 Dim scheduled As New HashSet(Of FormulaLocation)
+                Dim paths As New Dictionary(Of FormulaLocation, List(Of FormulaLocation))
                 pending.Push(root)
                 scheduled.Add(root)
                 While pending.Count > 0
                     If deferred IsNot Nothing Then
                         If Not scheduled.Add(deferred.Location) Then
                             Dim address As New ExcelCell(deferred.Location.Sheet, deferred.Location.Row, deferred.Location.Column, ExcelCell.ValueTypes.All)
-                            Throw New CircularReferenceException(address, deferred.Formula)
+                            If Not PreserveNonIterativeCircularResults Then Throw New CircularReferenceException(address, deferred.Formula)
+                            Dim cycle As New HashSet(Of FormulaLocation)(deferred.Path) From {deferred.Location}
+                            Do
+                                Dim member = pending.Pop()
+                                scheduled.Remove(member)
+                                If member.Equals(deferred.Location) Then
+                                    paths.Remove(member)
+                                    Exit Do
+                                End If
+                                cycle.UnionWith(paths(member))
+                                paths.Remove(member)
+                            Loop
+                            Dim preserved As Object = Nothing
+                            For Each member In cycle
+                                Dim source = ForWorkbook(member.Workbook)
+                                Dim sheet = source._worksheets(member.Sheet)
+                                Dim value = source.PreserveCircularFormula(sheet, member, sheet.Cells((member.Row, member.Column)))
+                                If member.Equals(root) Then preserved = value
+                            Next
+                            If pending.Count = 0 Then Return preserved
+                            deferred = Nothing
+                            Continue While
                         End If
+                        If PreserveNonIterativeCircularResults Then paths.Add(deferred.Location, deferred.Path)
                         pending.Push(deferred.Location)
                         deferred = Nothing
                     End If
@@ -263,6 +297,7 @@ Namespace ExcelOps
                                                                                  trackRead:=False, calculateIterationMember:=False)
                         pending.Pop()
                         scheduled.Remove(location)
+                        paths.Remove(location)
                         If pending.Count = 0 Then Return result
                     Catch nextPrecedent As DeferredFormulaPrecedent
                         deferred = nextPrecedent
@@ -358,7 +393,9 @@ Namespace ExcelOps
                     Dim result As Object
                     If spill IsNot Nothing Then
                         result = StageSpill(worksheet, spill, value)
-                    ElseIf singleCellArray Then
+                    ElseIf singleCellArray OrElse
+                        (TypeOf value Is FormulaMatrix AndAlso
+                         If(_run.OfflineCache?.Compatibility.HasFlag(OpenXmlCalculationCompatibility.ExcelWorksheetErrors), False)) Then
                         result = If(FirstArrayResult(value), 0.0)
                     Else
                         ' Ordinary stored formulas use implicit intersection for a reference result.
@@ -366,6 +403,18 @@ Namespace ExcelOps
                         result = If(Scalar(value), 0.0)
                     End If
                     If spill Is Nothing Then result = ApplyDisplayedPrecision(result, worksheet, cell, columnIndex)
+                    _results.Add(cell, (worksheet.Part, location, result))
+                    If _run.TrackDependencies Then _run.Dependencies(location) = _run.Frames.Peek()
+                    Return result
+                Catch deferred As DeferredFormulaPrecedent
+                    If PreserveNonIterativeCircularResults Then deferred.Path.Add(location)
+                    Throw
+                Catch ex As PreserveCircularFormulas
+                    Dim preserved = PreserveCircularFormula(worksheet, location, cell)
+                    If ex.First IsNot cell Then Throw
+                    Return preserved
+                Catch ex As UnavailableExternalWorkbookException When CanUseExternalReferenceError(ex)
+                    Dim result = ExternalReferenceError(ex)
                     _results.Add(cell, (worksheet.Part, location, result))
                     If _run.TrackDependencies Then _run.Dependencies(location) = _run.Frames.Peek()
                     Return result
@@ -415,6 +464,8 @@ Namespace ExcelOps
                 _run.ExpressionDepth += 1
                 Try
                     Return expression(Me, formulaCell)
+                Catch ex As UnavailableExternalWorkbookException When CanUseExternalReferenceError(ex)
+                    Return ExternalReferenceError(ex)
                 Finally
                     _run.ExpressionDepth -= 1
                 End Try
@@ -515,8 +566,9 @@ Namespace ExcelOps
                 If TypeOf value Is FormulaReferenceUnion Then Return New FormulaError("#VALUE!")
                 Dim matrix = TryCast(value, FormulaMatrix)
                 If matrix IsNot Nothing Then
-                    If matrix.Values.Length <> 1 Then Throw New NotSupportedException("A multi-cell array result requires spill calculation.")
-                    Return If(TypeOf matrix.Values(0) Is FormulaArea, CObj(New FormulaError("#VALUE!")), matrix.Values(0))
+                    If matrix.Rows <> 1 OrElse matrix.Columns <> 1 Then Throw New NotSupportedException("A multi-cell array result requires spill calculation.")
+                    Dim first = matrix.At(0, 0)
+                    Return If(TypeOf first Is FormulaArea, CObj(New FormulaError("#VALUE!")), first)
                 End If
                 Dim area = TryCast(value, FormulaArea)
                 If area Is Nothing Then Return value
@@ -534,6 +586,17 @@ Namespace ExcelOps
                     Optional includeCell As Func(Of WorksheetSnapshot, Integer, Integer, Boolean) = Nothing) As IEnumerable(Of Object)
                 Dim source = ResolveReference(area, allowOffline:=includeCell Is Nothing)
                 If source Is Nothing Then
+                    Dim size = CLng(area.LastRow - area.FirstRow + 1) * (area.LastColumn - area.FirstColumn + 1)
+                    If size > MaxMaterializedReferenceCells AndAlso _run.ExternalScope IsNot Nothing Then
+                        Dim reader = BindSparseRange(area)
+                        Dim positions As New HashSet(Of Long)
+                        Dim columns = area.LastColumn - area.FirstColumn + 1
+                        reader.AddStoredPositions(positions, columns)
+                        For Each offset In positions.OrderBy(Function(position) position)
+                            Yield reader.Read(CInt(offset \ columns), CInt(offset Mod columns))
+                        Next
+                        Return
+                    End If
                     ValidateOfflineLinkRange(area)
                     For row = area.FirstRow To area.LastRow
                         For column = area.FirstColumn To area.LastColumn

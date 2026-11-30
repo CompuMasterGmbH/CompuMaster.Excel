@@ -12,9 +12,15 @@
         ExternalLinkBlank = 3
         ''' <summary>Uses the stored cells and implicit blanks of an external range without enumerating all positions.</summary>
         ExternalLinkRange = 4
+        ''' <summary>Retains the saved result of a non-iterative circular formula.</summary>
+        CircularFormulaResult = 5
+        ''' <summary>Uses empty text for a non-iterative circular formula without a saved result.</summary>
+        CircularFormulaWithoutResult = 6
+        ''' <summary>Produces a worksheet reference error for an unavailable external value.</summary>
+        UnavailableExternalReference = 7
     End Enum
 
-    ''' <summary>Describes a formula result affected by cached external data during recalculation.</summary>
+    ''' <summary>Describes a formula result affected by cached data or an explicitly enabled Excel fallback during recalculation.</summary>
     Public NotInheritable Class OpenXmlExternalFormulaCacheUse
         Friend Sub New(workbook As String, cell As String, source As OpenXmlExternalFormulaCacheSource,
                        sourceWorkbook As String, sourceCell As String, externalLinkIndex As Integer?)
