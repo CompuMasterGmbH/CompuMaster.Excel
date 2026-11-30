@@ -10,10 +10,12 @@
     <Authors>CompuMaster GmbH</Authors>
     <Description>Optional Skia raster encoder for CompuMaster Excel chart exports.</Description>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <SkiaSharpVersion>4.151.1</SkiaSharpVersion>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\ExcelOps\ExcelOps.vbproj" />
     <PackageReference Include="Svg.Skia" Version="5.2.4" />
-    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="4.152.0" />
+    <PackageReference Include="SkiaSharp" Version="$(SkiaSharpVersion)" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="$(SkiaSharpVersion)" />
   </ItemGroup>
 </Project>
