@@ -80,6 +80,10 @@ Namespace ExcelOps
 
             Private Function AggregateCriteria(name As String, ranges As List(Of (Area As FormulaArea, Matches As Predicate(Of Object))),
                                                amounts As FormulaArea) As Object
+                If _run.ExternalScope?.Mode = OpenXmlExternalReferenceMode.PreferOpenWorkbooks AndAlso
+                    (IsClosedExternalCriteriaRange(amounts) OrElse ranges.Any(Function(item) IsClosedExternalCriteriaRange(item.Area))) Then
+                    Return New FormulaError("#VALUE!")
+                End If
                 Dim firstArea = ranges(0).Area
                 Dim countOnly = amounts Is Nothing
                 Dim columns = firstArea.LastColumn - firstArea.FirstColumn + 1
@@ -120,6 +124,10 @@ Namespace ExcelOps
                     Return FiniteNumber(result / count)
                 End If
                 Return If(count = 0, 0.0, FiniteNumber(result))
+            End Function
+
+            Private Function IsClosedExternalCriteriaRange(area As FormulaArea) As Boolean
+                Return area IsNot Nothing AndAlso area.WorkbookIndex.HasValue AndAlso ResolveReference(area, allowOffline:=True) Is Nothing
             End Function
 
             Private Iterator Function DenseCriteriaMatches(ranges As List(Of (Area As FormulaArea, Matches As Predicate(Of Object))),

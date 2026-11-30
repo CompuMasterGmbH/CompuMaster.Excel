@@ -97,6 +97,9 @@ Partial Public Class OpenXmlExcelOpsTest
                     uses = consumer.RecalculateCell("Results", 0, 2, OpenXmlExternalReferenceMode.PreferOpenWorkbooks)
                     Assert.That(uses, [Is].Empty)
                     Assert.That(consumer.LookupCellValue(Of Double)("Results", 0, 2, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(51.0))
+                    consumer.WriteCellFormula("Results", 0, 7, "COUNTIF('[1]Input'!A1:B1,"">0"")", immediatelyCalculateCellValue:=False)
+                    consumer.RecalculateCell("Results", 0, 7, OpenXmlExternalReferenceMode.PreferOpenWorkbooks)
+                    Assert.That(consumer.LookupCellValue(Of Double)("Results", 0, 7, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(2.0))
                     consumer.RecalculateAll(OpenXmlExternalReferenceMode.OpenLinkedWorkbooks)
                     Assert.That(live.IsClosed, [Is].False)
                 End Using
@@ -142,13 +145,34 @@ Partial Public Class OpenXmlExcelOpsTest
             workbook.WriteCellFormula("Results", 1, 7, "COUNTIF('[1]Input'!A:A,"""")", immediatelyCalculateCellValue:=False)
             workbook.WriteCellFormula("Results", 0, 8, "HLOOKUP(13,'[1]Input'!1:2,1,FALSE)", immediatelyCalculateCellValue:=False)
             workbook.WriteCellFormula("Results", 1, 8, "HLOOKUP(32,'[1]Input'!1:2,1,FALSE)", immediatelyCalculateCellValue:=False)
-            Dim uses = workbook.RecalculateAll(OpenXmlExternalReferenceMode.PreferOpenWorkbooks)
+            Dim uses = workbook.RecalculateAll(OpenXmlExternalReferenceMode.UseCachedLinkValues)
             Assert.That(workbook.LookupCellValue(Of Double)("Results", 0, 7, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(13.0))
             Assert.That(workbook.LookupCellValue(Of Double)("Results", 1, 7, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(1048575.0))
             Assert.That(workbook.LookupCellValue(Of Double)("Results", 0, 8, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(13.0))
             Assert.That(workbook.LookupCellValue(Of Double)("Results", 1, 8, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(32.0))
             Assert.That(uses.Select(Function(item) item.Source), Does.Contain(OpenXmlExternalFormulaCacheSource.ExternalLinkRange))
             Assert.That(uses.Where(Function(item) item.Cell.EndsWith("!I1", StringComparison.Ordinal)).Count(), [Is].EqualTo(2))
+        End Using
+    End Sub
+
+    <TestCase("COUNTIF('[1]Input'!A1:B1,"">0"")", 2.0)>
+    <TestCase("COUNTIFS('[1]Input'!A1:B1,"">0"")", 2.0)>
+    <TestCase("SUMIF('[1]Input'!A1:B1,"">0"")", 45.0)>
+    <TestCase("SUMIFS('[1]Input'!A1:B1,'[1]Input'!A1:B1,"">0"")", 45.0)>
+    <TestCase("AVERAGEIF('[1]Input'!A1:B1,"">0"")", 22.5)>
+    <TestCase("AVERAGEIFS('[1]Input'!A1:B1,'[1]Input'!A1:B1,"">0"")", 22.5)>
+    <TestCase("MINIFS('[1]Input'!A1:B1,'[1]Input'!A1:B1,"">0"")", 13.0)>
+    <TestCase("MAXIFS('[1]Input'!A1:B1,'[1]Input'!A1:B1,"">0"")", 32.0)>
+    Public Sub ExternalReferencePolicies_MatchExcelClosedBookCriteriaErrorsOrCalculateFromTheCache(
+        formula As String, expectedFromCache As Double)
+        Using workbook = OpenOfflineCacheFixture(True, Nothing)
+            workbook.WriteCellFormula("Results", 0, 7, formula, immediatelyCalculateCellValue:=False)
+            workbook.RecalculateCell("Results", 0, 7, OpenXmlExternalReferenceMode.PreferOpenWorkbooks, throwExceptionOnCalculationError:=False)
+            Assert.That(workbook.LookupCellValue(Of String)("Results", 0, 7, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo("#VALUE!"))
+
+            Dim uses = workbook.RecalculateCell("Results", 0, 7, OpenXmlExternalReferenceMode.UseCachedLinkValues)
+            Assert.That(uses.Select(Function(item) item.Source), Does.Contain(OpenXmlExternalFormulaCacheSource.ExternalLink))
+            Assert.That(workbook.LookupCellValue(Of Double)("Results", 0, 7, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(expectedFromCache))
         End Using
     End Sub
 
