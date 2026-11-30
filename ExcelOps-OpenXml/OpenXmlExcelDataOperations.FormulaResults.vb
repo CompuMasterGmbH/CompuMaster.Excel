@@ -6,9 +6,11 @@ Namespace ExcelOps
     Partial Public Class OpenXmlExcelDataOperations
 
         ''' <summary>Removes stored formula results from every worksheet in the open workbook.</summary>
-        ''' <remarks>Formulas are preserved. The workbook requests recalculation when opened in Excel.</remarks>
+        ''' <remarks>Formulas are preserved. Subsequent saves also clear linked chart caches and chart preview images.
+        ''' The workbook requests recalculation when opened in Excel.</remarks>
         Public Sub ResetCellValueFromFormulaCellInWholeWorkbook()
             Using LockWorkbookOperation()
+                _discardSavedChartCaches = True
                     For Each part In WorkbookPart.WorksheetParts
                         ClearWorksheetFormulaResults(part)
                     Next
