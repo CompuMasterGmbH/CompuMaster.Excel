@@ -55,7 +55,15 @@ Namespace ExcelOps
                 If Not _worksheets.TryGetValue(reference.Sheet, worksheet) Then Return New FormulaError("#REF!")
                 Dim coordinates = (reference.FirstRow, reference.FirstColumn)
                 Dim spill As SpillArea = Nothing
-                If Not worksheet.SpillAnchors.TryGetValue(coordinates, spill) OrElse spill.FixedSize Then Return New FormulaError("#REF!")
+                If Not worksheet.SpillAnchors.TryGetValue(coordinates, spill) Then
+                    Dim cell As Cell = Nothing
+                    worksheet.Cells.TryGetValue(coordinates, cell)
+                    Dim definition = cell?.CellFormula
+                    Dim kind = If(definition?.FormulaType?.Value, CellFormulaValues.Normal)
+                    If definition IsNot Nothing AndAlso (kind = CellFormulaValues.Normal OrElse kind = CellFormulaValues.Shared) Then Return reference
+                    Return New FormulaError("#REF!")
+                End If
+                If spill.FixedSize Then Return New FormulaError("#REF!")
                 Dim anchorValue = ReadCell(worksheet.Name, coordinates.FirstRow, coordinates.FirstColumn)
                 If TypeOf anchorValue Is FormulaError Then Return anchorValue
                 Dim matrix As FormulaMatrix = Nothing

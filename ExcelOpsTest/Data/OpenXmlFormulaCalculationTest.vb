@@ -196,8 +196,9 @@ Public Class OpenXmlFormulaCalculationTest
         End Using
     End Sub
 
-    <Test>
-    Public Sub ReadsPivotValuesByMonthNumberAndByReportFilterArea()
+    <TestCase(True)>
+    <TestCase(False)>
+    Public Sub ReadsPivotValuesByMonthNumberAndByReportFilterArea(hasAmount As Boolean)
         Using stream As New MemoryStream()
             Dim bytes = CreateWorkbook()
             stream.Write(bytes, 0, bytes.Length)
@@ -206,8 +207,10 @@ Public Class OpenXmlFormulaCalculationTest
                 Dim book = document.WorkbookPart
                 Dim sheet = book.Workbook.Sheets.Elements(Of Sheet)().First()
                 Dim grid = DirectCast(book.GetPartById(sheet.Id.Value), WorksheetPart)
-                grid.Worksheet.GetFirstChild(Of SheetData)().Append(New Row(
-                    New Cell With {.CellReference = "C6", .CellValue = New CellValue("789")}) With {.RowIndex = 6UI})
+                If hasAmount Then
+                    grid.Worksheet.GetFirstChild(Of SheetData)().Append(New Row(
+                        New Cell With {.CellReference = "C6", .CellValue = New CellValue("789")}) With {.RowIndex = 6UI})
+                End If
                 Dim pivot = grid.AddNewPart(Of PivotTablePart)()
                 pivot.PivotTableDefinition = New PivotTableDefinition(<![CDATA[<pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" name="SeasonalPivot" cacheId="1" dataCaption="Values">
   <location ref="B4:C6" firstHeaderRow="1" firstDataRow="2" firstDataCol="1" rowPageCount="1" colPageCount="1"/>
@@ -229,10 +232,270 @@ Public Class OpenXmlFormulaCalculationTest
                 workbook.WriteCellFormula(SheetName, 2, 4, "GETPIVOTDATA(""Total"",B3,""Month"",13)", False)
                 workbook.WriteCellFormula(SheetName, 3, 4, "GETPIVOTDATA(""Total"",C7,""Month"",1)", False)
                 workbook.RecalculateAll()
-                Assert.That(ReadResult(workbook, "E1"), [Is].EqualTo(789.0))
-                Assert.That(ReadResult(workbook, "E2"), [Is].EqualTo(789.0))
+                Dim expected = If(hasAmount, 789.0, 0.0)
+                Assert.That(ReadResult(workbook, "E1"), [Is].EqualTo(expected))
+                Assert.That(ReadResult(workbook, "E2"), [Is].EqualTo(expected))
                 Assert.That(ReadResult(workbook, "E3"), [Is].EqualTo("#REF!"))
                 Assert.That(ReadResult(workbook, "E4"), [Is].EqualTo("#REF!"))
+            End Using
+        End Using
+    End Sub
+
+    <TestCase("SUM(A1,#REF!,A2)", "#REF!")>
+    <TestCase("SUM(A1:A2,1/0,NA())", "#DIV/0!")>
+    <TestCase("SUM(A1,A2)", "#N/A")>
+    <TestCase("SUM(A1,NA(),#REF!)", "#N/A")>
+    <TestCase("AVERAGE(A1,#REF!)", "#REF!")>
+    <TestCase("MIN(A1,#REF!)", "#REF!")>
+    <TestCase("PRODUCT(A1,#REF!)", "#REF!")>
+    Public Sub AggregatesPreferDirectArgumentErrorsOverErrorsInReferencedCells(formula As String, expected As String)
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options())
+            workbook.WriteCellFormula(SheetName, 0, 0, "NA()", False)
+            workbook.WriteCellFormula(SheetName, 1, 0, "1/0", False)
+            workbook.WriteCellFormula(SheetName, 0, 1, formula, False)
+            workbook.RecalculateAll()
+            Assert.That(ReadResult(workbook, "B1"), [Is].EqualTo(expected))
+        End Using
+    End Sub
+
+    <TestCase(">3,0%", 3.0)>
+    <TestCase(">3.0%", 0.0)>
+    <TestCase(">=1%", 4.0)>
+    Public Sub CriteriaUseLocalizedPercentageText(criteria As String, expected As Double)
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options(), formulaEvaluationCulture:=CultureInfo.GetCultureInfo("de-DE"))
+            Dim data = {0.01, 0.031, 0.04, 0.1}
+            For row = 0 To data.Length - 1
+                workbook.WriteCellValue(SheetName, row, 1, data(row))
+            Next
+            workbook.WriteCellFormula(SheetName, 0, 2, "COUNTIF(B1:B4,""" & criteria & """)", False)
+            workbook.RecalculateAll()
+            Assert.That(ReadResult(workbook, "C1"), [Is].EqualTo(expected))
+        End Using
+    End Sub
+
+    <TestCase("aaa", "Sa")>
+    <TestCase("aaaa", "Samstag")>
+    <TestCase("aaaaa", "Samstag")>
+    <TestCase("ÅÅÅÅ-MM-DD", "Samstag-11-DD")>
+    <TestCase("ååå", "Sa")>
+    <TestCase("ÅÅ", "ÅÅ")>
+    <TestCase("M/D/YY", "11/D/YY")>
+    <TestCase("MM/TT/JJJJ", "11/28/2026")>
+    <TestCase("mmmm, yyyy", "00, yyyy")>
+    <TestCase("mmmm, jjjj", "00, 2026")>
+    Public Sub TextUsesLocalizedDateTokensAndPreservesSeparators(mask As String, expected As String)
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options(), formulaEvaluationCulture:=CultureInfo.GetCultureInfo("de-DE"))
+            workbook.WriteCellFormula(SheetName, 0, 0, "TEXT(DATE(2026,11,28),""" & mask & """)", False)
+            workbook.RecalculateAll()
+            Assert.That(ReadResult(workbook, "A1"), [Is].EqualTo(expected))
+        End Using
+    End Sub
+
+    <TestCase("B1:B2", "=@B1:B2")>
+    <TestCase("B1:B2+B1:B2", "=@B1:B2+@B1:B2")>
+    <TestCase("-B1:B2", "=-@B1:B2")>
+    <TestCase("_xlfn.SINGLE((B1:B2))", "=@(B1:B2)")>
+    <TestCase("_xlfn.SINGLE(1+2)", "=@(1+2)")>
+    <TestCase("_xlfn.SINGLE(INDEX(B1:B2,0))", "=@INDEX(B1:B2;0)")>
+    Public Sub FormulaTextDisplaysImplicitIntersectionAsExcelDoes(formula As String, expected As String)
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options(), formulaEvaluationCulture:=CultureInfo.GetCultureInfo("de-DE"))
+            workbook.WriteCellValue(SheetName, 0, 1, 10)
+            workbook.WriteCellValue(SheetName, 1, 1, 20)
+            workbook.WriteCellFormula(SheetName, 0, 0, formula, False)
+            workbook.WriteCellFormula(SheetName, 0, 2, "FORMULATEXT(A1)", False)
+            workbook.RecalculateAll()
+            Assert.That(ReadResult(workbook, "C1"), [Is].EqualTo(expected))
+        End Using
+    End Sub
+
+    <TestCase("FORECAST.ETS", "FORECAST.ETS(4,{1,2,3},{1,2,3})")>
+    <TestCase("FORECAST.ETS.CONFINT", "FORECAST.ETS.CONFINT(4,{1,2,3},{1,2,3})")>
+    <TestCase("FORECAST.ETS.SEASONALITY", "FORECAST.ETS.SEASONALITY({1,2,3},{1,2,3})")>
+    <TestCase("FORECAST.ETS.STAT", "FORECAST.ETS.STAT({1,2,3},{1,2,3},1)")>
+    Public Sub DeferredEtsFunctionsRaiseEvenWhenUnknownNamesUseWorksheetErrors(name As String, formula As String)
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options())
+            workbook.WriteCellFormula(SheetName, 0, 0, formula, False)
+            Dim failure = Assert.Throws(Of FormulaComplexityNotSupportedException)(
+                Sub() workbook.RecalculateAll(OpenXmlExternalReferenceMode.PreferOpenWorkbooks, OpenXmlCalculationCompatibility.ExcelWorksheetErrors))
+            Assert.That(failure.Message, Does.Contain("The function " & name & " is not yet implemented"))
+        End Using
+    End Sub
+
+    <TestCase("FIXED(1234.56,,TRUE)", "1234,56")>
+    <TestCase("FIXED(1234.56,,FALSE)", "1.234,56")>
+    <TestCase("FIXED(1234.56,B1,TRUE)", "1235")>
+    <TestCase("FIXED(1234.56,,)", "1.234,56")>
+    <TestCase("TEXT(45658.234,""d, yyyy"")", "d45658, yyyy")>
+    <TestCase("TEXT(-42.6,""d, yyyy"")", "-d43, yyyy")>
+    <TestCase("TEXT(0.234,""d, yyyy"")", "d, yyyy")>
+    <TestCase("TEXT(2.5,""d,y"")", "d3,y")>
+    <TestCase("AND(""WAHR"")", True)>
+    <TestCase("AND(""FALSCH"",TRUE)", False)>
+    <TestCase("AND(""TRUE"")", "#VALUE!")>
+    <TestCase("AND(""x"",1)", True)>
+    <TestCase("AND(""x"")", "#VALUE!")>
+    <TestCase("AND(""x"",NA())", "#N/A")>
+    <TestCase("OR(""WAHR"",FALSE)", True)>
+    <TestCase("OR(""TRUE"",FALSE)", False)>
+    Public Sub FormulasUseLocalizedTextAndOmittedArgumentsLikeExcel(formula As String, expected As Object)
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options(), formulaEvaluationCulture:=CultureInfo.GetCultureInfo("de-DE"))
+            workbook.WriteCellFormula(SheetName, 0, 0, formula, False)
+            workbook.RecalculateAll()
+            Assert.That(ReadResult(workbook, "A1"), [Is].EqualTo(expected))
+        End Using
+    End Sub
+
+    <TestCase("B1/B2", "#VALUE!")>
+    <TestCase("B2/B1", "#N/A")>
+    <TestCase("B1&B2", "#N/A")>
+    Public Sub ArithmeticCoercionReportsErrorsInOperandOrder(formula As String, expected As String)
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options())
+            workbook.WriteCellFormula(SheetName, 0, 1, """""", False)
+            workbook.WriteCellFormula(SheetName, 1, 1, "NA()", False)
+            workbook.WriteCellFormula(SheetName, 0, 0, formula, False)
+            workbook.RecalculateAll()
+            Assert.That(ReadResult(workbook, "A1"), [Is].EqualTo(expected))
+        End Using
+    End Sub
+
+    <TestCase("ROUND(-0.04,0)&"":0""", "0:0")>
+    <TestCase("CONCATENATE(ROUND(-0.04,0),"":0"")", "0:0")>
+    <TestCase("VALUETOTEXT(-1*0)", "0")>
+    Public Sub NumericZeroHasNoSignWhenConvertedToWorksheetText(formula As String, expected As String)
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options())
+            workbook.WriteCellFormula(SheetName, 0, 0, formula, False)
+            workbook.RecalculateAll()
+            Assert.That(ReadResult(workbook, "A1"), [Is].EqualTo(expected))
+        End Using
+    End Sub
+
+    <TestCase("AVERAGE(2,4,)", 2.0)>
+    <TestCase("AVERAGE(2,4,B1)", 3.0)>
+    <TestCase("MIN(2,4,)", 0.0)>
+    <TestCase("MAX(-2,-4,)", 0.0)>
+    <TestCase("PRODUCT(2,4,)", 8.0)>
+    <TestCase("SUM(""x"",#REF!)", "#VALUE!")>
+    Public Sub AggregatesDistinguishOmittedArgumentsFromBlankReferences(formula As String, expected As Object)
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options())
+            workbook.WriteCellFormula(SheetName, 0, 0, formula, False)
+            workbook.RecalculateAll()
+            Assert.That(ReadResult(workbook, "A1"), [Is].EqualTo(expected))
+        End Using
+    End Sub
+
+    <TestCase("SUM((B1,B2):B3)", 6.0)>
+    <TestCase("SUM(B1:(B2,B3))", 6.0)>
+    <TestCase("SUM((B1:B3,B2:B3) B2:B3)", 10.0)>
+    <TestCase("SUM((B1:B2,B2:B3) (B1:B2,B2:B3))", 12.0)>
+    <TestCase("SUM(B1:B2 (B1:B2))", 3.0)>
+    <TestCase("SUM((B1,SWITCH(1,1,B2)))", 3.0)>
+    <TestCase("SUM((B1,IFS(TRUE,B2)))", 3.0)>
+    <TestCase("ISREF(SWITCH(1,1,B2))", True)>
+    <TestCase("SUM(_xlfn.ANCHORARRAY(B4))", 60.0)>
+    <TestCase("SUM(_xlfn.ANCHORARRAY(B3))", "#REF!")>
+    Public Sub ReferenceOperatorsHandleMultipleAreasAndSingleCellSpills(formula As String, expected As Object)
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options())
+            For row = 0 To 2
+                workbook.WriteCellValue(SheetName, row, 1, row + 1)
+            Next
+            workbook.WriteCellFormula(SheetName, 3, 1, "SUM(60)", False)
+            workbook.WriteCellFormula(SheetName, 0, 0, formula, False)
+            workbook.RecalculateAll()
+            Assert.That(ReadResult(workbook, "A1"), [Is].EqualTo(expected))
+        End Using
+    End Sub
+
+    <TestCase("LAMBDA(x,_xlop.extra,IF(ISOMITTED(extra),x,extra))(10)", 10.0)>
+    <TestCase("LAMBDA(x,_xlop.extra,IF(ISOMITTED(extra),x,extra))(10,20)", 20.0)>
+    <TestCase("LAMBDA(x,_xlop.extra,IF(ISOMITTED(extra),x,extra))()", "#VALUE!")>
+    <TestCase("LAMBDA(x,extra,IF(ISOMITTED(extra),x,extra))(10)", "#VALUE!")>
+    Public Sub LambdaAcceptsMissingTrailingParametersOnlyWhenDeclaredOptional(formula As String, expected As Object)
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options())
+            workbook.WriteCellFormula(SheetName, 0, 0, formula, False)
+            workbook.RecalculateAll()
+            Assert.That(ReadResult(workbook, "A1"), [Is].EqualTo(expected))
+        End Using
+    End Sub
+
+    <TestCase("abc", "0")>
+    <TestCase("", "0")>
+    <TestCase("100", "100")>
+    Public Sub TextFormatsTheFourthSectionEvenWithoutAnAtPlaceholder(value As String, expected As String)
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options())
+            workbook.WriteCellFormula(SheetName, 0, 0, "TEXT(""" & value & """,""0;;;\0"")", False)
+            workbook.WriteCellFormula(SheetName, 0, 1, "TEXT(0,""0;;;\0"")", False)
+            workbook.RecalculateAll()
+            Assert.That(ReadResult(workbook, "A1"), [Is].EqualTo(expected))
+            Assert.That(ReadResult(workbook, "B1"), [Is].EqualTo(String.Empty))
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub SortAndLookupEvaluateArrayArgumentsInsideScalarExpressions()
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options())
+            workbook.WriteCellValue(SheetName, 0, 1, 1)
+            workbook.WriteCellValue(SheetName, 1, 1, 2)
+            workbook.WriteCellValue(SheetName, 2, 1, 3)
+            workbook.WriteCellValue(SheetName, 0, 4, "T")
+            workbook.WriteCellValue(SheetName, 0, 5, "B")
+            workbook.WriteCellValue(SheetName, 0, 6, "C")
+            workbook.WriteCellFormula(SheetName, 0, 2, "LOOKUP(999,B1:B3/(B1:B3>1))-1", False)
+            workbook.WriteCellFormula(SheetName, 0, 3, "TEXTJOIN("", "",TRUE,SORT(SUBSTITUTE(E1:G1,""T"",""A""),,1,TRUE))", False)
+            workbook.RecalculateAll()
+            Assert.That(ReadResult(workbook, "C1"), [Is].EqualTo(2.0))
+            Assert.That(ReadResult(workbook, "D1"), [Is].EqualTo("A, B, C"))
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub SubtotalSkipsBothAnchorsAndFollowersOfNestedSharedSubtotals()
+        Using stream As New MemoryStream()
+            Dim bytes = CreateWorkbook()
+            stream.Write(bytes, 0, bytes.Length)
+            stream.Position = 0
+            Using document = SpreadsheetDocument.Open(stream, True)
+                Dim book = document.WorkbookPart
+                Dim grid = DirectCast(book.GetPartById(book.Workbook.Sheets.Elements(Of Sheet)().First().Id.Value), WorksheetPart)
+                Dim data = grid.Worksheet.GetFirstChild(Of SheetData)()
+                data.GetFirstChild(Of Row)().Append(
+                    New Cell With {.CellReference = "F1", .CellValue = New CellValue("10")},
+                    New Cell With {.CellReference = "G1", .CellFormula = New CellFormula("SUBTOTAL(9,F1)") With {
+                        .FormulaType = CellFormulaValues.Shared, .SharedIndex = 0UI, .Reference = "G1:G2"}})
+                data.Append(New Row(
+                    New Cell With {.CellReference = "F2", .CellValue = New CellValue("20")},
+                    New Cell With {.CellReference = "G2", .CellFormula = New CellFormula With {
+                        .FormulaType = CellFormulaValues.Shared, .SharedIndex = 0UI}}) With {.RowIndex = 2UI})
+                data.Append(New Row(New Cell With {.CellReference = "G3", .CellValue = New CellValue("7")}) With {.RowIndex = 3UI})
+            End Using
+            Using workbook As New OpenXmlExcelDataOperations(stream.ToArray(), Options())
+                workbook.WriteCellFormula(SheetName, 0, 1, "SUBTOTAL(9,G1:G3)", False)
+                workbook.RecalculateAll()
+                Assert.That(ReadResult(workbook, "B1"), [Is].EqualTo(7.0))
+                Assert.That(ReadResult(workbook, "G2"), [Is].EqualTo(20.0))
+            End Using
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub ResolvesStructuredReferencesToHeadersWithEscapedLineBreaks()
+        Dim selector = "Equipe[Annual" & vbLf & "'[kWh']]"
+        Using stream As New MemoryStream()
+            Dim bytes = CreateWorkbook(tableSheetName:="Data")
+            stream.Write(bytes, 0, bytes.Length)
+            stream.Position = 0
+            Using document = SpreadsheetDocument.Open(stream, True)
+                Dim book = document.WorkbookPart
+                Dim listed = book.Workbook.Sheets.Elements(Of Sheet)().Single(Function(sheet) sheet.Name.Value = "Data")
+                Dim data = DirectCast(book.GetPartById(listed.Id.Value), WorksheetPart)
+                data.TableDefinitionParts.Single().Table.TableColumns.Elements(Of TableColumn)().Skip(1).First().Name = "Annual_x000a_[kWh]"
+                book.Workbook.DefinedNames = New DefinedNames(New DefinedName(selector) With {.Name = "AnnualAmount"})
+            End Using
+            Using workbook As New OpenXmlExcelDataOperations(stream.ToArray(), Options())
+                workbook.WriteCellFormula(SheetName, 0, 0, "SUM(AnnualAmount)", False)
+                workbook.WriteCellFormula(SheetName, 0, 1, "SUM(" & selector & ")", False)
+                workbook.RecalculateAll()
+                Assert.That(ReadResult(workbook, "A1"), [Is].EqualTo(30.0))
+                Assert.That(ReadResult(workbook, "B1"), [Is].EqualTo(30.0))
             End Using
         End Using
     End Sub
@@ -519,6 +782,25 @@ Public Class OpenXmlFormulaCalculationTest
                 Assert.That(ReadResult(workbook, ExcelCell.LocalCellAddress(index, 3)),
                             [Is].EqualTo(cases(index).Expected), cases(index).Formula)
             Next
+        End Using
+    End Sub
+
+    <TestCase("DATEVALUE(""1-JAN2026"")", 46023.0)>
+    <TestCase("DATEVALUE(""1JAN2026"")", 46023.0)>
+    <TestCase("DATEVALUE(""APRIL0"")", 36617.0)>
+    <TestCase("DATEVALUE(""Jan1"")", 36892.0)>
+    <TestCase("DATEVALUE(""Jan 1"")", 36892.0)>
+    <TestCase("DATEVALUE(""Jan-1"")", 36892.0)>
+    <TestCase("MONTH(""März0"")", 3.0)>
+    <TestCase("MONTH(""April0"")", 4.0)>
+    <TestCase("DATEVALUE(""1-MAY2026"")", "#VALUE!")>
+    <TestCase("MONTH(""May0"")", "#VALUE!")>
+    <TestCase("DATEVALUE(""JAN20260"")", "#VALUE!")>
+    Public Sub ReadsJoinedMonthAndYearUsingTheGermanEvaluationCulture(formula As String, expected As Object)
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options(), formulaEvaluationCulture:=CultureInfo.GetCultureInfo("de-DE"))
+            workbook.WriteCellFormula(SheetName, 0, 0, formula, False)
+            workbook.RecalculateAll()
+            Assert.That(ReadResult(workbook, "A1"), [Is].EqualTo(expected))
         End Using
     End Sub
 

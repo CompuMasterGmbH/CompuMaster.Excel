@@ -544,6 +544,16 @@ Namespace ExcelOps
                 Return value
             End Function
 
+            Private Function EvaluateArrayArgument(expression As FormulaExpression, formulaCell As ExcelCell) As Object
+                Dim previous = _run.ArrayEvaluation
+                _run.ArrayEvaluation = True
+                Try
+                    Return EvaluateExpression(expression, formulaCell)
+                Finally
+                    _run.ArrayEvaluation = previous
+                End Try
+            End Function
+
             Private Function EvaluateLiftableArgument(expression As FormulaExpression, formulaCell As ExcelCell) As Object
                 If _run.ArrayEvaluation Then Return EvaluateExpression(expression, formulaCell)
                 Dim value = EvaluateWithIntersectingOperators(expression, formulaCell)

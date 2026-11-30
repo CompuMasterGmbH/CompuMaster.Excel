@@ -27,43 +27,60 @@ Namespace ExcelOps
             Private Shared ReadOnly GermanRowColumn As New Regex("\AZ([1-9][0-9]*|\([+-]?[0-9]+\))?S([1-9][0-9]*|\([+-]?[0-9]+\))?\z",
                 RegexOptions.IgnoreCase Or RegexOptions.CultureInvariant)
             Private Shared ReadOnly UnquotedSheet As New Regex("\A[\p{L}_][\p{L}\p{M}\p{Nd}_.]*\z", RegexOptions.CultureInvariant)
+            Private Shared Function AsReferenceAreas(value As Object) As IReadOnlyList(Of FormulaArea)
+                Dim singleArea = TryCast(value, FormulaArea)
+                If singleArea IsNot Nothing Then Return {singleArea}
+                Return TryCast(value, FormulaReferenceUnion)?.Areas
+            End Function
+
+            Private Shared Function ReferencesSameWorksheet(first As FormulaArea, second As FormulaArea) As Boolean
+                Return String.Equals(first.Sheet, second.Sheet, StringComparison.OrdinalIgnoreCase) AndAlso
+                    Nullable.Equals(first.WorkbookIndex, second.WorkbookIndex) AndAlso first.SourceWorkbook Is second.SourceWorkbook
+            End Function
+
             Friend Function EvaluateReferenceRange(left As FormulaExpression, right As FormulaExpression, formulaCell As ExcelCell) As Object
                 Dim leftValue = EvaluateExpression(left, formulaCell)
                 If TypeOf leftValue Is FormulaError Then Return leftValue
                 Dim rightValue = EvaluateExpression(right, formulaCell)
                 If TypeOf rightValue Is FormulaError Then Return rightValue
-                Dim first = TryCast(leftValue, FormulaArea)
-                Dim last = TryCast(rightValue, FormulaArea)
-                If first Is Nothing OrElse last Is Nothing OrElse
-                    Not String.Equals(first.Sheet, last.Sheet, StringComparison.OrdinalIgnoreCase) OrElse
-                    Not Nullable.Equals(first.WorkbookIndex, last.WorkbookIndex) OrElse
-                    first.SourceWorkbook IsNot last.SourceWorkbook Then Return New FormulaError("#VALUE!")
-                Dim start As New ExcelCell(Nothing, Math.Min(first.FirstRow, last.FirstRow),
-                                           Math.Min(first.FirstColumn, last.FirstColumn), ExcelCell.ValueTypes.All)
-                Dim finish As New ExcelCell(Nothing, Math.Max(first.LastRow, last.LastRow),
-                                            Math.Max(first.LastColumn, last.LastColumn), ExcelCell.ValueTypes.All)
-                Return New FormulaArea(first.Sheet, start, finish, first.WorkbookIndex, first.SourceWorkbook)
+                Dim first = AsReferenceAreas(leftValue)
+                Dim second = AsReferenceAreas(rightValue)
+                If first Is Nothing OrElse second Is Nothing Then Return New FormulaError("#VALUE!")
+                Dim areas = first.Concat(second).ToArray()
+                Dim origin = areas(0)
+                If areas.Any(Function(item) Not ReferencesSameWorksheet(origin, item)) Then Return New FormulaError("#VALUE!")
+                Dim start As New ExcelCell(Nothing, areas.Min(Function(item) item.FirstRow), areas.Min(Function(item) item.FirstColumn), ExcelCell.ValueTypes.All)
+                Dim finish As New ExcelCell(Nothing, areas.Max(Function(item) item.LastRow), areas.Max(Function(item) item.LastColumn), ExcelCell.ValueTypes.All)
+                Return New FormulaArea(origin.Sheet, start, finish, origin.WorkbookIndex, origin.SourceWorkbook)
             End Function
 
             Friend Function EvaluateReferenceIntersection(left As FormulaExpression, right As FormulaExpression, formulaCell As ExcelCell) As Object
-                Dim firstValue = EvaluateExpression(left, formulaCell)
-                If TypeOf firstValue Is FormulaError Then Return firstValue
-                Dim lastValue = EvaluateExpression(right, formulaCell)
-                If TypeOf lastValue Is FormulaError Then Return lastValue
-                Dim first = TryCast(firstValue, FormulaArea)
-                Dim second = TryCast(lastValue, FormulaArea)
-                If first Is Nothing OrElse second Is Nothing Then Return New FormulaError("#VALUE!")
-                If Not String.Equals(first.Sheet, second.Sheet, StringComparison.OrdinalIgnoreCase) OrElse
-                    Not Nullable.Equals(first.WorkbookIndex, second.WorkbookIndex) OrElse first.SourceWorkbook IsNot second.SourceWorkbook Then
-                    Return New FormulaError("#NULL!")
+                Dim leftValue = EvaluateExpression(left, formulaCell)
+                If TypeOf leftValue Is FormulaError Then Return leftValue
+                Dim rightValue = EvaluateExpression(right, formulaCell)
+                If TypeOf rightValue Is FormulaError Then Return rightValue
+                Dim firstAreas = AsReferenceAreas(leftValue)
+                Dim secondAreas = AsReferenceAreas(rightValue)
+                If firstAreas Is Nothing OrElse secondAreas Is Nothing Then Return New FormulaError("#VALUE!")
+                If CLng(firstAreas.Count) * secondAreas.Count > MaxMaterializedReferenceCells Then
+                    Throw New NotSupportedException("The intersection exceeds the limit for reference areas.")
                 End If
-                Dim top = Math.Max(first.FirstRow, second.FirstRow)
-                Dim leftColumn = Math.Max(first.FirstColumn, second.FirstColumn)
-                Dim bottom = Math.Min(first.LastRow, second.LastRow)
-                Dim rightColumn = Math.Min(first.LastColumn, second.LastColumn)
-                If top > bottom OrElse leftColumn > rightColumn Then Return New FormulaError("#NULL!")
-                Return SliceArea(first, top - first.FirstRow, leftColumn - first.FirstColumn,
-                                 bottom - first.FirstRow, rightColumn - first.FirstColumn)
+                Dim result As New List(Of FormulaArea)
+                For Each leftArea As FormulaArea In firstAreas
+                    For Each rightArea As FormulaArea In secondAreas
+                        If Not ReferencesSameWorksheet(leftArea, rightArea) Then Continue For
+                        Dim top = Math.Max(leftArea.FirstRow, rightArea.FirstRow)
+                        Dim leftColumn = Math.Max(leftArea.FirstColumn, rightArea.FirstColumn)
+                        Dim bottom = Math.Min(leftArea.LastRow, rightArea.LastRow)
+                        Dim rightColumn = Math.Min(leftArea.LastColumn, rightArea.LastColumn)
+                        If top > bottom OrElse leftColumn > rightColumn Then Continue For
+                        result.Add(SliceArea(leftArea, top - leftArea.FirstRow, leftColumn - leftArea.FirstColumn,
+                                             bottom - leftArea.FirstRow, rightColumn - leftArea.FirstColumn))
+                    Next
+                Next
+                If result.Count = 0 Then Return New FormulaError("#NULL!")
+                If result.Count = 1 Then Return result(0)
+                Return New FormulaReferenceUnion(result)
             End Function
 
             Friend Function EvaluateThreeDimensionalReference(firstSheet As String, lastSheet As String, area As FormulaArea) As Object
@@ -189,8 +206,17 @@ Namespace ExcelOps
                         If name = "ISFORMULA" Then
                             results(row * columns + column) = cell?.CellFormula IsNot Nothing AndAlso Not IsSpillPlaceholder(cell)
                         Else
-                            Dim formula = cell?.CellFormula?.Text
-                            results(row * columns + column) = If(String.IsNullOrEmpty(formula), CObj(New FormulaError("#N/A")), DisplayFormula(formula))
+                            Dim definition = cell?.CellFormula
+                            Dim kind = If(definition?.FormulaType?.Value, CellFormulaValues.Normal)
+                            Dim formula = definition?.Text
+                            If kind = CellFormulaValues.Shared Then
+                                formula = source._owner.ResolveSharedFormulaText(definition, worksheet.SharedFormulas.Value, worksheet.Name,
+                                    reference.FirstRow + row, reference.FirstColumn + column, Nothing, allowSpillReferences:=True)
+                            End If
+                            Dim legacyScalar = cell?.CellMetaIndex Is Nothing AndAlso
+                                (kind = CellFormulaValues.Normal OrElse kind = CellFormulaValues.Shared)
+                            results(row * columns + column) = If(String.IsNullOrEmpty(formula), CObj(New FormulaError("#N/A")),
+                                                                DisplayFormula(formula, legacyScalar))
                         End If
                     Next
                 Next

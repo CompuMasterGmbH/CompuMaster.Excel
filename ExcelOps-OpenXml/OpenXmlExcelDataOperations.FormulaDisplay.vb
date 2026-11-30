@@ -9,8 +9,10 @@ Namespace ExcelOps
         Private NotInheritable Partial Class FormulaCalculation
 
             Private Shared ReadOnly NumberFormatTokens As New Regex(
-                """(?:[^""]|"""")*""|\\.|[_*].|\[[^\]]*\]|AM/PM|A/P|[A-Z]+|[,.]",
+                """(?:[^""]|"""")*""|\\.|[_*].|\[[^\]]*\]|AM/PM|A/P|[A-ZÅ]+|[0#?/,.;]",
                 RegexOptions.IgnoreCase Or RegexOptions.CultureInvariant)
+            Private Shared ReadOnly TextFormatTokens As New Regex(
+                """(?:[^""]|"""")*""|\\.|[_*].|\[[^\]]*\]|.", RegexOptions.Singleline Or RegexOptions.CultureInvariant)
             Private Shared ReadOnly GermanFormatColors As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase) From {
                 {"[Schwarz]", "[Black]"}, {"[Blau]", "[Blue]"}, {"[Zyan]", "[Cyan]"},
                 {"[Grün]", "[Green]"}, {"[Magenta]", "[Magenta]"}, {"[Rot]", "[Red]"},
@@ -48,6 +50,11 @@ Namespace ExcelOps
                         Return BroadcastReferenceArguments(arguments, formulaCell, AddressOf FormatWorksheetText)
                     Case Else
                         If arguments.Count = 0 OrElse arguments.Count > If(name = "DOLLAR", 2, 3) Then Return New FormulaError("#VALUE!")
+                        If name = "FIXED" AndAlso arguments.Count >= 2 AndAlso arguments(1) Is OmittedFormulaArgument Then
+                            Dim inputs = arguments.ToArray()
+                            inputs(1) = Function(calculation, cell) 2.0
+                            arguments = inputs
+                        End If
                         Return BroadcastReferenceArguments(arguments, formulaCell, Function(values) FixedWorksheetText(name, values))
                 End Select
             End Function
@@ -152,11 +159,27 @@ Namespace ExcelOps
                 End If
                 If german AndAlso Not pattern.Equals("General", StringComparison.OrdinalIgnoreCase) Then
                     Dim serial = If(TypeOf value Is Double, DirectCast(value, Double), 0.0)
-                    pattern = InvariantGermanNumberFormat(pattern, serial)
+                    Dim usesImplicitInteger As Boolean
+                    pattern = InvariantGermanNumberFormat(pattern, serial, usesImplicitInteger)
                     If pattern Is Nothing Then Return New FormulaError("#VALUE!")
+                    If usesImplicitInteger AndAlso TypeOf value Is Double Then
+                        value = Math.Round(serial, MidpointRounding.AwayFromZero)
+                    End If
                 End If
                 Dim format As New NumberFormat(pattern)
                 If Not format.IsValid Then Return New FormulaError("#VALUE!")
+                Dim separators = NumberFormatTokens.Matches(pattern).Cast(Of Match)().Where(Function(token) token.Value = ";").ToArray()
+                If TypeOf value Is String AndAlso separators.Length = 3 Then
+                    Return CheckedWorksheetText(FormatTextSection(pattern.Substring(separators(2).Index + 1), DirectCast(value, String)))
+                End If
+                If TypeOf value Is Double AndAlso separators.Length > 0 AndAlso
+                    Not Regex.IsMatch(pattern, "\[[<>=]", RegexOptions.CultureInvariant) Then
+                    Dim number = DirectCast(value, Double)
+                    Dim section = If(number < 0.0, 1, If(number = 0.0 AndAlso separators.Length >= 2, 2, 0))
+                    Dim first = If(section = 0, 0, separators(section - 1).Index + 1)
+                    Dim finish = If(section = separators.Length, pattern.Length, separators(section).Index)
+                    If first = finish Then Return String.Empty
+                End If
                 If TypeOf value Is Boolean OrElse pattern = "@" OrElse pattern.Equals("General", StringComparison.OrdinalIgnoreCase) Then
                     Return WorksheetValueText(value, strict:=False)
                 End If
@@ -183,30 +206,55 @@ Namespace ExcelOps
                 End Try
             End Function
 
+            Private Shared Function FormatTextSection(section As String, text As String) As String
+                Dim result As New System.Text.StringBuilder()
+                For Each token As Match In TextFormatTokens.Matches(section)
+                    Dim value = token.Value
+                    Select Case value(0)
+                        Case "@"c : result.Append(text)
+                        Case """"c
+                            If value.Length > 1 Then result.Append(value.Substring(1, value.Length - 2).Replace("""""", """"))
+                        Case "\"c
+                            If value.Length > 1 Then result.Append(value(1))
+                        Case "_"c : result.Append(" "c)
+                        Case "*"c, "["c
+                            ' Alignment fills and color annotations have no text output.
+                        Case Else : result.Append(value)
+                    End Select
+                Next
+                Return result.ToString()
+            End Function
+
             Private Function ExcelDateTextCulture() As CultureInfo
                 If _excelDateTextCulture IsNot Nothing Then Return _excelDateTextCulture
                 Dim culture = ConversionCulture
                 If String.Equals(culture.Name, "de-DE", StringComparison.OrdinalIgnoreCase) Then
+                    culture = DirectCast(culture.Clone(), CultureInfo)
                     Dim months = culture.DateTimeFormat.AbbreviatedMonthNames
-                    If Not String.Equals(months(2), "Mrz", StringComparison.Ordinal) Then
-                        culture = DirectCast(culture.Clone(), CultureInfo)
-                        ' Excel's German MMM token abbreviates March as Mrz.
-                        months(2) = "Mrz"
-                        culture.DateTimeFormat.AbbreviatedMonthNames = months
-                    End If
+                    ' Excel's German MMM token abbreviates March as Mrz.
+                    months(2) = "Mrz"
+                    culture.DateTimeFormat.AbbreviatedMonthNames = months
+                    culture.DateTimeFormat.AbbreviatedDayNames =
+                        culture.DateTimeFormat.AbbreviatedDayNames.Select(Function(day) day.TrimEnd("."c)).ToArray()
                 End If
                 _excelDateTextCulture = culture
                 Return culture
             End Function
 
-            Private Shared Function InvariantGermanNumberFormat(format As String, serial As Double) As String
-                Dim tokens = NumberFormatTokens.Matches(format).Cast(Of Match)().Select(Function(part) part.Value).ToArray()
-                Dim localizedDate = tokens.Any(Function(part) IsFormatLetter(part, "t"c) OrElse IsFormatLetter(part, "j"c))
+            Private Shared Function InvariantGermanNumberFormat(format As String, serial As Double, ByRef usesImplicitInteger As Boolean) As String
+                Dim matches = NumberFormatTokens.Matches(format).Cast(Of Match)().ToArray()
+                Dim tokens = matches.Select(Function(part) part.Value).ToArray()
+                Dim localizedDate = tokens.Any(Function(part) IsFormatLetter(part, "t"c) OrElse IsFormatLetter(part, "j"c) OrElse IsGermanWeekdayFormat(part))
                 Dim foreignDate = tokens.Any(Function(part) IsFormatLetter(part, "d"c) OrElse IsFormatLetter(part, "y"c))
                 Dim germanMinutes = tokens.Any(Function(part) part.All(Function(character) character = "m"c))
-                If serial < 0.0 AndAlso (germanMinutes OrElse (foreignDate AndAlso Not localizedDate)) Then Return Nothing
+                Dim literalDatePunctuation = (localizedDate OrElse foreignDate OrElse germanMinutes) AndAlso
+                    Not tokens.Any(Function(part) part = ";" OrElse part = "0" OrElse part = "#" OrElse part = "?")
+                usesImplicitInteger = literalDatePunctuation AndAlso foreignDate AndAlso tokens.Contains(",") AndAlso
+                    tokens.All(Function(part) part = "," OrElse IsFormatLetter(part, "d"c) OrElse IsFormatLetter(part, "y"c))
+                If serial < 0.0 AndAlso (germanMinutes OrElse (foreignDate AndAlso Not localizedDate AndAlso Not usesImplicitInteger)) Then Return Nothing
 
                 Dim decimalPoint = Array.IndexOf(tokens, ",")
+                Dim firstComma = If(usesImplicitInteger, matches(decimalPoint).Index, -1)
                 If decimalPoint >= 0 AndAlso
                     tokens.Take(decimalPoint).Any(Function(part) IsFormatLetter(part, "d"c) OrElse IsFormatLetter(part, "y"c)) AndAlso
                     tokens.Skip(decimalPoint + 1).Any(Function(part) IsFormatLetter(part, "m"c) OrElse IsFormatLetter(part, "t"c) OrElse
@@ -216,9 +264,14 @@ Namespace ExcelOps
                     Function(token)
                         Dim code = token.Value
                         If code = "." Then Return If(localizedDate OrElse foreignDate, """.""", ",")
+                        If literalDatePunctuation AndAlso (code = "," OrElse code = "/") Then
+                            Return If(token.Index = firstComma, "#", "") & """" & code & """"
+                        End If
                         If code = "," Then Return "."
                         Dim color As String = Nothing
                         If GermanFormatColors.TryGetValue(code, color) Then Return color
+                        If IsGermanWeekdayFormat(code) Then Return If(code.Length = 3, "ddd", "dddd")
+                        If IsFormatLetter(code, "a"c) OrElse IsFormatLetter(code, "å"c) Then Return ChrW(34) & code & ChrW(34)
                         If IsFormatLetter(code, "t"c) Then Return New String("d"c, code.Length)
                         If IsFormatLetter(code, "j"c) Then Return New String("y"c, code.Length)
                         If IsFormatLetter(code, "d"c) OrElse IsFormatLetter(code, "y"c) Then Return """" & code & """"
@@ -233,6 +286,10 @@ Namespace ExcelOps
                     Return converted.Replace(",", "")
                 End If
                 Return converted
+            End Function
+
+            Private Shared Function IsGermanWeekdayFormat(token As String) As Boolean
+                Return token.Length >= 3 AndAlso (IsFormatLetter(token, "a"c) OrElse IsFormatLetter(token, "å"c))
             End Function
 
             Private Shared Function IsFormatLetter(token As String, letter As Char) As Boolean

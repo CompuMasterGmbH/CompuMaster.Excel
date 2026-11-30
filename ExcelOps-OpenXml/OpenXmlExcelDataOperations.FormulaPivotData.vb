@@ -112,15 +112,17 @@ Namespace ExcelOps
                 Dim columns = MatchPivotAxis(definition.ColumnItems, columnFields, columnRequests, measureIndex, pivotFields, cacheFields)
                 Dim firstRow = bounds.AddressStart.RowIndex + CInt(If(definition.Location.FirstDataRow?.Value, 0UI))
                 Dim firstColumn = bounds.AddressStart.ColumnIndex + CInt(If(definition.Location.FirstDataColumn?.Value, 0UI))
+                Dim visibleIntersection = False
                 For Each row In rows
                     For Each column In columns
                         If firstRow + row > bounds.AddressEnd.RowIndex OrElse firstColumn + column > bounds.AddressEnd.ColumnIndex Then Continue For
+                        visibleIntersection = True
                         Dim address As New ExcelCell(bounds.AddressStart.SheetName, firstRow + row, firstColumn + column, ExcelCell.ValueTypes.All)
                         Dim value = ReadMetadataCell(source, address)
                         If value IsNot Nothing Then Return value
                     Next
                 Next
-                Return New FormulaError("#REF!")
+                Return If(visibleIntersection, CObj(0.0), New FormulaError("#REF!"))
             End Function
 
             Private Shared Function PivotAxisFields(fields As OpenXmlElement) As Integer()

@@ -37,7 +37,8 @@ Public Class OpenXmlStandardFormulaTest
     <TestCase("IFNA(NA(),7)", 7.0)>
     <TestCase("NOT(0)", True)>
     <TestCase("AND(1,TRUE)", True)>
-    <TestCase("AND(""TRUE"")", "#VALUE!")>
+    <TestCase("AND(""TRUE"")", True)>
+    <TestCase("AND(""ordinary text"")", "#VALUE!")>
     <TestCase("OR(FALSE,TRUE,1/0)", "#DIV/0!")>
     <TestCase("ISBLANK(B1)", True)>
     <TestCase("ISNUMBER(1/0)", False)>

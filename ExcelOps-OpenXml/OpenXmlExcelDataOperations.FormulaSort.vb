@@ -14,7 +14,7 @@
                 Dim maximum = If(name = "SORTBY", 255, If(name = "UNIQUE", 3, 4))
                 If arguments.Count < minimum OrElse arguments.Count > maximum Then Return New FormulaError("#VALUE!")
 
-                Dim input = EvaluateExpression(arguments(0), formulaCell)
+                Dim input = EvaluateArrayArgument(arguments(0), formulaCell)
                 If TypeOf input Is FormulaError Then Return input
                 Dim matrix = AsMatrix(input)
                 Select Case name

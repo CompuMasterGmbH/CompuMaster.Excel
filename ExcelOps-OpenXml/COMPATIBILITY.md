@@ -66,8 +66,12 @@ on `ExcelDataOperationsBase`.
 | `SUM(1.5,2)` | Returns the numeric value 3.5. The decimal point belongs to the formula syntax. |
 | `"1,5"+0.5` | Returns the numeric value 2. The evaluator reads the quoted value as German number text. |
 | `TRUE&1.5` | Returns `WAHR1,5`. The invariant evaluation culture returns `TRUE1.5`. |
+| `AND("WAHR",TRUE)` | Returns TRUE. Direct text arguments use the localized Boolean spellings. Other text is skipped. For example, `AND("example",TRUE)` returns TRUE and `AND("example")` returns `#VALUE!`. |
 | `TEXT(DATE(2031,3,9),"MMM")` | Returns `Mrz` as in German Excel. Lowercase `mmm` formats minutes and returns `00` for this serial. |
+| `TEXT(DATE(2031,3,9),"MM/TT/JJJJ")` | Returns `03/09/2031`. The slash in the mask appears literally in the result. |
+| `TEXT(45658,"d, yyyy")` | Returns `d45658, yyyy`. Use the German tokens `T` and `J` for the day and year. |
 | `FORMULATEXT(A1)`, with `SUM(1.5,2)` in A1 | Returns the localized text `=SUMME(1,5;2)`. `LookupCellFormula` still reads the stored formula `SUM(1.5,2)`. |
+| `FORMULATEXT(A1)`, with `_xlfn.SINGLE(B1:B2)` in A1 | Returns `=@B1:B2`. Similarly, the saved expression `_xlfn.ANCHORARRAY(B1)` uses `B1#` in displayed formula text. |
 
 Worksheet comparison operators use Excel's 15-significant-digit numeric comparison. For example, `=16/9=1.77777777777778` returns TRUE. `=0=1E-16` returns FALSE because the comparison still distinguishes a small nonzero value from zero.
 
@@ -151,7 +155,9 @@ The existing overloads retain their strict handling of missing links and unregis
 
 Common expressions within `MIN`, `MAX`, `MEDIAN`, `SUMPRODUCT`, `LOOKUP`, and `UNIQUE` can evaluate whole columns by processing saved cells and accounting for omitted rows. For example, `=SUMPRODUCT((A:A="Closed")*B:B)` sums the matching amounts without allocating entire columns. A formula that needs a dense result or exceeds the populated-cell limit still raises `FormulaComplexityNotSupportedException`.
 
-Use `=SUM('January Sales:March Sales'!B2)` to include the worksheets between the endpoints in workbook order. Put both sheet names inside a single pair of quotes when either name contains spaces. The space reference operator intersects two ranges. For example, `=SUM(A1:C4 B2:D5)` sums `B2:C4`. [Excel 3-D references](https://support.microsoft.com/en-us/excel/create-a-3-d-reference-to-the-same-cell-range-on-multiple-worksheets)
+Use `=SUM('January Sales:March Sales'!B2)` to include the worksheets between the endpoints in workbook order. Put both sheet names inside a single pair of quotes when either name contains spaces. The space reference operator intersects ranges and unions. For example, `=SUM(A1:C4 B2:D5)` sums `B2:C4`. The range operator accepts unions on the same worksheet. `=SUM((A1,A2):A3)` sums `A1:A3`. [Excel 3-D references](https://support.microsoft.com/en-us/excel/create-a-3-d-reference-to-the-same-cell-range-on-multiple-worksheets)
+
+A saved `_xlfn.ANCHORARRAY(A1)` reference, displayed as `A1#`, can refer to a scalar formula in `A1`. A constant cell still gives `#REF!`. A saved LAMBDA parameter marked `_xlop.` may be omitted. For example, `=LAMBDA(x,_xlop.extra,IF(ISOMITTED(extra),x,extra))(10)` returns 10.
 
 ### Reusing a locally saved formula result
 

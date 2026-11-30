@@ -8,7 +8,7 @@
                 If arguments.Count < 2 OrElse arguments.Count > 3 Then Return New FormulaError("#VALUE!")
                 Dim needle = EvaluateExpression(arguments(0), formulaCell)
                 If TypeOf needle Is FormulaError Then Return needle
-                Dim input = EvaluateExpression(arguments(1), formulaCell)
+                Dim input = EvaluateArrayArgument(arguments(1), formulaCell)
                 If TypeOf input Is FormulaError Then Return input
                 Dim table = AsMatrix(input)
                 Dim vertical = table.Rows >= table.Columns

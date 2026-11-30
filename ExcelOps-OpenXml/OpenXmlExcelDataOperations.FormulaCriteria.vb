@@ -332,8 +332,11 @@ Namespace ExcelOps
                     If errorCode IsNot Nothing Then Return ErrorCriterion(errorCode, negate:=operation = "<>")
                 End If
                 Dim number As Double
-                If Double.TryParse(text, NumberStyles.Float, ConversionCulture, number) AndAlso Not Double.IsInfinity(number) AndAlso Not Double.IsNaN(number) Then
-                    Return NumericCriterion(operation, number)
+                Dim numberText = text.Trim()
+                Dim percent = numberText.EndsWith("%", StringComparison.Ordinal)
+                If percent Then numberText = numberText.Substring(0, numberText.Length - 1)
+                If Double.TryParse(numberText, NumberStyles.Float, ConversionCulture, number) AndAlso Not Double.IsInfinity(number) AndAlso Not Double.IsNaN(number) Then
+                    Return NumericCriterion(operation, If(percent, number / 100.0, number))
                 End If
                 Dim dateSerial = ReadDateTimeText(text.Trim())
                 If dateSerial.HasValue Then Return NumericCriterion(operation, dateSerial.Value)

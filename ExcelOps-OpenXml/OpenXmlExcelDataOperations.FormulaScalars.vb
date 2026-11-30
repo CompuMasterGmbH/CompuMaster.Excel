@@ -226,7 +226,6 @@ Namespace ExcelOps
             Private Function CombineLogical(name As String, arguments As IReadOnlyList(Of FormulaExpression),
                                             formulaCell As ExcelCell) As Object
                 Dim result = name = "AND"
-                Dim exclusive = name = "XOR"
                 Dim found = False
                 Dim firstError As FormulaError = Nothing
                 For Each argument In arguments
@@ -243,15 +242,8 @@ Namespace ExcelOps
                     End If
                     For Each item In values
                         If (area IsNot Nothing OrElse matrix IsNot Nothing) AndAlso (item Is Nothing OrElse TypeOf item Is String) Then Continue For
-                        Dim truth As Object
-                        If exclusive Then
-                            truth = LogicalOptionValue(item)
-                            If TypeOf item Is String AndAlso TypeOf truth Is FormulaError Then Continue For
-                        Else
-                            Dim number = If(TypeOf item Is String AndAlso Not _run.TransitionEvaluation,
-                                            New FormulaError("#VALUE!"), NumberValue(item))
-                            truth = If(TypeOf number Is FormulaError, number, DirectCast(number, Double) <> 0.0)
-                        End If
+                        Dim truth = LogicalOptionValue(item)
+                        If TypeOf item Is String AndAlso TypeOf truth Is FormulaError Then Continue For
                         If TypeOf truth Is FormulaError Then
                             firstError = If(firstError, DirectCast(truth, FormulaError))
                             Continue For

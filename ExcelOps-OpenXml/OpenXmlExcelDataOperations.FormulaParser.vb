@@ -113,7 +113,8 @@ Namespace ExcelOps
             Private Function ParseExpression(minimumPrecedence As Integer) As FormulaExpression
                 If Not HasFormulaStackSpace() Then Throw New NotSupportedException("The nested formula expression exceeds the supported parsing depth.", New InsufficientExecutionStackException())
                 Dim left = ParsePrimary()
-                While Match("(")
+                While Current = "(" AndAlso Not _spaceBeforeToken.Contains(_position)
+                    Consume()
                     Dim callable = left
                     Dim arguments = ParseArguments()
                     left = Function(calculation, formulaCell) calculation.InvokeFormulaLambda(
@@ -141,7 +142,7 @@ Namespace ExcelOps
 
             Private Function IsSpaceIntersection(token As String) As Boolean
                 If token Is Nothing OrElse Not _spaceBeforeToken.Contains(_position) Then Return False
-                Return token(0) = "'"c OrElse token(0) = "$"c OrElse token(0) = "_"c OrElse Char.IsLetter(token(0))
+                Return token = "(" OrElse token(0) = "'"c OrElse token(0) = "$"c OrElse token(0) = "_"c OrElse Char.IsLetter(token(0))
             End Function
 
             Private Function ParsePrimary() As FormulaExpression
@@ -221,7 +222,8 @@ Namespace ExcelOps
                 End If
                 If token(0) = "["c Then Return ParseTableReference(Nothing, token, Nothing, Nothing)
                 If IsTableSelector(Current) Then Return ParseTableReference(token, Consume(), Nothing, Nothing)
-                If Match("(") Then
+                If Current = "(" AndAlso (Not CellAddressPattern.IsMatch(token) OrElse Not _spaceBeforeToken.Contains(_position)) Then
+                    Consume()
                     If token.Equals("LET", StringComparison.OrdinalIgnoreCase) OrElse
                         token.Equals("_xlfn.LET", StringComparison.OrdinalIgnoreCase) Then Return ParseLet()
                     If token.Equals("LAMBDA", StringComparison.OrdinalIgnoreCase) OrElse
@@ -416,7 +418,8 @@ Namespace ExcelOps
                 If Current = ":" AndAlso _position + 1 < _tokens.Count Then
                     Dim last = _tokens(_position + 1)
                     Dim after = If(_position + 2 < _tokens.Count, _tokens(_position + 2), Nothing)
-                    If IsBrokenReference(last) OrElse (CellAddressPattern.IsMatch(last) AndAlso after <> "!" AndAlso after <> "(" AndAlso Not IsTableSelector(after)) Then
+                    If IsBrokenReference(last) OrElse (CellAddressPattern.IsMatch(last) AndAlso after <> "!" AndAlso
+                        (after <> "(" OrElse _spaceBeforeToken.Contains(_position + 2)) AndAlso Not IsTableSelector(after)) Then
                         _position += 2
                         If IsBrokenReference(last) Then Return Function(calculation, formulaCell) New FormulaError("#REF!")
                         finish = ParseAddress(last)
@@ -523,15 +526,22 @@ Namespace ExcelOps
                 _localNames = If(outer Is Nothing, New Dictionary(Of String, Object)(StringComparer.OrdinalIgnoreCase),
                                  New Dictionary(Of String, Object)(outer, StringComparer.OrdinalIgnoreCase))
                 Dim parameters As New List(Of Object)
+                Dim requiredParameterCount = 0
+                Const optionalPrefix As String = "_xlop."
                 Dim names As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
                 Try
                     While _position + 1 < _tokens.Count AndAlso _tokens(_position + 1) = ","
                         Dim nameIndex = _position
-                        Dim name = LocalName(Consume())
+                        Dim token = Consume()
+                        Dim optionalParameter = token.StartsWith(optionalPrefix, StringComparison.OrdinalIgnoreCase)
+                        Dim name = If(optionalParameter, token.Substring(optionalPrefix.Length), LocalName(token))
                         If Not IsValidDefinedNameToken(name) OrElse CellAddressPattern.IsMatch(name) OrElse
                             name.Equals("TRUE", StringComparison.OrdinalIgnoreCase) OrElse name.Equals("FALSE", StringComparison.OrdinalIgnoreCase) OrElse
                             Not names.Add(name) Then Throw New NotSupportedException("Unsupported or repeated LAMBDA parameter " & name & ".")
-                        AddStoragePrefix(nameIndex, "_xlpm.")
+                        If Not optionalParameter Then
+                            requiredParameterCount = parameters.Count + 1
+                            AddStoragePrefix(nameIndex, "_xlpm.")
+                        End If
                         Expect(",")
                         Dim key As New Object()
                         parameters.Add(key)
@@ -539,7 +549,7 @@ Namespace ExcelOps
                     End While
                     Dim body = ParseExpression(1)
                     Expect(")")
-                    Return Function(calculation, formulaCell) calculation.CaptureFormulaLambda(parameters, body)
+                    Return Function(calculation, formulaCell) calculation.CaptureFormulaLambda(parameters, requiredParameterCount, body)
                 Finally
                     _localNames = outer
                 End Try

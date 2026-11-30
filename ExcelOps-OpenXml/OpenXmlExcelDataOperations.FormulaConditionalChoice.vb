@@ -53,8 +53,9 @@
                 Dim endOfPairs = arguments.Count - If(hasDefault, 1, 0)
                 If endOfPairs < firstPair + 2 OrElse (endOfPairs - firstPair) Mod 2 <> 0 Then Return New FormulaError("#VALUE!")
 
-                Dim operands = arguments.Select(Function(expression) New Lazy(Of FormulaMatrix)(
-                    Function() AsMatrix(EvaluateExpression(expression, formulaCell)))).ToArray()
+                Dim inputs = arguments.Select(Function(expression) New Lazy(Of Object)(
+                    Function() EvaluateExpression(expression, formulaCell))).ToArray()
+                Dim operands = inputs.Select(Function(input) New Lazy(Of FormulaMatrix)(Function() AsMatrix(input.Value))).ToArray()
                 Dim rows = 1
                 Dim columns = 1
                 Dim read As Func(Of Integer, Integer, Integer, Object) =
@@ -63,6 +64,15 @@
                         rows = Math.Max(rows, matrix.Rows)
                         columns = Math.Max(columns, matrix.Columns)
                         Return matrix.BroadcastAt(row, column)
+                    End Function
+
+                Dim resultValue As Func(Of Integer, Integer, Integer, Object) =
+                    Function(index, row, column)
+                        If rows = 1 AndAlso columns = 1 Then
+                            Dim reference = TryCast(inputs(index).Value, FormulaArea)
+                            If reference IsNot Nothing AndAlso Not IsMultiValue(reference) Then Return reference
+                        End If
+                        Return read(index, row, column)
                     End Function
 
                 ' Only arguments that contribute to at least one branch grow the result.
@@ -76,7 +86,7 @@
                     For row = 0 To evaluatedRows - 1
                         For column = 0 To evaluatedColumns - 1
                             values(row * evaluatedColumns + column) =
-                                EvaluateConditionalChoiceCell(isSwitch, firstPair, endOfPairs, hasDefault, read, row, column)
+                                EvaluateConditionalChoiceCell(isSwitch, firstPair, endOfPairs, hasDefault, read, resultValue, row, column)
                         Next
                     Next
                 Loop While rows <> evaluatedRows OrElse columns <> evaluatedColumns
@@ -86,7 +96,7 @@
 
             Private Function EvaluateConditionalChoiceCell(isSwitch As Boolean, firstPair As Integer, endOfPairs As Integer,
                                                            hasDefault As Boolean, read As Func(Of Integer, Integer, Integer, Object),
-                                                           row As Integer, column As Integer) As Object
+                                                           resultValue As Func(Of Integer, Integer, Integer, Object), row As Integer, column As Integer) As Object
                 Dim target As Object = Nothing
                 If isSwitch Then
                     target = If(read(0, row, column), 0.0)
@@ -96,14 +106,14 @@
                     Dim condition = read(index, row, column)
                     If TypeOf condition Is FormulaError Then Return condition
                     If isSwitch Then
-                        If SwitchEquals(target, If(condition, 0.0)) Then Return If(read(index + 1, row, column), 0.0)
+                        If SwitchEquals(target, If(condition, 0.0)) Then Return If(resultValue(index + 1, row, column), 0.0)
                     Else
                         Dim truth = LogicalOptionValue(condition)
                         If TypeOf truth Is FormulaError Then Return truth
-                        If DirectCast(truth, Boolean) Then Return If(read(index + 1, row, column), 0.0)
+                        If DirectCast(truth, Boolean) Then Return If(resultValue(index + 1, row, column), 0.0)
                     End If
                 Next
-                If hasDefault Then Return If(read(endOfPairs, row, column), 0.0)
+                If hasDefault Then Return If(resultValue(endOfPairs, row, column), 0.0)
                 Return New FormulaError("#N/A")
             End Function
 

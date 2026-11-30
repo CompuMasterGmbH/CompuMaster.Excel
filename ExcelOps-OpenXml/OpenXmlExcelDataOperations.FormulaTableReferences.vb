@@ -130,6 +130,11 @@ Namespace ExcelOps
                 Return Nothing
             End Function
 
+            Private Shared Function TableColumnMatches(column As TableColumn, name As String) As Boolean
+                Dim storedName = column.Name?.Value
+                Return storedName IsNot Nothing AndAlso String.Equals(DecodeText(storedName), name, StringComparison.OrdinalIgnoreCase)
+            End Function
+
             Private Shared Function TableReferenceArea(table As StructuralTable, reference As StructuredTableReference, formulaCell As ExcelCell,
                                                         Optional workbookIndex As Integer? = Nothing) As Object
                 Dim rows = If(reference.Rows = TableRows.Unspecified, TableRows.Data, reference.Rows)
@@ -156,9 +161,9 @@ Namespace ExcelOps
                 If reference.FirstColumn IsNot Nothing Then
                     Dim columns = table.Source.TableColumns?.Elements(Of TableColumn)().ToList()
                     If columns Is Nothing Then Return New FormulaError("#REF!")
-                    Dim first = columns.FindIndex(Function(column) String.Equals(column.Name?.Value, reference.FirstColumn, StringComparison.OrdinalIgnoreCase))
+                    Dim first = columns.FindIndex(Function(column) TableColumnMatches(column, reference.FirstColumn))
                     Dim last = If(reference.LastColumn Is Nothing, first,
-                        columns.FindIndex(Function(column) String.Equals(column.Name?.Value, reference.LastColumn, StringComparison.OrdinalIgnoreCase)))
+                        columns.FindIndex(Function(column) TableColumnMatches(column, reference.LastColumn)))
                     If first < 0 OrElse last < 0 OrElse Math.Max(first, last) > table.Last.Column - table.First.Column Then
                         Return New FormulaError("#REF!")
                     End If

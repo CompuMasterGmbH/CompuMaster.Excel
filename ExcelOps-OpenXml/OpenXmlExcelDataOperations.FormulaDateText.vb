@@ -15,7 +15,7 @@ Namespace ExcelOps
                 "\A(?<first>[0-9]{1,4})\s*(?<separator>[-./])\s*(?<second>[0-9]{1,2})(?:\s*\k<separator>\s*(?<third>[0-9]{1,4}))?\z",
                 RegexOptions.CultureInvariant)
             Private Shared ReadOnly DateTextNamed As New Regex(
-                "\A(?:[0-9]{1,4}[./ -]+)?[\p{L}\p{M}]+\.?(?:[./ -]+[0-9]{1,4}){0,2}\z",
+                "\A(?:[0-9]{1,4}[./ -]*)?[\p{L}\p{M}]+\.?(?:[./ -]*[0-9]{1,4}(?:[./ -]+[0-9]{1,4})?)?\z",
                 RegexOptions.CultureInvariant)
             Private Shared ReadOnly DateTextParts As New Regex("[0-9]+|[\p{L}\p{M}]+", RegexOptions.CultureInvariant)
 
@@ -123,6 +123,9 @@ Namespace ExcelOps
                         Dim value = Integer.Parse(numbers(0), CultureInfo.InvariantCulture)
                         If numbers(0).Length = 4 Then Return DateSerialFromParts(value, monthNumber, 1)
                         If numbers(0).Length > 2 Then Return Nothing
+                        If Char.IsLetter(text(0)) AndAlso ConversionCulture.TwoLetterISOLanguageName = "de" Then
+                            Return DateSerialFromParts(ReadTextYear(numbers(0)), monthNumber, 1)
+                        End If
                         Dim dateInCurrentYear = DateSerialFromParts(CurrentTextDateYear(), monthNumber, value)
                         Return If(dateInCurrentYear, DateSerialFromParts(ReadTextYear(numbers(0)), monthNumber, 1))
                     Case 2

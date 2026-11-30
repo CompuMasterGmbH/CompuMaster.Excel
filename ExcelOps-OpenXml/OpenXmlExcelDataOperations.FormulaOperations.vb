@@ -28,11 +28,12 @@ Namespace ExcelOps
                 first = Scalar(first)
                 second = Scalar(second)
                 If TypeOf first Is FormulaError Then Return first
-                If TypeOf second Is FormulaError Then Return second
                 Select Case operation
                     Case "&"
+                        If TypeOf second Is FormulaError Then Return second
                         Return TextValue(first) & TextValue(second)
                     Case "=", "<>", "<", "<=", ">", ">="
+                        If TypeOf second Is FormulaError Then Return second
                         If _run.TransitionEvaluation AndAlso (Not TypeOf first Is String OrElse Not TypeOf second Is String) Then
                             first = NumberValue(first)
                             second = NumberValue(second)
@@ -41,8 +42,8 @@ Namespace ExcelOps
                 End Select
 
                 Dim left = NumberValue(first, coerceDateText:=True)
-                Dim right = NumberValue(second, coerceDateText:=True)
                 If TypeOf left Is FormulaError Then Return left
+                Dim right = NumberValue(second, coerceDateText:=True)
                 If TypeOf right Is FormulaError Then Return right
                 Dim a = DirectCast(left, Double)
                 Dim b = DirectCast(right, Double)
@@ -373,16 +374,20 @@ Namespace ExcelOps
                 Dim maximum As Double = Double.NegativeInfinity
                 Dim count As Integer
                 Dim firstError As FormulaError = Nothing
+                Dim firstArgumentError As FormulaError = Nothing
                 For Each argument In arguments
                     Dim value = EvaluateExpression(argument, formulaCell)
                     Dim collection = TypeOf value Is FormulaArea OrElse TypeOf value Is FormulaMatrix OrElse TypeOf value Is FormulaReferenceUnion
                     For Each item In AggregateArgumentValues(name, value)
                         If collection AndAlso
                             Not TypeOf item Is Double AndAlso Not TypeOf item Is FormulaError Then Continue For
-                        If item Is Nothing AndAlso name <> "COUNT" Then Continue For
+                        If item Is Nothing AndAlso name = "PRODUCT" Then Continue For
                         Dim number = NumberValue(item)
                         If TypeOf number Is FormulaError Then
-                            If name <> "COUNT" AndAlso firstError Is Nothing Then firstError = DirectCast(number, FormulaError)
+                            If name <> "COUNT" Then
+                                If firstError Is Nothing Then firstError = DirectCast(number, FormulaError)
+                                If Not collection AndAlso firstArgumentError Is Nothing Then firstArgumentError = DirectCast(number, FormulaError)
+                            End If
                             Continue For
                         End If
                         Dim numeric = DirectCast(number, Double)
@@ -396,7 +401,8 @@ Namespace ExcelOps
                     Next
                 Next
 
-                If firstError IsNot Nothing Then Return firstError
+                ' Excel reports an error in an argument before errors read from the referenced cells.
+                If firstArgumentError IsNot Nothing OrElse firstError IsNot Nothing Then Return If(firstArgumentError, firstError)
                 Select Case name
                     Case "SUM" : Return FiniteNumber(AddWithCancellationAdjustment(previousSum, lastNumber))
                     Case "PRODUCT" : Return If(count = 0, 0.0, FiniteNumber(product))
@@ -472,7 +478,10 @@ Namespace ExcelOps
                     If ConversionCulture.TwoLetterISOLanguageName = "de" Then Return If(DirectCast(value, Boolean), "WAHR", "FALSCH")
                     Return If(DirectCast(value, Boolean), "TRUE", "FALSE")
                 End If
-                If TypeOf value Is Double Then Return DirectCast(value, Double).ToString("G15", ConversionCulture)
+                If TypeOf value Is Double Then
+                    Dim number = DirectCast(value, Double)
+                    Return If(number = 0.0, "0", number.ToString("G15", ConversionCulture))
+                End If
                 Return Convert.ToString(value, ConversionCulture)
             End Function
 
