@@ -9,6 +9,7 @@ Namespace ExcelOps
             Private Function EvaluateIf(arguments As IReadOnlyList(Of FormulaExpression), formulaCell As ExcelCell) As Object
                 If arguments.Count < 2 OrElse arguments.Count > 3 Then Return New FormulaError("#VALUE!")
                 Dim condition = EvaluateExpression(arguments(0), formulaCell)
+                If Not _run.ArrayEvaluation AndAlso TypeOf condition Is FormulaArea Then condition = Scalar(condition)
                 If Not TypeOf condition Is FormulaMatrix AndAlso Not IsMultiValue(condition) Then
                     Dim truth = LogicalOptionValue(Scalar(condition))
                     If TypeOf truth Is FormulaError Then Return truth

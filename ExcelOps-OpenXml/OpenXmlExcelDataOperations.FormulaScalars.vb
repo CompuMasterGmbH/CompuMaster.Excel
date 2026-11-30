@@ -129,9 +129,15 @@ Namespace ExcelOps
                 If name = "AND" OrElse name = "OR" OrElse name = "XOR" Then Return CombineLogical(name, arguments, formulaCell)
                 Dim expectsFallback = name = "IFERROR" OrElse name = "IFNA"
                 If arguments.Count <> If(expectsFallback, 2, 1) Then Return New FormulaError("#VALUE!")
-                Dim input = EvaluateExpression(arguments(0), formulaCell)
-                If expectsFallback Then Return EvaluateErrorFallback(name, input, arguments(1), formulaCell)
-                Dim value = Scalar(input)
+                If expectsFallback Then
+                    Dim input = EvaluateExpression(arguments(0), formulaCell)
+                    If Not _run.ArrayEvaluation AndAlso TypeOf input Is FormulaArea Then input = Scalar(input)
+                    Return EvaluateErrorFallback(name, input, arguments(1), formulaCell)
+                End If
+                Return EvaluateScalarOrArrayArgument(arguments(0), formulaCell, Function(value) EvaluateLogicalValue(name, value))
+            End Function
+
+            Private Function EvaluateLogicalValue(name As String, value As Object) As Object
                 Dim failure = TryCast(value, FormulaError)
                 Select Case name
                     Case "ISBLANK" : Return value Is Nothing
@@ -197,9 +203,9 @@ Namespace ExcelOps
                 Dim found = False
                 Dim firstError As FormulaError = Nothing
                 For Each argument In arguments
-                    Dim value = EvaluateExpression(argument, formulaCell)
+                    Dim value = EvaluateWithIntersectingOperators(argument, formulaCell)
                     Dim area = TryCast(value, FormulaArea)
-                    Dim matrix = If(exclusive, TryCast(value, FormulaMatrix), Nothing)
+                    Dim matrix = TryCast(value, FormulaMatrix)
                     Dim values As IEnumerable(Of Object)
                     If area IsNot Nothing Then
                         values = RangeValues(area)

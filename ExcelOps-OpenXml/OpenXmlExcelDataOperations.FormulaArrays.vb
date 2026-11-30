@@ -61,9 +61,24 @@
                 Return New FormulaMatrix(rows, columns, values)
             End Function
 
+            Private Function EvaluateScalarOrArrayArgument(expression As FormulaExpression, formulaCell As ExcelCell,
+                                                           evaluate As Func(Of Object, Object)) As Object
+                Dim input = EvaluateExpression(expression, formulaCell)
+                If Not _run.ArrayEvaluation OrElse Not IsMultiValue(input) Then Return evaluate(Scalar(input))
+                Dim matrix = AsMatrix(input)
+                Return New FormulaMatrix(matrix.Rows, matrix.Columns, matrix.Values.Select(evaluate).ToArray())
+            End Function
+
             Private Function EvaluateSumProduct(arguments As IReadOnlyList(Of FormulaExpression), formulaCell As ExcelCell) As Object
                 If arguments.Count = 0 Then Return New FormulaError("#VALUE!")
-                Dim arrays = arguments.Select(Function(expression) AsMatrix(EvaluateExpression(expression, formulaCell))).ToArray()
+                Dim arrays As FormulaMatrix()
+                Dim previousArrayEvaluation = _run.ArrayEvaluation
+                _run.ArrayEvaluation = True
+                Try
+                    arrays = arguments.Select(Function(expression) AsMatrix(EvaluateExpression(expression, formulaCell))).ToArray()
+                Finally
+                    _run.ArrayEvaluation = previousArrayEvaluation
+                End Try
                 Dim first = arrays(0)
                 If arrays.Any(Function(array) array.Rows <> first.Rows OrElse array.Columns <> first.Columns) Then
                     Return New FormulaError("#VALUE!")

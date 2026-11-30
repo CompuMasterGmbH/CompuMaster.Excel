@@ -62,6 +62,12 @@ Namespace ExcelOps
                 End Select
             End Function
 
+            Private Function AbsoluteValue(value As Object) As Object
+                Dim operand = NumberValue(value, coerceDateText:=True)
+                If TypeOf operand Is FormulaError Then Return operand
+                Return Math.Abs(DirectCast(operand, Double))
+            End Function
+
             Private Shared Function AddWithCancellationAdjustment(first As Double, second As Double) As Double
                 ' Excel suppresses residuals from opposite-signed operands up to seven representable steps apart.
                 If (first > 0.0 AndAlso second < 0.0) OrElse (first < 0.0 AndAlso second > 0.0) Then
@@ -95,9 +101,7 @@ Namespace ExcelOps
                 Select Case name
                     Case "ABS"
                         If arguments.Count <> 1 Then Return New FormulaError("#VALUE!")
-                        Dim operand = NumberValue(Scalar(EvaluateExpression(arguments(0), formulaCell)), coerceDateText:=True)
-                        If TypeOf operand Is FormulaError Then Return operand
-                        Return Math.Abs(DirectCast(operand, Double))
+                        Return EvaluateScalarOrArrayArgument(arguments(0), formulaCell, AddressOf AbsoluteValue)
                     Case "RTD", "_XLFN.RTD"
                         Return EvaluateRegisteredFunction(name, arguments, formulaCell)
                     Case "GETPIVOTDATA"

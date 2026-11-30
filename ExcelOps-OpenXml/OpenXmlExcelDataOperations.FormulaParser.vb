@@ -488,12 +488,12 @@ Namespace ExcelOps
             End Function
 
             Private Shared Function UnaryExpression(operation As String, argument As FormulaExpression) As FormulaExpression
-                Return Function(calculation, formulaCell) calculation.EvaluateUnary(operation, calculation.EvaluateExpression(argument, formulaCell))
+                Return Function(calculation, formulaCell) calculation.EvaluateUnary(operation, calculation.EvaluateOperatorOperand(argument, formulaCell))
             End Function
 
             Private Shared Function BinaryExpression(operation As String, left As FormulaExpression, right As FormulaExpression) As FormulaExpression
                 Return Function(calculation, formulaCell) calculation.EvaluateBinary(operation,
-                    calculation.EvaluateExpression(left, formulaCell), calculation.EvaluateExpression(right, formulaCell),
+                    calculation.EvaluateOperatorOperand(left, formulaCell), calculation.EvaluateOperatorOperand(right, formulaCell),
                     adjustCancellation:=calculation.IsAtCellExpressionRoot)
             End Function
 

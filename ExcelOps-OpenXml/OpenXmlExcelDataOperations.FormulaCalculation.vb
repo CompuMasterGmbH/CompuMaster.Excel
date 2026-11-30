@@ -318,7 +318,11 @@ Namespace ExcelOps
                 Dim previousLocation = _run.ActiveLocation
                 Dim previousRootDepth = _run.CellExpressionDepth
                 Dim previousTransitionEvaluation = _run.TransitionEvaluation
+                Dim previousArrayEvaluation = _run.ArrayEvaluation
+                Dim previousIntersectOperators = _run.IntersectOperators
                 _run.ActiveLocation = location
+                _run.ArrayEvaluation = spill IsNot Nothing
+                _run.IntersectOperators = False
                 _run.TransitionEvaluation = worksheet.TransitionEvaluation
                 _run.CellExpressionDepth = _run.ExpressionDepth + 1
                 If _run.TrackDependencies Then _run.Frames.Push(New FormulaDependencies(location))
@@ -363,6 +367,8 @@ Namespace ExcelOps
                     If _run.TrackDependencies Then _run.Frames.Pop()
                     _run.ActiveLocation = previousLocation
                     _run.TransitionEvaluation = previousTransitionEvaluation
+                    _run.ArrayEvaluation = previousArrayEvaluation
+                    _run.IntersectOperators = previousIntersectOperators
                     _run.CellExpressionDepth = previousRootDepth
                     _run.Active.Pop()
                 End Try
@@ -441,6 +447,25 @@ Namespace ExcelOps
                 Return Scalar(SliceArea(area, row - area.FirstRow, column - area.FirstColumn, row - area.FirstRow, column - area.FirstColumn))
             End Function
 
+            Friend Function EvaluateOperatorOperand(operand As FormulaExpression, formulaCell As ExcelCell) As Object
+                If _run.ArrayEvaluation OrElse (Not _run.IntersectOperators AndAlso Not IsAtCellExpressionRoot) Then
+                    Return EvaluateExpression(operand, formulaCell)
+                End If
+                Dim value = EvaluateWithIntersectingOperators(operand, formulaCell)
+                If TypeOf value Is FormulaArea AndAlso IsMultiValue(value) Then Return ImplicitIntersection(value, formulaCell)
+                Return value
+            End Function
+
+            Private Function EvaluateWithIntersectingOperators(expression As FormulaExpression, formulaCell As ExcelCell) As Object
+                Dim previousIntersectOperators = _run.IntersectOperators
+                _run.IntersectOperators = True
+                Try
+                    Return EvaluateExpression(expression, formulaCell)
+                Finally
+                    _run.IntersectOperators = previousIntersectOperators
+                End Try
+            End Function
+
             Private Function Scalar(value As Object) As Object
                 If value Is MissingLambdaArgument Then Return Nothing
                 If TypeOf value Is FormulaReferenceUnion Then Return New FormulaError("#VALUE!")
@@ -451,7 +476,11 @@ Namespace ExcelOps
                 End If
                 Dim area = TryCast(value, FormulaArea)
                 If area Is Nothing Then Return value
-                If area.FirstRow <> area.LastRow OrElse area.FirstColumn <> area.LastColumn Then
+                If IsMultiValue(area) Then
+                    If Not _run.ArrayEvaluation AndAlso _run.ActiveLocation.Sheet IsNot Nothing Then
+                        Dim caller = _run.ActiveLocation
+                        Return ImplicitIntersection(area, New ExcelCell(caller.Sheet, caller.Row, caller.Column, ExcelCell.ValueTypes.All))
+                    End If
                     Throw New NotSupportedException("A multi-cell reference requires a function that supports ranges.")
                 End If
                 Return ReadReferencedFormulaCell(area)
@@ -522,6 +551,8 @@ Namespace ExcelOps
                                                                          LastRow As Integer, LastColumn As Integer), Object())
                 Friend ActiveLocation As FormulaLocation
                 Friend TransitionEvaluation As Boolean
+                Friend ArrayEvaluation As Boolean
+                Friend IntersectOperators As Boolean
                 Friend ResolvingRoot As Boolean
                 Friend CalledUserCode As Boolean
                 Friend ReadOnly LocalTime As Lazy(Of DateTime)

@@ -208,6 +208,43 @@ Public Class OpenXmlFormulaCalculationTest
         End Using
     End Sub
 
+    ' Excel's ordinary Formula intersects scalar operands. SUMPRODUCT enables array evaluation for its arguments.
+    <Test>
+    Public Sub IntersectsScalarOperandsAndLiftsScalarFunctionsInSumProduct()
+        Const input As String = "Input's data"
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options())
+            workbook.WriteCellValue(input, 0, 0, 5)
+            workbook.WriteCellValue(input, 1, 0, -6)
+            workbook.WriteCellValue(input, 2, 0, "text")
+            workbook.WriteCellValue(input, 0, 1, 2)
+            workbook.WriteCellValue(input, 1, 1, 3)
+            workbook.WriteCellValue(input, 2, 1, 4)
+            Dim cases As (Address As String, Formula As String, Expected As Object)() = {
+                ("D2", "ISNUMBER('Input''s data'!A1:A3)", True),
+                ("D3", "ISNUMBER('Input''s data'!A1:A3)", False),
+                ("E2", "OR('Input''s data'!A1:A2>0)", False),
+                ("E3", "OR('Input''s data'!A1:A2>0)", "#VALUE!"),
+                ("F2", "IFERROR('Input''s data'!A1:A2,0)", -6.0),
+                ("G2", "ABS('Input''s data'!A1:A2)", 6.0),
+                ("H2", "--'Input''s data'!A1:A2+1", -5.0),
+                ("I2", "SUMPRODUCT(--ISNUMBER('Input''s data'!A1:A3),'Input''s data'!B1:B3)", 5.0),
+                ("J2", "SUMPRODUCT(--(ABS('Input''s data'!A1:A2)=6))", 1.0),
+                ("K2", "SUMPRODUCT(ABS('Input''s data'!A1:A2))", 11.0),
+                ("L2", "CONCATENATE('Input''s data'!A1:B1)", "#VALUE!")
+            }
+            For Each item In cases
+                Dim cell As New ExcelCell(SheetName, item.Address, ExcelCell.ValueTypes.All)
+                workbook.WriteCellFormula(SheetName, cell.RowIndex, cell.ColumnIndex, item.Formula, False)
+            Next
+
+            workbook.RecalculateAll()
+
+            For Each item In cases
+                Assert.That(ReadResult(workbook, item.Address), [Is].EqualTo(item.Expected), item.Address)
+            Next
+        End Using
+    End Sub
+
     ' Compare the exact result with the reference Excel build, including whether the operation is at the outermost level.
     <TestCase("(1+7*2^-52)-1", 0.0)>
     <TestCase("(1+8*2^-52)-1", 1.7763568394002505E-15)>
