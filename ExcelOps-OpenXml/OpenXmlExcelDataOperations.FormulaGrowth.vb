@@ -100,6 +100,43 @@
                     If Math.Abs(estimate - rate) < 1.0E-7 Then Return estimate
                     rate = estimate
                 Next
+                If values(5) = DefaultLoanRateGuess AndAlso future = 0.0 Then
+                    Return EstimateBracketedLoanRate(periods, payment, present, type, values(5))
+                End If
+                Return New FormulaError("#NUM!")
+            End Function
+
+            Private Shared Function EstimateBracketedLoanRate(periods As Double, payment As Double, present As Double,
+                                                               timing As Double, guess As Double) As Object
+                ' For a zero ending balance, a change of sign between zero and the default guess
+                ' brackets the positive root. Discount the cash flows to avoid the growth of the
+                ' future-value balance for long terms.
+                Dim target = -present / payment
+                Dim atGuess = -(1.0 + timing * guess) * ExponentialMinusOne(-periods * LogarithmOfOnePlus(guess)) / guess
+                If target > periods OrElse target < atGuess Then Return New FormulaError("#NUM!")
+                If target = periods Then Return 0.0
+                If target = atGuess Then Return guess
+
+                Dim lower = 0.0
+                Dim upper = guess
+                Dim rate = guess / 2.0
+                For iteration = 1 To 20
+                    Dim exponent = -periods * LogarithmOfOnePlus(rate)
+                    Dim factor = 1.0 + timing * rate
+                    Dim annuity = -ExponentialMinusOne(exponent) / rate
+                    Dim balance = factor * annuity - target
+                    If balance = 0.0 Then Return rate
+                    If balance > 0.0 Then
+                        lower = rate
+                    Else
+                        upper = rate
+                    End If
+                    Dim annuityDerivative = (periods * Math.Exp(exponent) / (1.0 + rate) - annuity) / rate
+                    Dim estimate = rate - balance / (timing * annuity + factor * annuityDerivative)
+                    If Math.Abs(estimate - rate) <= 1.0E-13 Then Return estimate
+                    If Not (estimate > lower AndAlso estimate < upper) Then estimate = lower + (upper - lower) / 2.0
+                    rate = estimate
+                Next
                 Return New FormulaError("#NUM!")
             End Function
 

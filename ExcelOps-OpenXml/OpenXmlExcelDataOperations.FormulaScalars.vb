@@ -141,7 +141,7 @@ Namespace ExcelOps
                     Case "ISERROR" : Return failure IsNot Nothing
                     Case "ISNA" : Return failure?.Code = "#N/A"
                     Case Else
-                        If TypeOf value Is String Then Return New FormulaError("#VALUE!")
+                        If TypeOf value Is String AndAlso Not _run.TransitionEvaluation Then Return New FormulaError("#VALUE!")
                         Dim truth = NumberValue(value)
                         If TypeOf truth Is FormulaError Then Return truth
                         Return DirectCast(truth, Double) = 0.0
@@ -179,6 +179,7 @@ Namespace ExcelOps
 
             Private Function LogicalOptionValue(value As Object) As Object
                 If TypeOf value Is String Then
+                    If _run.TransitionEvaluation Then Return False
                     Dim text = DirectCast(value, String)
                     If text.Equals(TextValue(True), StringComparison.OrdinalIgnoreCase) Then Return True
                     If text.Equals(TextValue(False), StringComparison.OrdinalIgnoreCase) Then Return False
@@ -214,7 +215,8 @@ Namespace ExcelOps
                             truth = LogicalOptionValue(item)
                             If TypeOf item Is String AndAlso TypeOf truth Is FormulaError Then Continue For
                         Else
-                            Dim number = If(TypeOf item Is String, New FormulaError("#VALUE!"), NumberValue(item))
+                            Dim number = If(TypeOf item Is String AndAlso Not _run.TransitionEvaluation,
+                                            New FormulaError("#VALUE!"), NumberValue(item))
                             truth = If(TypeOf number Is FormulaError, number, DirectCast(number, Double) <> 0.0)
                         End If
                         If TypeOf truth Is FormulaError Then

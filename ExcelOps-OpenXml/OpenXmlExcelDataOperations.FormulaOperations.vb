@@ -34,6 +34,10 @@ Namespace ExcelOps
                     Case "&"
                         Return TextValue(first) & TextValue(second)
                     Case "=", "<>", "<", "<=", ">", ">="
+                        If _run.TransitionEvaluation AndAlso (Not TypeOf first Is String OrElse Not TypeOf second Is String) Then
+                            first = NumberValue(first)
+                            second = NumberValue(second)
+                        End If
                         Return EvaluateComparison(operation, first, second)
                 End Select
 
@@ -412,6 +416,7 @@ Namespace ExcelOps
                 If TypeOf value Is FormulaError OrElse TypeOf value Is Double Then Return value
                 If TypeOf value Is Boolean Then Return If(DirectCast(value, Boolean), 1.0, 0.0)
                 If TypeOf value Is String Then
+                    If _run.TransitionEvaluation Then Return 0.0
                     Dim parsed As Double
                     Dim text = DirectCast(value, String)
                     If Double.TryParse(text, NumberStyles.Float, ConversionCulture, parsed) Then Return FiniteNumber(parsed)

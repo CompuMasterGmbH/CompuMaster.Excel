@@ -49,6 +49,70 @@ Public Class OpenXmlFormulaCalculationTest
         End Using
     End Sub
 
+    <Test>
+    Public Sub RateConvergesFromTheDefaultGuessForALongLoan()
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options())
+            workbook.WriteCellFormula(SheetName, 0, 0, "RATE(360,-1000,175000)", False)
+            workbook.WriteCellFormula(SheetName, 0, 1, "ROUND(A1*12,4)", False)
+            workbook.WriteCellFormula(SheetName, 0, 2, "RATE(360,-1000,175000,0,0,0.1)", False)
+            workbook.WriteCellFormula(SheetName, 0, 3, "RATE(360,-1000,175000,0,0,10)", False)
+            workbook.WriteCellFormula(SheetName, 0, 4, "RATE(360,-1000,175000,0,0,-0.9)", False)
+
+            workbook.RecalculateAll()
+
+            Assert.That(ReadResult(workbook, "A1"), [Is].EqualTo(0.004631603526952479).Within(0.000000000001))
+            Assert.That(ReadResult(workbook, "B1"), [Is].EqualTo(0.0556).Within(0.00000000000000001))
+            Assert.That(ReadResult(workbook, "C1"), [Is].EqualTo(ReadResult(workbook, "A1")))
+            Assert.That(ReadResult(workbook, "D1"), [Is].EqualTo("#NUM!"))
+            Assert.That(ReadResult(workbook, "E1"), [Is].EqualTo("#NUM!"))
+        End Using
+    End Sub
+
+    ' Excel applies transition evaluation to the sheet that owns the formula.
+    <Test>
+    Public Sub AppliesLotusTransitionEvaluationPerWorksheet()
+        Const legacy As String = "Input's data"
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(transitionEvaluation:=True), Options(),
+                                                          formulaEvaluationCulture:=CultureInfo.InvariantCulture)
+            Dim cases As (Formula As String, Standard As Object, Transition As Object)() = {
+                ("SUM(A1:B1)-B1", "#VALUE!", 100.0),
+                ("A1-B2", 88.0, 100.0),
+                ("ROUND(B2,1)", 12.0, 0.0),
+                ("VALUE(B2)", 12.0, 12.0),
+                ("B1=FALSE", False, True),
+                ("B1=""n/a""", True, True),
+                ("B1=""other""", False, False),
+                ("B1&""!""", "n/a!", "n/a!"),
+                ("IF(B1,1,2)", "#VALUE!", 2.0),
+                ("2/B1", "#VALUE!", "#DIV/0!"),
+                ("A1-NA()", "#N/A", "#N/A"),
+                ("SUM(""12"",5)", 17.0, 5.0)
+            }
+            For Each sheet In {SheetName, legacy}
+                workbook.WriteCellValue(sheet, 0, 0, 100)
+                workbook.WriteCellValue(sheet, 0, 1, "n/a")
+                workbook.WriteCellValue(sheet, 1, 1, "12")
+                For index = 0 To cases.Length - 1
+                    workbook.WriteCellFormula(sheet, index, 2, cases(index).Formula, False)
+                Next
+            Next
+            workbook.WriteCellFormula(SheetName, 0, 3, "IFERROR('Input''s data'!C1-B1,123)", False)
+            workbook.WriteCellFormula(legacy, 0, 3, "A1-Grid!B1", False)
+
+            workbook.RecalculateAll()
+
+            For index = 0 To cases.Length - 1
+                Dim address = "C" & (index + 1).ToString(CultureInfo.InvariantCulture)
+                Assert.That(ReadResult(workbook, address), [Is].EqualTo(cases(index).Standard), address)
+                Assert.That(workbook.LookupCellValueAsObject(New ExcelCell(legacy, address, ExcelCell.ValueTypes.All),
+                    FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(cases(index).Transition), address)
+            Next
+            Assert.That(ReadResult(workbook, "D1"), [Is].EqualTo(123.0))
+            Assert.That(workbook.LookupCellValueAsObject(New ExcelCell(legacy, "D1", ExcelCell.ValueTypes.All),
+                FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(100.0))
+        End Using
+    End Sub
+
     ' Compare the exact result with the reference Excel build, including whether the operation is at the outermost level.
     <TestCase("(1+7*2^-52)-1", 0.0)>
     <TestCase("(1+8*2^-52)-1", 1.7763568394002505E-15)>
@@ -290,7 +354,8 @@ Public Class OpenXmlFormulaCalculationTest
         Return workbook.LookupCellValueAsObject(New ExcelCell(SheetName, address, ExcelCell.ValueTypes.All), mode)
     End Function
 
-    Private Shared Function CreateWorkbook(Optional arrayFormula As Boolean = False) As Byte()
+    Private Shared Function CreateWorkbook(Optional arrayFormula As Boolean = False,
+                                           Optional transitionEvaluation As Boolean = False) As Byte()
         Using stream As New MemoryStream()
             Using file = SpreadsheetDocument.Create(stream, SpreadsheetDocumentType.Workbook)
                 Dim part = file.AddWorkbookPart()
@@ -310,6 +375,7 @@ Public Class OpenXmlFormulaCalculationTest
                     New Row(New Cell With {.CellReference = "A1", .CellValue = New CellValue("4")}) With {.RowIndex = 1UI},
                     New Row(New Cell With {.CellReference = "A2", .CellFormula = New CellFormula("A1*2")}) With {.RowIndex = 2UI},
                     New Row(New Cell With {.CellReference = "A3", .DataType = CellValues.Boolean, .CellValue = New CellValue("1")}) With {.RowIndex = 3UI}))
+                If transitionEvaluation Then input.Worksheet.SheetProperties = New SheetProperties With {.TransitionEvaluation = True}
             End Using
             Return stream.ToArray()
         End Using

@@ -4,6 +4,8 @@
 
         Private NotInheritable Partial Class FormulaCalculation
 
+            Private Const DefaultLoanRateGuess As Double = 0.1
+
             Private Function EvaluateLoanFunction(name As String, arguments As IReadOnlyList(Of FormulaExpression),
                                                  formulaCell As ExcelCell) As Object
                 Dim interestOnly = name = "ISPMT"
@@ -25,7 +27,7 @@
                 Dim columns = inputs.Max(Function(input) input.Columns)
                 Dim values = AllocateMatrixValues(rows, columns)
                 Dim numbers(5) As Double
-                If rateEstimate AndAlso arguments.Count < 6 Then numbers(5) = 0.1
+                If rateEstimate AndAlso arguments.Count < 6 Then numbers(5) = DefaultLoanRateGuess
                 For row = 0 To rows - 1
                     For column = 0 To columns - 1
                         Dim failure As FormulaError = Nothing

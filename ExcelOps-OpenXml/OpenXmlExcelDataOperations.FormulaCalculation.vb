@@ -317,7 +317,9 @@ Namespace ExcelOps
                 _run.Active.Push(cell)
                 Dim previousLocation = _run.ActiveLocation
                 Dim previousRootDepth = _run.CellExpressionDepth
+                Dim previousTransitionEvaluation = _run.TransitionEvaluation
                 _run.ActiveLocation = location
+                _run.TransitionEvaluation = worksheet.TransitionEvaluation
                 _run.CellExpressionDepth = _run.ExpressionDepth + 1
                 If _run.TrackDependencies Then _run.Frames.Push(New FormulaDependencies(location))
                 _run.OfflineCache?.Clear(location)
@@ -356,6 +358,7 @@ Namespace ExcelOps
                 Finally
                     If _run.TrackDependencies Then _run.Frames.Pop()
                     _run.ActiveLocation = previousLocation
+                    _run.TransitionEvaluation = previousTransitionEvaluation
                     _run.CellExpressionDepth = previousRootDepth
                     _run.Active.Pop()
                 End Try
@@ -514,6 +517,7 @@ Namespace ExcelOps
                 Friend ReadOnly CriteriaRanges As New Dictionary(Of (Sheet As WorksheetSnapshot, FirstRow As Integer, FirstColumn As Integer,
                                                                          LastRow As Integer, LastColumn As Integer), Object())
                 Friend ActiveLocation As FormulaLocation
+                Friend TransitionEvaluation As Boolean
                 Friend ResolvingRoot As Boolean
                 Friend CalledUserCode As Boolean
                 Friend ReadOnly LocalTime As Lazy(Of DateTime)
@@ -545,6 +549,7 @@ Namespace ExcelOps
                 Private _addressesOrderedByRow As Boolean
                 Friend ReadOnly Name As String
                 Friend ReadOnly Part As WorksheetPart
+                Friend ReadOnly TransitionEvaluation As Boolean
                 Private ReadOnly _spillAnchors As Lazy(Of Dictionary(Of (RowIndex As Integer, ColumnIndex As Integer), SpillArea))
                 Friend ReadOnly HasActiveRowFilter As Lazy(Of Boolean)
                 Friend ReadOnly HiddenRows As Lazy(Of HashSet(Of Integer))
@@ -555,6 +560,7 @@ Namespace ExcelOps
                 Friend Sub New(metadata As Metadata, name As String, part As WorksheetPart)
                     Me.Name = name
                     Me.Part = part
+                    TransitionEvaluation = If(part.Worksheet.SheetProperties?.TransitionEvaluation?.Value, False)
                     _cells = New Lazy(Of Dictionary(Of (RowIndex As Integer, ColumnIndex As Integer), Cell))(
                         Function() EnumerateWorksheetCells(GetSheetData(part)).ToDictionary(
                             Function(item) (item.RowIndex, item.ColumnIndex), Function(item) item.Value))
