@@ -220,11 +220,16 @@
                 Dim keyPositions As Integer() = Nothing
                 If area IsNot Nothing Then
                     Dim keyArea = SliceArea(area, 0, 0, If(horizontal, 0, rowCount - 1), If(horizontal, columnCount - 1, 0))
-                    Dim wholeRow = horizontal AndAlso columnCount = OpenXmlExcelDataOperations.ColumnCount
-                    Dim cachedWholeRow = wholeRow AndAlso keyArea.WorkbookIndex.HasValue AndAlso
+                    Dim keyCount = If(horizontal, columnCount, rowCount)
+                    Dim sparseKeys = keyCount > MaxMaterializedReferenceCells
+                    If Not sparseKeys AndAlso keyArea.WorkbookIndex.HasValue AndAlso
                         _run.ExternalScope IsNot Nothing AndAlso _run.OfflineCache IsNot Nothing AndAlso
-                        ResolveReference(keyArea, allowOffline:=True) Is Nothing AndAlso GetOfflineLinkSheet(keyArea).AllowsOmittedCells
-                    If If(horizontal, columnCount, rowCount) > MaxMaterializedReferenceCells OrElse cachedWholeRow Then
+                        ResolveReference(keyArea, allowOffline:=True) Is Nothing Then
+                        Dim cache = GetOfflineLinkSheet(keyArea)
+                        Dim wholeRow = horizontal AndAlso columnCount = OpenXmlExcelDataOperations.ColumnCount
+                        sparseKeys = cache.AllowsOmittedCells AndAlso (wholeRow OrElse keyCount > cache.Cells.Count)
+                    End If
+                    If sparseKeys Then
                         Dim vector = ReadSparseLookupVector(keyArea)
                         keys = vector.Values
                         keyPositions = vector.Positions

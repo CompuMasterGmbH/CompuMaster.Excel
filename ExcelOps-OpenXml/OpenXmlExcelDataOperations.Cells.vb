@@ -193,7 +193,8 @@ Namespace ExcelOps
         End Function
 
 
-        Private Function ReadCellValue(sheetName As String, rowIndex As Integer, columnIndex As Integer, cell As Cell) As Object
+        Private Function ReadCellValue(sheetName As String, rowIndex As Integer, columnIndex As Integer, cell As Cell,
+                                       Optional sharedStrings As SharedStringItem() = Nothing) As Object
             If cell Is Nothing Then Return Nothing
             Dim value = cell.CellValue?.Text
             Dim dataType = If(cell.DataType?.Value, CellValues.Number)
@@ -204,7 +205,9 @@ Namespace ExcelOps
             If value Is Nothing Then Return Nothing
             If dataType = CellValues.SharedString Then
                 Dim stringIndex = Integer.Parse(value, CultureInfo.InvariantCulture)
-                Dim item = WorkbookPart.SharedStringTablePart?.SharedStringTable?.Elements(Of SharedStringItem)().ElementAtOrDefault(stringIndex)
+                Dim item = If(sharedStrings Is Nothing,
+                    WorkbookPart.SharedStringTablePart?.SharedStringTable?.Elements(Of SharedStringItem)().ElementAtOrDefault(stringIndex),
+                    sharedStrings.ElementAtOrDefault(stringIndex))
                 If item Is Nothing Then Throw New FormatException("The cell refers to a missing shared string.")
                 Return DecodeText(item)
             End If

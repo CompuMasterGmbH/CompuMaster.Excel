@@ -145,6 +145,8 @@ Partial Public Class OpenXmlExcelOpsTest
             workbook.WriteCellFormula("Results", 1, 7, "COUNTIF('[1]Input'!A:A,"""")", immediatelyCalculateCellValue:=False)
             workbook.WriteCellFormula("Results", 0, 8, "HLOOKUP(13,'[1]Input'!1:2,1,FALSE)", immediatelyCalculateCellValue:=False)
             workbook.WriteCellFormula("Results", 1, 8, "HLOOKUP(32,'[1]Input'!1:2,1,FALSE)", immediatelyCalculateCellValue:=False)
+            workbook.WriteCellFormula("Results", 0, 9, "VLOOKUP(32,'[1]Input'!A1:B65536,2,FALSE)", immediatelyCalculateCellValue:=False)
+            workbook.WriteCellFormula("Results", 1, 9, "VLOOKUP(0,'[1]Input'!A1:B65536,2,FALSE)", immediatelyCalculateCellValue:=False)
             Dim uses = workbook.RecalculateAll(OpenXmlExternalReferenceMode.UseCachedLinkValues)
             Assert.That(workbook.LookupCellValue(Of Double)("Results", 0, 7, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(13.0))
             Assert.That(workbook.LookupCellValue(Of Double)("Results", 1, 7, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(1048575.0))
@@ -152,6 +154,11 @@ Partial Public Class OpenXmlExcelOpsTest
             Assert.That(workbook.LookupCellValue(Of Double)("Results", 1, 8, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(32.0))
             Assert.That(uses.Select(Function(item) item.Source), Does.Contain(OpenXmlExternalFormulaCacheSource.ExternalLinkRange))
             Assert.That(uses.Where(Function(item) item.Cell.EndsWith("!I1", StringComparison.Ordinal)).Count(), [Is].EqualTo(2))
+            Assert.That(workbook.LookupCellValue(Of Double)("Results", 0, 9, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(13.0))
+            Assert.That(workbook.LookupCellValue(Of String)("Results", 1, 9, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo("#N/A"))
+            Dim boundedRange = uses.Single(Function(item) item.Cell.EndsWith("!J1", StringComparison.Ordinal) AndAlso
+                                           item.Source = OpenXmlExternalFormulaCacheSource.ExternalLinkRange)
+            Assert.That(boundedRange.SourceCell, Does.EndWith("!A1:A65536"))
         End Using
     End Sub
 

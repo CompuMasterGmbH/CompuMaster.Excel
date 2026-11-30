@@ -141,6 +141,7 @@ Namespace ExcelOps
             Private ReadOnly _worksheets As New Dictionary(Of String, WorksheetSnapshot)(StringComparer.OrdinalIgnoreCase)
             Private ReadOnly _results As New Dictionary(Of Cell, (Part As WorksheetPart, Location As FormulaLocation, Result As Object))
             Private ReadOnly _run As CalculationRun
+            Private _sharedStrings As SharedStringItem()
 
             Friend Sub New(owner As OpenXmlExcelDataOperations, Optional offlineCache As OfflineFormulaCacheTrace = Nothing,
                            Optional externalScope As ExternalCalculationScope = Nothing)
@@ -441,7 +442,11 @@ Namespace ExcelOps
 
             Private Function ReadStoredCalculationValue(worksheet As WorksheetSnapshot, rowIndex As Integer, columnIndex As Integer, cell As Cell) As Object
                 If cell?.DataType?.Value = CellValues.Error Then Return New FormulaError(_owner.ReadStoredFormulaError(cell))
-                Dim value = _owner.ReadCellValue(worksheet.Name, rowIndex, columnIndex, cell)
+                If _sharedStrings Is Nothing AndAlso cell?.DataType?.Value = CellValues.SharedString Then
+                    _sharedStrings = If(_owner.WorkbookPart.SharedStringTablePart?.SharedStringTable?.Elements(Of SharedStringItem)().ToArray(),
+                                        Array.Empty(Of SharedStringItem)())
+                End If
+                Dim value = _owner.ReadCellValue(worksheet.Name, rowIndex, columnIndex, cell, _sharedStrings)
                 If TypeOf value Is Double Then Return ApplyDisplayedPrecision(FiniteNumber(DirectCast(value, Double)), worksheet, cell, columnIndex)
                 If TypeOf value Is DateTime Then Return ToExcelDateSerial(DirectCast(value, DateTime))
                 Return value

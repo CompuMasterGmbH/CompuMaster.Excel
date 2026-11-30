@@ -50,6 +50,36 @@ Public Class OpenXmlFormulaCalculationTest
     End Sub
 
     <Test>
+    Public Sub RecalculatesLookupsInCellsStoredAsSharedStrings()
+        Using stream As New MemoryStream()
+            Dim bytes = CreateWorkbook()
+            stream.Write(bytes, 0, bytes.Length)
+            stream.Position = 0
+            Using document = SpreadsheetDocument.Open(stream, True)
+                Dim part = document.WorkbookPart
+                Dim strings = part.AddNewPart(Of SharedStringTablePart)()
+                strings.SharedStringTable = New SharedStringTable(
+                    New SharedStringItem(New Text("Second")), New SharedStringItem(New Text("First")))
+                Dim sheet = part.Workbook.Sheets.Elements(Of Sheet)().First()
+                Dim grid = DirectCast(part.GetPartById(sheet.Id.Value), WorksheetPart)
+                Dim data = grid.Worksheet.GetFirstChild(Of SheetData)()
+                data.GetFirstChild(Of Row)().Append(New Cell With {.CellReference = "B1",
+                    .DataType = CellValues.SharedString, .CellValue = New CellValue("1")})
+                data.Append(New Row(New Cell With {.CellReference = "B2",
+                    .DataType = CellValues.SharedString, .CellValue = New CellValue("0")}) With {.RowIndex = 2UI})
+            End Using
+
+            Using workbook As New OpenXmlExcelDataOperations(stream.ToArray(), Options())
+                workbook.WriteCellFormula(SheetName, 0, 2, "MATCH(""Second"",B1:B2,0)", False)
+                workbook.WriteCellFormula(SheetName, 1, 2, "INDEX(B1:B2,1)", False)
+                workbook.RecalculateAll()
+                Assert.That(ReadResult(workbook, "C1"), [Is].EqualTo(2.0))
+                Assert.That(ReadResult(workbook, "C2"), [Is].EqualTo("First"))
+            End Using
+        End Using
+    End Sub
+
+    <Test>
     Public Sub RateConvergesFromTheDefaultGuessForALongLoan()
         Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options())
             workbook.WriteCellFormula(SheetName, 0, 0, "RATE(360,-1000,175000)", False)
