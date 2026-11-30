@@ -285,7 +285,10 @@ Namespace ExcelOps
             If rgb Is Nothing OrElse rgb.Length <> 6 OrElse Not Integer.TryParse(rgb, NumberStyles.HexNumber, CultureInfo.InvariantCulture, encoded) Then Return fallback
             Dim tint = Number(CStr(color.Element(Art + "tint")?.Attribute("val")))
             Dim shade = Number(CStr(color.Element(Art + "shade")?.Attribute("val")))
-            Return OpenXmlExcelDataOperations.ApplyChartTint("#" & rgb, If(tint.HasValue, 1 - tint.Value / 100000, If(shade.HasValue, shade.Value / 100000 - 1, 0)))
+            Dim result = OpenXmlExcelDataOperations.ApplyChartTint("#" & rgb, If(tint.HasValue, 1 - tint.Value / 100000, If(shade.HasValue, shade.Value / 100000 - 1, 0)))
+            Dim modulation = Number(CStr(color.Element(Art + "lumMod")?.Attribute("val"))).GetValueOrDefault(100000) / 100000
+            Dim offset = Number(CStr(color.Element(Art + "lumOff")?.Attribute("val"))).GetValueOrDefault() / 100000
+            Return ExcelDataOperationsBase.ApplyLuminance(result, modulation, offset)
         End Function
 
         Friend Shared Function Child(node As XElement, name As String) As XElement

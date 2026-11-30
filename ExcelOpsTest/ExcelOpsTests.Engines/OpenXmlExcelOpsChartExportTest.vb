@@ -463,6 +463,24 @@ Partial Public Class OpenXmlExcelOpsTest
         Assert.That(ReadChartFixturePlot("manual-invalid"), [Is].EqualTo(ReadChartFixturePlot("clustered")))
     End Sub
 
+    <Test>
+    Public Sub OpenXmlChartExport_UsesSavedGridlineStyleAndKeepsManualBarLabelsVisible()
+        Using workbook = ChartExportWorkbook("manual-bar-grid")
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+            Dim grid = svg.Elements(SvgNs + "line").Where(Function(line) CStr(line.Attribute("stroke")) = "#D9D9D9").ToArray()
+            Assert.That(grid, Has.Length.EqualTo(7))
+            Assert.That(grid.All(Function(line) CStr(line.Attribute("x1")) = CStr(line.Attribute("x2")) AndAlso
+                CStr(line.Attribute("stroke-width")) = "1" AndAlso CStr(line.Attribute("stroke-dasharray")) = "1 2" AndAlso
+                CStr(line.Attribute("stroke-linecap")) = "square"), [Is].True)
+            Dim firstTick = svg.Elements(SvgNs + "text").Single(Function(text) text.Value = "0%")
+            Assert.That(CStr(firstTick.Attribute("font-size")), [Is].EqualTo("13.333"))
+            Assert.That(CStr(firstTick.Attribute("fill")), [Is].EqualTo("#000000"))
+            Assert.That(CDbl(firstTick.Attribute("x")), [Is].EqualTo(16.667).Within(0.002))
+            Dim plot = svg.Descendants(SvgNs + "clipPath").Single().Element(SvgNs + "rect")
+            Assert.That(CDbl(plot.Attribute("width")), [Is].EqualTo(360.0))
+        End Using
+    End Sub
+
     Private Shared Function ReadChartFixturePlot(kind As String) As (X As Double, Y As Double, Width As Double, Height As Double)
         Using workbook = ChartExportWorkbook(kind)
             Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
@@ -813,6 +831,16 @@ Partial Public Class OpenXmlExcelOpsTest
         Dim chartFlags = ""
         Dim title = "<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Example &lt;chart&gt; &amp; totals</a:t></a:r></a:p></c:rich></c:tx></c:title>"
         Select Case group
+            Case "manual-bar-grid"
+                title = ""
+                legend = ""
+                plotLayout = "<c:layout><c:manualLayout><c:layoutTarget val='inner'/><c:xMode val='edge'/><c:x val='0.024'/><c:w val='0.75'/></c:manualLayout></c:layout>"
+                primary = $"<c:barChart><c:barDir val='bar'/><c:grouping val='clustered'/>{first}<c:axId val='1'/><c:axId val='2'/></c:barChart>"
+                axes = "<c:catAx><c:axId val='1'/><c:scaling/><c:delete val='1'/><c:axPos val='l'/><c:crossAx val='2'/></c:catAx>" &
+                    "<c:valAx><c:axId val='2'/><c:scaling><c:max val='12'/><c:min val='0'/></c:scaling><c:axPos val='b'/>" &
+                    "<c:majorGridlines><c:spPr><a:ln w='3175'><a:solidFill><a:schemeClr val='bg1'><a:lumMod val='85000'/></a:schemeClr></a:solidFill>" &
+                    "<a:prstDash val='sysDot'/></a:ln></c:spPr></c:majorGridlines>" &
+                    "<c:numFmt formatCode='0&quot;%&quot;' sourceLinked='0'/><c:crossAx val='1'/><c:majorUnit val='2'/></c:valAx>"
             Case "empty-line"
                 primary = "<c:lineChart><c:grouping val='standard'/><c:marker val='1'/><c:axId val='1'/><c:axId val='2'/></c:lineChart>"
             Case "doughnut-scatter"

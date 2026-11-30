@@ -67,6 +67,12 @@ Namespace ExcelOps
             Dim gridStyle = Child(Child(axis, "majorGridlines"), "spPr")?.Element(Art + "ln")
             Dim axisColor = _chart.Fill(lineStyle, "#BFBFBF")
             Dim gridColor = _chart.Fill(gridStyle, "#D9D9D9")
+            Dim gridWidth = Number(CStr(gridStyle?.Attribute("w"))).GetValueOrDefault(9525) / 9525
+            Dim dottedHairline = gridWidth > 0 AndAlso gridWidth < 1 AndAlso CStr(gridStyle?.Element(Art + "prstDash")?.Attribute("val")) = "sysDot"
+            ' Keep system dots visible at the chart's normal display scale.
+            If dottedHairline Then gridWidth = 1
+            Dim gridDash = LineDash(gridStyle, gridWidth)
+            Dim gridCap = If(dottedHairline, "square", Nothing)
             Dim renderGrid = If(axis Is Nothing, primary, Child(axis, "majorGridlines") IsNot Nothing)
             Dim labelPosition = Value(axis, "tickLblPos", "nextTo")
             Dim labelFar = labelPosition = "high" OrElse (labelPosition = "nextTo" AndAlso far)
@@ -75,14 +81,14 @@ Namespace ExcelOps
             Dim labelCoordinate = labelBase + If(horizontal, If(labelFar, -5, 14), If(labelFar, 5, -5))
             Dim format = AxisFormat(axis, scale)
             Dim fontSize = TextSize(axis, AxisFontSize)
-            Dim fontColor = TextColor(axis, "#595959")
+            Dim fontColor = AxisTextColor(axis)
             For Each tick In scale.Ticks()
                 Dim point = ValuePosition(tick, scale, horizontal)
                 If renderGrid Then
                     If horizontal Then
-                        Line(point, _plot.Top, point, _plot.Bottom, gridColor, 1)
+                        Line(point, _plot.Top, point, _plot.Bottom, gridColor, gridWidth, gridDash, gridCap)
                     Else
-                        Line(_plot.Left, point, _plot.Right, point, gridColor, 1)
+                        Line(_plot.Left, point, _plot.Right, point, gridColor, gridWidth, gridDash, gridCap)
                     End If
                 End If
                 If labelPosition = "none" Then Continue For
@@ -110,7 +116,7 @@ Namespace ExcelOps
             Dim coordinate = If(labelPosition = "nextTo", crossing, If(horizontal, If(far, _plot.Right, _plot.Left), If(far, _plot.Top, _plot.Bottom)))
             Dim axisColor = _chart.Fill(Child(axis, "spPr")?.Element(Art + "ln"), "#BFBFBF")
             Dim size = TextSize(axis, AxisFontSize)
-            Dim color = TextColor(axis, "#595959")
+            Dim color = AxisTextColor(axis)
             If horizontal Then
                 Line(crossing, _plot.Top, crossing, _plot.Bottom, axisColor, 1)
             Else
@@ -279,16 +285,18 @@ Namespace ExcelOps
                 Next
                 data.Append("Z"c)
             End If
-            Dim dash = CStr(style?.Element(Art + "prstDash")?.Attribute("val"))
-            Select Case dash
-                Case "dash", "sysDash" : dash = N(width * 3) & " " & N(width * 2)
-                Case "lgDash" : dash = N(width * 8) & " " & N(width * 3)
-                Case "dot", "sysDot" : dash = N(width) & " " & N(width * 2)
-                Case "dashDot" : dash = N(width * 3) & " " & N(width * 2) & " " & N(width) & " " & N(width * 2)
-                Case Else : dash = Nothing
-            End Select
-            Path(data.ToString(), If(area, color, "none"), If(area, "none", color), width, dash)
+            Path(data.ToString(), If(area, color, "none"), If(area, "none", color), width, LineDash(style, width))
         End Sub
+
+        Private Shared Function LineDash(style As XElement, width As Double) As String
+            Select Case CStr(style?.Element(Art + "prstDash")?.Attribute("val"))
+                Case "dash", "sysDash" : Return N(width * 3) & " " & N(width * 2)
+                Case "lgDash" : Return N(width * 8) & " " & N(width * 3)
+                Case "dot", "sysDot" : Return N(width) & " " & N(width * 2)
+                Case "dashDot" : Return N(width * 3) & " " & N(width * 2) & " " & N(width) & " " & N(width * 2)
+                Case Else : Return Nothing
+            End Select
+        End Function
 
         Private Sub DrawMarker(marker As XElement, symbol As String, x As Double, y As Double, fallback As String)
             Dim radius = Math.Max(1, Math.Min(72, IntValue(marker, "size", 5))) / 1.5

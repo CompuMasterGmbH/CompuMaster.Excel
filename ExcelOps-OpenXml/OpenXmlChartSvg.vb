@@ -29,6 +29,7 @@ Namespace ExcelOps
         Private ReadOnly _surfaceBands As SurfaceBand()
         Private ReadOnly _dateScale As DateCategoryScale
         Private Const AxisFontSize As Double = 40.0 / 3
+        Private Const PlotSideInset As Double = 8
         Private Const VerticalValueTickSpacing As Double = 32
         Private Const AutomaticVerticalTickSpacing As Double = 25
         Private Const HorizontalValueTickSpacing As Double = 60
@@ -128,7 +129,7 @@ Namespace ExcelOps
         End Sub
 
         Private Function GetPlotBounds(ByRef categoryAngle As Double) As Bounds
-            Dim left = 8.0
+            Dim left = PlotSideInset
             Dim circular2d = _chart.Groups(0).Kind = "pieChart" OrElse _chart.Groups(0).Kind = "doughnutChart"
             Dim right = _width - If(circular2d, 8, 20)
             Dim title = Child(_chart.Chart, "title")
@@ -335,6 +336,12 @@ Namespace ExcelOps
             Return _chart.Fill(Child(element, "txPr")?.Descendants(Art + "defRPr").FirstOrDefault(), fallback)
         End Function
 
+        Private Function AxisTextColor(axis As XElement) As String
+            Dim preset = _chart.ChartSpace.Descendants(ChartNamespace + "style").Any()
+            Dim chartText = TextColor(_chart.ChartSpace, If(preset, "#595959", _chart.Palette(1)))
+            Return TextColor(axis, chartText)
+        End Function
+
         Private Shared Function TextSize(element As XElement, fallback As Double) As Double
             Dim font = Child(element, "txPr")?.Descendants(Art + "defRPr").FirstOrDefault()
             Dim size = Number(CStr(font?.Attribute("sz")))
@@ -426,8 +433,11 @@ Namespace ExcelOps
             _writer.WriteEndElement()
         End Sub
 
-        Private Sub Line(x1 As Double, y1 As Double, x2 As Double, y2 As Double, color As String, width As Double)
+        Private Sub Line(x1 As Double, y1 As Double, x2 As Double, y2 As Double, color As String, width As Double,
+                         Optional dash As String = Nothing, Optional cap As String = Nothing)
             Start("line", "x1", N(x1), "y1", N(y1), "x2", N(x2), "y2", N(y2), "stroke", color, "stroke-width", N(width))
+            If dash IsNot Nothing Then _writer.WriteAttributeString("stroke-dasharray", dash)
+            If cap IsNot Nothing Then _writer.WriteAttributeString("stroke-linecap", cap)
             _writer.WriteEndElement()
         End Sub
 

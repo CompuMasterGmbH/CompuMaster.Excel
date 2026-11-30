@@ -43,7 +43,31 @@ Namespace ExcelOps
             right = Math.Min(_width, right)
             bottom = Math.Min(_height, bottom)
             If right <= left OrElse bottom <= top Then Return Nothing
-            Return New Bounds(left, top, right - left, bottom - top)
+            Dim plot As New Bounds(left, top, right - left, bottom - top)
+            If _chart.Groups(0).Kind = "barChart" AndAlso _chart.Groups(0).Horizontal Then Return FitManualBarPlotLabels(plot)
+            Return plot
+        End Function
+
+        Private Function FitManualBarPlotLabels(plot As Bounds) As Bounds
+            Dim minimumShift = -plot.Left
+            Dim maximumShift = _width - plot.Right
+            For Each band In _cartesianBands.GroupBy(Function(item) _chart.Axis(item.Group, "valAx"))
+                Dim axis = band.Key
+                If Enabled(axis, "delete") OrElse Value(axis, "tickLblPos") = "none" Then Continue For
+                Dim scale As New AxisScale(axis, band.ToArray(), plot.Width, HorizontalValueTickSpacing, AutoValueAxisFit.Category, True)
+                Dim size = TextSize(axis, AxisFontSize)
+                Dim format = AxisFormat(axis, scale)
+                For Each tick In scale.Ticks()
+                    Dim center = plot.Left + plot.Width * scale.Ratio(tick)
+                    Dim halfWidth = Measure(FormatNumber(tick, format), size) / 2
+                    minimumShift = Math.Max(minimumShift, PlotSideInset + halfWidth - center)
+                    maximumShift = Math.Min(maximumShift, _width - PlotSideInset - halfWidth - center)
+                Next
+            Next
+            ' Keep the saved plot width whenever a shift can make all labels fit.
+            If minimumShift > maximumShift Then Return plot
+            Dim shift = Math.Max(minimumShift, Math.Min(0, maximumShift))
+            Return New Bounds(plot.Left + shift, plot.Top, plot.Width, plot.Height)
         End Function
 
         Private Function ReadManualAnnotationPosition(layout As XElement, defaultLeft As Double, defaultTop As Double) As (X As Double?, Y As Double?)
