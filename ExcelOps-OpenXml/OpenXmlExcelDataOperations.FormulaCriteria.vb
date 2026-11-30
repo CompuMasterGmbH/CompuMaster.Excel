@@ -234,6 +234,12 @@ Namespace ExcelOps
                     _externalCache = externalCache
                 End Sub
 
+                Friend ReadOnly Property UsesExternalCache As Boolean
+                    Get
+                        Return _externalCache IsNot Nothing
+                    End Get
+                End Property
+
                 Friend Function Read(row As Integer, column As Integer) As Object
                     If _externalCache IsNot Nothing Then
                         Return _source.ReadOfflineLinkCell(_area, row + _area.FirstRow, column + _area.FirstColumn, traceUse:=False)

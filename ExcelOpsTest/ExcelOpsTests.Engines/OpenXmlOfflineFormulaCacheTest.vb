@@ -140,10 +140,15 @@ Partial Public Class OpenXmlExcelOpsTest
         Using workbook = OpenOfflineCacheFixture(True, Nothing)
             workbook.WriteCellFormula("Results", 0, 7, "VLOOKUP(32,'[1]Input'!A:B,2,FALSE)", immediatelyCalculateCellValue:=False)
             workbook.WriteCellFormula("Results", 1, 7, "COUNTIF('[1]Input'!A:A,"""")", immediatelyCalculateCellValue:=False)
+            workbook.WriteCellFormula("Results", 0, 8, "HLOOKUP(13,'[1]Input'!1:2,1,FALSE)", immediatelyCalculateCellValue:=False)
+            workbook.WriteCellFormula("Results", 1, 8, "HLOOKUP(32,'[1]Input'!1:2,1,FALSE)", immediatelyCalculateCellValue:=False)
             Dim uses = workbook.RecalculateAll(OpenXmlExternalReferenceMode.PreferOpenWorkbooks)
             Assert.That(workbook.LookupCellValue(Of Double)("Results", 0, 7, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(13.0))
             Assert.That(workbook.LookupCellValue(Of Double)("Results", 1, 7, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(1048575.0))
+            Assert.That(workbook.LookupCellValue(Of Double)("Results", 0, 8, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(13.0))
+            Assert.That(workbook.LookupCellValue(Of Double)("Results", 1, 8, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(32.0))
             Assert.That(uses.Select(Function(item) item.Source), Does.Contain(OpenXmlExternalFormulaCacheSource.ExternalLinkRange))
+            Assert.That(uses.Where(Function(item) item.Cell.EndsWith("!I1", StringComparison.Ordinal)).Count(), [Is].EqualTo(2))
         End Using
     End Sub
 

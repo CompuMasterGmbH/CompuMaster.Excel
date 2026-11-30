@@ -160,8 +160,30 @@
                 Return If(selected < 0, -1, vector.Positions(selected))
             End Function
 
+            Private _externalLookupVectors As Dictionary(Of (Link As Integer, Sheet As String, FirstRow As Integer,
+                FirstColumn As Integer, LastRow As Integer, LastColumn As Integer), (Values As Object(), Positions As Integer()))
+            Private _externalLookupValueCount As Integer
+
             Private Function ReadSparseLookupVector(area As FormulaArea) As (Values As Object(), Positions As Integer())
                 Dim reader = BindSparseRange(area)
+                If Not reader.UsesExternalCache Then Return ReadSparseLookupVector(area, reader)
+                If _externalLookupVectors Is Nothing Then
+                    _externalLookupVectors = New Dictionary(Of (Integer, String, Integer, Integer, Integer, Integer),
+                        (Object(), Integer()))()
+                End If
+                Dim key = (area.WorkbookIndex.Value, area.Sheet.ToUpperInvariant(), area.FirstRow, area.FirstColumn, area.LastRow, area.LastColumn)
+                Dim vector As (Values As Object(), Positions As Integer())
+                If _externalLookupVectors.TryGetValue(key, vector) Then Return vector
+
+                vector = ReadSparseLookupVector(area, reader)
+                If vector.Values.Length < MaxCachedCriteriaValues - _externalLookupValueCount Then
+                    _externalLookupVectors.Add(key, vector)
+                    _externalLookupValueCount += Math.Max(1, vector.Values.Length)
+                End If
+                Return vector
+            End Function
+
+            Private Shared Function ReadSparseLookupVector(area As FormulaArea, reader As SparseRangeReader) As (Values As Object(), Positions As Integer())
                 Dim columns = area.LastColumn - area.FirstColumn + 1
                 Dim offsets As New HashSet(Of Long)
                 reader.AddStoredPositions(offsets, columns)
@@ -198,7 +220,11 @@
                 Dim keyPositions As Integer() = Nothing
                 If area IsNot Nothing Then
                     Dim keyArea = SliceArea(area, 0, 0, If(horizontal, 0, rowCount - 1), If(horizontal, columnCount - 1, 0))
-                    If If(horizontal, columnCount, rowCount) > MaxMaterializedReferenceCells Then
+                    Dim wholeRow = horizontal AndAlso columnCount = OpenXmlExcelDataOperations.ColumnCount
+                    Dim cachedWholeRow = wholeRow AndAlso keyArea.WorkbookIndex.HasValue AndAlso
+                        _run.ExternalScope IsNot Nothing AndAlso _run.OfflineCache IsNot Nothing AndAlso
+                        ResolveReference(keyArea, allowOffline:=True) Is Nothing AndAlso GetOfflineLinkSheet(keyArea).AllowsOmittedCells
+                    If If(horizontal, columnCount, rowCount) > MaxMaterializedReferenceCells OrElse cachedWholeRow Then
                         Dim vector = ReadSparseLookupVector(keyArea)
                         keys = vector.Values
                         keyPositions = vector.Positions
