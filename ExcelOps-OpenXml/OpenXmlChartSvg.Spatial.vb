@@ -18,7 +18,8 @@ Namespace ExcelOps
             Dim reversed = Value(Child(categoryAxis, "scaling"), "orientation") = "maxMin"
             Dim depthAxis = _chart.Axis(group, "serAx")
             Dim bounds = SpatialPlotBounds(group)
-            Dim scene As New Projection(bounds, view, topDown, group.Horizontal, If(depthAxis Is Nothing, 0.34, 0.62))
+            Dim scene As New Projection(bounds, view, topDown, group.Horizontal, If(depthAxis Is Nothing, 0.34, 0.62),
+                                        fitPerspectiveColumns:=group.Kind = "bar3DChart" AndAlso Not group.Horizontal)
             Dim faces As New List(Of ProjectedFace)
             If group.Kind = "bar3DChart" Then
                 ProjectColumns(scene, faces, group, _cartesianBands(0), scale)
@@ -503,7 +504,8 @@ Namespace ExcelOps
             Private ReadOnly _left As Double
             Private ReadOnly _top As Double
 
-            Friend Sub New(bounds As Bounds, view As XElement, topDown As Boolean, horizontal As Boolean, depthRatio As Double)
+            Friend Sub New(bounds As Bounds, view As XElement, topDown As Boolean, horizontal As Boolean, depthRatio As Double,
+                           fitPerspectiveColumns As Boolean)
                 Dim heightPercent = Math.Max(0.3, Math.Min(5, IntValue(view, "hPercent", 100) / 100.0))
                 _width = bounds.Width
                 _height = bounds.Height * heightPercent
@@ -530,9 +532,11 @@ Namespace ExcelOps
                 Dim spanX = Math.Max(0.01, corners.Max(Function(point) point.X) - minX)
                 Dim spanY = Math.Max(0.01, corners.Max(Function(point) point.Y) - minY)
                 Dim fittedHeight = bounds.Height * If(topDown, 1, Math.Min(1, heightPercent))
-                _scaleX = bounds.Width / spanX
                 _scaleY = fittedHeight / spanY
-                _left = bounds.Left - minX * _scaleX
+                _scaleX = bounds.Width / spanX
+                ' Perspective columns narrow as the camera turns. Fit their width without stretching the projected faces.
+                If fitPerspectiveColumns AndAlso _camera > 0 Then _scaleX = Math.Min(_scaleX, _scaleY)
+                _left = bounds.Left + (bounds.Width - spanX * _scaleX) / 2 - minX * _scaleX
                 _top = bounds.Bottom - fittedHeight - minY * _scaleY
             End Sub
 

@@ -306,6 +306,39 @@ Partial Public Class OpenXmlExcelOpsTest
     End Sub
 
     <Test>
+    Public Sub OpenXmlChartExport_KeepsCrowdedPieLabelsInSeparateRows()
+        Using workbook = ChartExportWorkbook("pie-crowded-labels")
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+            Dim labels = svg.Elements(SvgNs + "text").Where(Function(item) CStr(item.Attribute("text-anchor")) = "end").
+                OrderBy(Function(item) CDbl(item.Attribute("y"))).ToArray()
+            Assert.That(labels, Has.Length.EqualTo(6))
+            Assert.That(labels.Any(Function(item) item.Elements(SvgNs + "tspan").Count() >= 2), [Is].True)
+            Assert.That(labels.Select(Function(item) CStr(item.Attribute("x"))).Distinct().Count(), [Is].EqualTo(1))
+            For index = 1 To labels.Length - 1
+                Dim previous = labels(index - 1)
+                Dim lines = System.Math.Max(1, previous.Elements(SvgNs + "tspan").Count())
+                Dim expectedStep = CDbl(previous.Attribute("font-size")) * lines * 1.16
+                Assert.That(CDbl(labels(index).Attribute("y")) - CDbl(previous.Attribute("y")), [Is].GreaterThan(expectedStep))
+            Next
+            Assert.That(svg.Elements(SvgNs + "path").Count(Function(item) CStr(item.Attribute("stroke")) = "#808080"), [Is].EqualTo(6))
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub OpenXmlChartExport_PerspectiveColumnsNarrowAsTheCameraTurns()
+        Using front = ChartExportWorkbook("perspective-column-0"), oblique = ChartExportWorkbook("perspective-column-60")
+            Dim span = Function(book As OpenXmlExcelDataOperations)
+                           Dim svg = XElement.Parse(Encoding.UTF8.GetString(book.ExportWorksheetCharts("Data").Single().ToArray()))
+                           Dim coordinates = svg.Elements(SvgNs + "path").
+                               SelectMany(Function(face) Regex.Matches(CStr(face.Attribute("d")), "[ML]([-0-9.]+) ").Cast(Of Match)()).
+                               Select(Function(point) Double.Parse(point.Groups(1).Value, CultureInfo.InvariantCulture)).ToArray()
+                           Return coordinates.Max() - coordinates.Min()
+                       End Function
+            Assert.That(span(oblique), [Is].LessThan(span(front) * 0.65))
+        End Using
+    End Sub
+
+    <Test>
     Public Sub OpenXmlChartExport_UsesAnExplicitValueAxisCrossing()
         Using workbook = ChartExportWorkbook("crossing")
             Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
@@ -1079,6 +1112,7 @@ Partial Public Class OpenXmlExcelOpsTest
         Dim second = FixtureSeries("Second", 1, {3, -3, 20})
         Dim plotLayout = ""
         Dim chartStyle = ""
+        Dim chartView = "<c:view3D><c:rotX val='20'/><c:rotY val='30'/></c:view3D>"
         Dim chartFrame = If(group = "explicit-frame-theme",
             "<c:spPr><a:solidFill><a:schemeClr val='bg1'/></a:solidFill></c:spPr>", "")
         Dim legend = "<c:legend><c:legendPos val='b'/></c:legend>"
@@ -1384,6 +1418,9 @@ Partial Public Class OpenXmlExcelOpsTest
                 End If
                 first = first.Replace("<c:cat>", "<c:spPr>" & style & "</c:spPr><c:cat>")
                 primary = $"<c:barChart><c:barDir val='col'/><c:grouping val='clustered'/>{first}<c:axId val='1'/><c:axId val='2'/></c:barChart>"
+            Case "perspective-column-0", "perspective-column-60"
+                chartView = $"<c:view3D><c:rotX val='20'/><c:rotY val='{groupParts(2)}'/><c:rAngAx val='0'/><c:perspective val='30'/></c:view3D>"
+                primary = $"<c:bar3DChart><c:barDir val='col'/><c:grouping val='clustered'/>{first}<c:axId val='1'/><c:axId val='2'/></c:bar3DChart>"
             Case "column-3d", "bar-3d", "cylinder-3d", "pyramid-3d"
                 Dim direction = If(group = "bar-3d", "bar", "col")
                 Dim shape = If(group = "cylinder-3d", "cylinder", If(group = "pyramid-3d", "pyramid", "box"))
@@ -1394,6 +1431,17 @@ Partial Public Class OpenXmlExcelOpsTest
                 If group = "line-3d-between" Then axes = axes.Replace("</c:valAx>", "<c:crossBetween val='between'/></c:valAx>")
                 primary = $"<c:{tag}>{first}{second}<c:axId val='1'/><c:axId val='2'/><c:axId val='3'/></c:{tag}>"
                 axes &= "<c:serAx><c:axId val='3'/><c:scaling/><c:axPos val='b'/><c:crossAx val='2'/></c:serAx>"
+            Case "pie-crowded-labels"
+                title = ""
+                legend = ""
+                Dim values = NumericFixturePoints({90, 4, 2, 1, 1, 1, 1})
+                Dim captions = {"Main segment", "Long international sales contract", "Infrastructure projects under review",
+                    "Regional recurring service", "Field operations", "Renewal partners", "Channel leads in qualification"}
+                Dim points = String.Concat(captions.Select(Function(caption, index) $"<c:pt idx='{index}'><c:v>{caption}</c:v></c:pt>"))
+                primary = $"<c:pieChart><c:varyColors val='1'/><c:ser><c:idx val='0'/><c:order val='0'/>" &
+                    $"<c:cat><c:strLit><c:ptCount val='7'/>{points}</c:strLit></c:cat><c:val>{values}</c:val></c:ser>" &
+                    "<c:dLbls><c:dLblPos val='bestFit'/><c:showCatName val='1'/><c:showLeaderLines val='1'/></c:dLbls></c:pieChart>"
+                axes = Nothing
             Case "pie-best-fit"
                 title = ""
                 legend = ""
@@ -1429,7 +1477,7 @@ Partial Public Class OpenXmlExcelOpsTest
         End Select
         Dim content = "<c:chartSpace xmlns:c='http://schemas.openxmlformats.org/drawingml/2006/chart' xmlns:a='http://schemas.openxmlformats.org/drawingml/2006/main'>" &
             chartStyle & "<c:chart>" & title &
-            $"<c:view3D><c:rotX val='20'/><c:rotY val='30'/></c:view3D><c:plotArea>{plotLayout}{primary}{secondary}{axes}</c:plotArea>{legend}{chartFlags}</c:chart>{chartFrame}</c:chartSpace>"
+            $"{chartView}<c:plotArea>{plotLayout}{primary}{secondary}{axes}</c:plotArea>{legend}{chartFlags}</c:chart>{chartFrame}</c:chartSpace>"
         Using input As New MemoryStream(Encoding.UTF8.GetBytes(content))
             chart.FeedData(input)
         End Using

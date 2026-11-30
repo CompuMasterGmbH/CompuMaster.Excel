@@ -425,7 +425,7 @@ Namespace ExcelOps
             End Try
         End Function
 
-        Private Shared Function Measure(value As String, size As Double) As Double
+        Friend Shared Function Measure(value As String, size As Double) As Double
             If String.IsNullOrEmpty(value) Then Return 0
             Dim width = 0.0
             For Each character In value

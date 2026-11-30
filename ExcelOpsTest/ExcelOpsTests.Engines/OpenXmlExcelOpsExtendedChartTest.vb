@@ -102,8 +102,23 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
+    <Test>
+    Public Sub OpenXmlChartExport_FitsFunnelLabelsToTheirColumns()
+        Using workbook = ExtendedChartWorkbook("funnel", savedCache:=True, longFunnelLabels:=True)
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+            Dim bars = svg.Elements(SvgNs + "rect").Skip(1).ToArray()
+            Assert.That(bars.Select(Function(bar) CStr(bar.Attribute("fill"))).Distinct().Count(), [Is].EqualTo(1))
+            Dim labels = svg.Elements(SvgNs + "text").ToArray()
+            Dim category = labels.Single(Function(item) CStr(item.Attribute("aria-label")) = "Infrastructure projects with long delivery contracts")
+            Assert.That(category.Value, Does.EndWith("…"))
+            Assert.That(CStr(category.Attribute("text-anchor")), [Is].EqualTo("end"))
+            Assert.That(CDbl(category.Attribute("x")), [Is].LessThan(CDbl(bars(0).Attribute("x"))))
+            Assert.That(labels.Select(Function(item) item.Value), Does.Contain("2").And.Not.Contain("1"))
+        End Using
+    End Sub
+
     Private Shared Function ExtendedChartWorkbook(kind As String, savedCache As Boolean, Optional linkedCache As Boolean = False,
-                                                   Optional countryNames As Boolean = False) As OpenXmlExcelDataOperations
+                                                   Optional countryNames As Boolean = False, Optional longFunnelLabels As Boolean = False) As OpenXmlExcelDataOperations
         Dim categorical = kind <> "clusteredColumn" AndAlso kind <> "paretoLine"
         Dim hierarchy = kind = "sunburst" OrElse kind = "treemap"
         Dim layout = If(kind = "paretoLine", "clusteredColumn", kind)
@@ -111,6 +126,10 @@ Partial Public Class OpenXmlExcelOpsTest
         Dim parents = {"Parent A", "Parent A", "Parent B", "Parent B"}
         Dim labels = If(kind = "boxWhisker", {"East", "East", "West", "West"}, {"Leaf 1", "Leaf 2", "Leaf 3", "Leaf 4"})
         If countryNames Then labels = {"Deutschland", "FRA", "ITA", "Austria"}
+        If longFunnelLabels Then
+            labels = {"Core sales", "International wholesale contracts", "Infrastructure projects with long delivery contracts", "New leads"}
+            values = {"90", "4", "2", "1"}
+        End If
         Dim valueReference = "_xlchart.v1.1"
         Dim categoryReference = "_xlchart.v1.2"
         Dim numeric = New XElement(ChartExNs + "numDim", New XAttribute("type", If(hierarchy, "size", If(kind = "regionMap", "colorVal", "val"))))

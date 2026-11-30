@@ -144,19 +144,33 @@ Namespace ExcelOps
             If series.Values.Length = 0 Then Return
             Dim maximum = series.Values.Max(Function(value) value.GetValueOrDefault())
             If maximum <= 0 Then Return
-            Dim labelWidth = Math.Min(area.Width * 0.37, Enumerable.Range(0, series.Values.Length).Max(Function(index) series.Category(index).Length) * 6.0 + 13)
-            Dim center = area.Left + labelWidth + (area.Width - labelWidth) / 2
+            Const textSize As Double = 11
+            Dim categories = Enumerable.Range(0, series.Values.Length).Select(Function(index) series.Category(index)).ToArray()
+            Dim labelWidth = Math.Min(area.Width * 0.35, categories.Max(Function(caption) OpenXmlChartSvg.Measure(caption, textSize)) + 9)
+            Dim axisX = area.Left + labelWidth
+            Dim plotWidth = area.Width - labelWidth
+            Dim center = axisX + plotWidth / 2
             Dim slot = area.Height / series.Values.Length
             Dim axis = _plot.Elements(ChartExNamespace + "axis").FirstOrDefault()
             Dim gap = Number(CStr(Node(axis, "catScaling")?.Attribute("gapWidth"))).GetValueOrDefault(0.06)
             Dim height = slot / (1 + Math.Max(0, gap))
+            Dim valueVisibility = CStr(Node(Node(series.Node, "dataLabels"), "visibility")?.Attribute("value"))
+            Dim showValue = valueVisibility <> "0" AndAlso valueVisibility <> "false"
+            Segment(root, axisX, area.Top, axisX, area.Bottom, "#D9D9D9")
             For index = 0 To series.Values.Length - 1
                 Dim value = series.Values(index).GetValueOrDefault()
                 Dim y = area.Top + index * slot + (slot - height) / 2
-                Dim width = (area.Width - labelWidth) * Math.Max(0, value) / maximum
-                Rectangle(root, New Box(center - width / 2, y, width, height), Accent(palette, index))
-                WriteLabel(root, area.Left, y + height / 2 + 4, series.Category(index), "start")
-                If width >= 24 AndAlso height >= 12 Then WriteLabel(root, center, y + height / 2 + 4, N(value), color:="#FFFFFF")
+                Dim width = plotWidth * Math.Max(0, value) / maximum
+                Dim baseline = y + height / 2 + textSize * 0.35
+                Rectangle(root, New Box(center - width / 2, y, width, height), Accent(palette, 0))
+                If height >= textSize Then
+                    Dim category = categories(index)
+                    WriteLabel(root, axisX - 8, baseline, ShortenLabel(category, labelWidth - 11, textSize), "end", textSize, fullLabel:=category)
+                    Dim valueText = N(value)
+                    If showValue AndAlso width >= OpenXmlChartSvg.Measure(valueText, textSize) + 0.5 Then
+                        WriteLabel(root, center, baseline, valueText, size:=textSize, color:="#FFFFFF")
+                    End If
+                End If
             Next
         End Sub
 
@@ -264,8 +278,32 @@ Namespace ExcelOps
 
         Private Shared Sub DrawCategory(root As XElement, area As Box, x As Double, text As String, index As Integer, count As Integer)
             Dim skip = Math.Max(1, CInt(Math.Ceiling(count * 36 / area.Width)))
-            If index Mod skip = 0 Then WriteLabel(root, x, area.Bottom + 16, text)
+            If index Mod skip <> 0 Then Return
+            Dim width = Math.Min(area.Width / count * skip - 5, 2 * Math.Min(x, area.Left + area.Width - x) - 2)
+            WriteLabel(root, x, area.Bottom + 16, ShortenLabel(text, width, 12), fullLabel:=text)
         End Sub
+
+        Private Shared Function ShortenLabel(text As String, width As Double, size As Double) As String
+            If OpenXmlChartSvg.Measure(text, size) <= width Then Return text
+            Const ellipsis As String = "…"
+            Dim budget = width - OpenXmlChartSvg.Measure(ellipsis, size)
+            If budget < 0 Then Return String.Empty
+            Dim starts = StringInfo.ParseCombiningCharacters(text)
+            Dim low = 0
+            Dim high = starts.Length - 1
+            While low < high
+                Dim middle = (low + high + 1) \ 2
+                If OpenXmlChartSvg.Measure(text.Substring(0, starts(middle)), size) <= budget Then
+                    low = middle
+                Else
+                    high = middle - 1
+                End If
+            End While
+            Dim prefix = text.Substring(0, starts(low)).TrimEnd()
+            Dim word = prefix.LastIndexOf(" "c)
+            If word >= prefix.Length * 0.65 AndAlso word < text.Length - 1 Then prefix = prefix.Substring(0, word)
+            Return prefix & ellipsis
+        End Function
 
         Private Structure ChartScale
             Friend ReadOnly Minimum As Double
