@@ -245,6 +245,33 @@ Public Class OpenXmlFormulaCalculationTest
         End Using
     End Sub
 
+    ' Microsoft Excel uses worksheet approximations for integer-order Bessel functions.
+    <TestCase("BESSELJ(0,0)", 1.00000000283141)>
+    <TestCase("BESSELJ(0,1)", 0.0)>
+    <TestCase("BESSELJ(0.001,0)", 0.9999997528314128)>
+    <TestCase("BESSELJ(-2.5,3)", -0.21660040280734166)>
+    <TestCase("BESSELJ(1.9,2.9)", 0.3299258286697852)>
+    <TestCase("BESSELJ(8,1)", 0.2346283865070744)>
+    <TestCase("BESSELJ(8,2)", -0.11299371069092495)>
+    <TestCase("BESSELJ(9,0)", -0.09033361104236715)>
+    <TestCase("BESSELJ(0.5,4)", 0.0001607364763642876)>
+    <TestCase("BESSELY(0.25,0)", -0.9315730314941617)>
+    <TestCase("BESSELY(2.5,1)", 0.14591813750831284)>
+    <TestCase("BESSELY(8,0)", 0.22352148924968093)>
+    <TestCase("BESSELY(12,5)", -0.22981794649630774)>
+    Public Sub MatchesExcelsOrdinaryBesselApproximations(formula As String, expected As Double)
+        Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(), Options(),
+                                                          formulaEvaluationCulture:=CultureInfo.InvariantCulture)
+            workbook.WriteCellFormula(SheetName, 0, 0, formula, False)
+            workbook.WriteCellFormula(SheetName, 0, 1, "BESSELY(0,2)", False)
+            workbook.WriteCellFormula(SheetName, 0, 2, "BESSELJ(1,-0.5)", False)
+            workbook.RecalculateAll()
+            Assert.That(ReadResult(workbook, "A1"), [Is].EqualTo(expected).Within(0.000000000000002))
+            Assert.That(ReadResult(workbook, "B1"), [Is].EqualTo("#NUM!"))
+            Assert.That(ReadResult(workbook, "C1"), [Is].EqualTo("#NUM!"))
+        End Using
+    End Sub
+
     ' Compare the exact result with the reference Excel build, including whether the operation is at the outermost level.
     <TestCase("(1+7*2^-52)-1", 0.0)>
     <TestCase("(1+8*2^-52)-1", 1.7763568394002505E-15)>
