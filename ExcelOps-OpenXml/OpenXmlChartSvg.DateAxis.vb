@@ -55,23 +55,36 @@ Namespace ExcelOps
                 Return Math.Max(-2, Math.Min(3, (dateValue - _minimum) / (_maximum - _minimum)))
             End Function
 
-            Friend Iterator Function Ticks(availablePixels As Double) As IEnumerable(Of Double)
-                Dim unit = Value(_axis, "majorTimeUnit", Value(_axis, "baseTimeUnit", "days"))
+            Friend Iterator Function Ticks(availablePixels As Double, Optional minor As Boolean = False) As IEnumerable(Of Double)
+                Dim unit = Value(_axis, If(minor, "minorTimeUnit", "majorTimeUnit"), Value(_axis, "baseTimeUnit", "days"))
                 Dim approxDays = If(unit = "years", 365, If(unit = "months", 30, 1))
                 Dim defaults = Math.Max(1, Math.Ceiling((_maximum - _minimum) / approxDays / Math.Max(1, availablePixels / 85)))
-                Dim interval = Number(Value(_axis, "majorUnit")).GetValueOrDefault(defaults)
+                If minor Then defaults = Math.Max(1, Math.Floor(defaults / 5))
+                Dim interval = Number(Value(_axis, If(minor, "minorUnit", "majorUnit"))).GetValueOrDefault(defaults)
+                If minor AndAlso (interval <= 0 OrElse interval > 2958466) Then Return
                 If interval <= 0 OrElse interval > 2958466 Then Throw New NotSupportedException("The date axis major unit is out of range.")
                 Dim first = Math.Ceiling(_minimum)
                 If unit = "days" Then
                     Dim count = Math.Floor((_maximum - first) / interval)
+                    If minor AndAlso Double.IsInfinity(count) Then Return
+                    If minor AndAlso count > 1000 Then
+                        interval *= Math.Ceiling(count / 1000)
+                        count = Math.Floor((_maximum - first) / interval)
+                    End If
                     If count > 1000 Then Throw New NotSupportedException("The date axis has more than 1,000 major tick intervals.")
                     For index = 0 To CInt(Math.Max(-1, count))
                         Yield first + interval * index
                     Next
                     Return
                 End If
-                If unit <> "months" AndAlso unit <> "years" Then Throw New NotSupportedException($"The date axis unit '{unit}' is not supported.")
-                If interval <> Math.Truncate(interval) Then Throw New NotSupportedException("A calendar month or year interval must be an integer.")
+                If unit <> "months" AndAlso unit <> "years" Then
+                    If minor Then Return
+                    Throw New NotSupportedException($"The date axis unit '{unit}' is not supported.")
+                End If
+                If interval <> Math.Truncate(interval) Then
+                    If minor Then Return
+                    Throw New NotSupportedException("A calendar month or year interval must be an integer.")
+                End If
                 If first > If(_date1904, 2957003, 2958465) Then Return
                 Dim origin = If(_date1904, New DateTime(1904, 1, 1), New DateTime(1899, 12, 31))
                 Dim dateValue = origin.AddDays(If(Not _date1904 AndAlso first > 59, first - 1, first))
@@ -80,7 +93,10 @@ Namespace ExcelOps
                     Dim serial = (dateValue - origin).TotalDays
                     If Not _date1904 AndAlso dateValue >= New DateTime(1900, 3, 1) Then serial += 1
                     If serial > _maximum Then Exit Do
-                    If countTicks > 1000 Then Throw New NotSupportedException("The date axis has more than 1,000 major tick intervals.")
+                    If countTicks > 1000 Then
+                        If minor Then Return
+                        Throw New NotSupportedException("The date axis has more than 1,000 major tick intervals.")
+                    End If
                     If serial >= _minimum Then Yield serial
                     countTicks += 1
                     Dim months = interval * If(unit = "years", 12, 1)

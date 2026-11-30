@@ -19,6 +19,9 @@ Namespace ExcelOps
         Private ReadOnly _legendPosition As String
         Private ReadOnly _legendItems As List(Of (Name As String, Color As String, IsLine As Boolean))
         Private ReadOnly _font As String
+        Private ReadOnly _majorFont As String
+        Private ReadOnly _hasStylePreset As Boolean
+        Private ReadOnly _legendText As ChartTextStyle
         Private ReadOnly _date1904 As Boolean
         Private ReadOnly _numberFormats As New Dictionary(Of String, NumberFormat)(StringComparer.Ordinal)
         Private ReadOnly _categoryLabelAngle As Double
@@ -33,25 +36,33 @@ Namespace ExcelOps
         Private Const VerticalValueTickSpacing As Double = 32
         Private Const AutomaticVerticalTickSpacing As Double = 25
         Private Const HorizontalValueTickSpacing As Double = 60
-        Private Const LegendRowHeight As Double = 23.0
+        Private ReadOnly Property LegendRowHeight As Double
+            Get
+                Return Math.Max(23, _legendText.Size + 8)
+            End Get
+        End Property
 
         Friend Shared Function Render(chart As OpenXmlChartModel, name As String, width As Double, height As Double,
-                                      font As String, date1904 As Boolean) As Byte()
+                                      font As String, date1904 As Boolean, majorFont As String) As Byte()
             Using output As New MemoryStream()
                 Using writer = XmlWriter.Create(output, New XmlWriterSettings With {.Encoding = New UTF8Encoding(False), .OmitXmlDeclaration = True})
-                    Dim renderer As New OpenXmlChartSvg(chart, writer, width, height, font, date1904)
+                    Dim renderer As New OpenXmlChartSvg(chart, writer, width, height, font, date1904, majorFont)
                     renderer.Draw(name)
                 End Using
                 Return output.ToArray()
             End Using
         End Function
 
-        Private Sub New(chart As OpenXmlChartModel, writer As XmlWriter, width As Double, height As Double, font As String, date1904 As Boolean)
+        Private Sub New(chart As OpenXmlChartModel, writer As XmlWriter, width As Double, height As Double, font As String, date1904 As Boolean, majorFont As String)
             _chart = chart
             _writer = writer
             _width = width
             _height = height
             _font = font
+            _majorFont = majorFont
+            _hasStylePreset = chart.ChartSpace.Elements(ChartNamespace + "style").Any() OrElse
+                chart.ChartSpace.Elements(XName.Get("AlternateContent", "http://schemas.openxmlformats.org/markup-compatibility/2006")).
+                    Descendants(ChartNamespace + "style").Any()
             _date1904 = date1904
             Dim dateAxis = chart.CategoryAxis(chart.Groups(0))
             If dateAxis?.Name = ChartNamespace + "dateAx" Then
@@ -59,6 +70,7 @@ Namespace ExcelOps
                                                   allowGaps:=Not chart.Groups(0).IsSpatial)
             End If
             _legend = Child(chart.Chart, "legend")
+            _legendText = ReadTextStyle(_legend, AxisFontSize, "#595959")
             _legendPosition = Value(_legend, "legendPos", "r")
             If Not IsCircular AndAlso Not IsNumeric AndAlso Not IsRadar Then
                 _cartesianBands = _chart.Groups.Select(Function(item) New CartesianGroup(item, _chart.Count, _dateScale)).ToArray()
@@ -153,31 +165,35 @@ Namespace ExcelOps
                 ReserveValueAxisMargins(axes.YAxis, axes.YScale, False, left, right, top, bottom)
             ElseIf Not IsCircular AndAlso Not IsRadar AndAlso Not _chart.Groups(0).IsSpatial Then
                 Dim horizontal = _chart.Groups(0).Horizontal
-                Dim categoryAxis = _chart.CategoryAxis(_chart.Groups(0))
+                Dim primaryCategory = _chart.CategoryAxis(_chart.Groups(0))
                 For Each band In _cartesianBands.GroupBy(Function(item) _chart.Axis(item.Group, "valAx"))
                     Dim axis = band.Key
                     Dim scale = New AxisScale(axis, band.ToArray(), If(horizontal, right - left, bottom - top),
                                               If(horizontal, HorizontalValueTickSpacing, VerticalValueTickSpacing), AutoValueAxisFit.Category, horizontal)
                     ReserveValueAxisMargins(axis, scale, horizontal, left, right, top, bottom)
                 Next
-                If Not Enabled(categoryAxis, "delete") AndAlso Value(categoryAxis, "tickLblPos") <> "none" AndAlso _chart.Count > 0 Then
-                    Dim fontSize = TextSize(categoryAxis, AxisFontSize)
-                    Dim labelWidth = If(_chart.Categories.Length = 0, Measure(_chart.Count.ToString(CultureInfo.InvariantCulture), fontSize),
-                                        _chart.Categories(0).Select(Function(labelText) Measure(labelText, fontSize)).DefaultIfEmpty().Max())
-                    Dim far = AxisLabelsAtFarSide(categoryAxis)
-                    Dim titleSpace = If(Child(categoryAxis, "title") Is Nothing, 0, 17)
+                For Each categoryNode As XElement In _cartesianBands.Select(Function(band) _chart.CategoryAxis(band.Group)).
+                    Where(Function(axis) axis IsNot Nothing OrElse primaryCategory Is Nothing).Distinct()
+                    If Enabled(categoryNode, "delete") OrElse Value(categoryNode, "tickLblPos") = "none" OrElse _chart.Count = 0 Then Continue For
+                    Dim labelStyle = ReadAxisTextStyle(categoryNode)
+                    Dim fontSize = labelStyle.Size
+                    Dim labelWidth = CategoryLabelWidth(labelStyle)
+                    Dim far = AxisLabelsAtFarSide(categoryNode)
+                    Dim axisTitle = Child(categoryNode, "title")
+                    Dim titleSpace = If(axisTitle Is Nothing, 0, Math.Max(17, ReadAxisTextStyle(axisTitle, 12).Size + 5))
                     If horizontal Then
-                        Dim reserve = Math.Min(_width * 0.38, labelWidth + 5) + titleSpace
+                        Dim reserve = Math.Min(_width * 0.38, labelWidth + 5) + titleSpace + TickLabelClearance(categoryNode)
                         If far Then right -= reserve Else left += reserve
                     Else
                         Dim slot = Math.Max(1.0, right - left) / _chart.Count
-                        categoryAngle = CategoryLabelAngle(categoryAxis, labelWidth, slot)
-                        Dim radians = Math.Abs(categoryAngle) * Math.PI / 180
-                        Dim reserve = fontSize + 5 + Math.Min(_height * 0.45, Math.Sin(radians) * labelWidth) + titleSpace
-                        If Not Enabled(categoryAxis, "noMultiLvlLbl") Then reserve += Math.Max(0, _chart.Categories.Length - 1) * 15
+                        Dim angle = CategoryLabelAngle(categoryNode, labelWidth, slot)
+                        If categoryNode Is primaryCategory Then categoryAngle = angle
+                        Dim radians = Math.Abs(angle) * Math.PI / 180
+                        Dim reserve = fontSize + 5 + Math.Min(_height * 0.45, Math.Sin(radians) * labelWidth) + titleSpace + TickLabelClearance(categoryNode)
+                        If Not Enabled(categoryNode, "noMultiLvlLbl") Then reserve += Math.Max(0, _chart.Categories.Length - 1) * Math.Max(15, fontSize + 1)
                         If far Then top += reserve Else bottom -= reserve
                     End If
-                End If
+                Next
             End If
             Dim manualPlot = GetManualPlotBounds(outerPlot, New Bounds(left, top, right - left, bottom - top))
             If manualPlot.HasValue Then Return manualPlot.Value
@@ -187,18 +203,26 @@ Namespace ExcelOps
                               Math.Max(_height * 0.05, Math.Min(_height, bottom) - top))
         End Function
 
+        Private Function CategoryLabelWidth(style As ChartTextStyle) As Double
+            If _chart.Categories.Length = 0 Then Return Measure(_chart.Count.ToString(CultureInfo.InvariantCulture), style)
+            Return _chart.Categories(0).Select(Function(labelText) Measure(labelText, style)).DefaultIfEmpty().Max()
+        End Function
+
         Private Sub ReserveValueAxisMargins(axis As XElement, scale As AxisScale, horizontal As Boolean,
                                             ByRef left As Double, ByRef right As Double, ByRef top As Double, ByRef bottom As Double)
             If Enabled(axis, "delete") OrElse Value(axis, "tickLblPos") = "none" Then Return
-            Dim fontSize = TextSize(axis, AxisFontSize)
+            Dim labelStyle = ReadAxisTextStyle(axis)
             Dim reserve As Double
             If horizontal Then
-                reserve = fontSize + 5
+                reserve = labelStyle.Size + 5
             Else
                 Dim format = AxisFormat(axis, scale)
-                reserve = scale.Ticks().Select(Function(tick) Measure(FormatNumber(tick, format), fontSize)).DefaultIfEmpty().Max() + 7
+                Dim displayUnit = AxisDisplayUnit(axis)
+                reserve = scale.Ticks().Select(Function(tick) Measure(FormatNumber(tick / displayUnit, format), labelStyle)).DefaultIfEmpty().Max() + 7
             End If
-            If Child(axis, "title") IsNot Nothing Then reserve += 17
+            Dim title = Child(axis, "title")
+            If title IsNot Nothing Then reserve += Math.Max(17, ReadAxisTextStyle(title, 12).Size + 5)
+            reserve += TickLabelClearance(axis)
             Dim far = AxisLabelsAtFarSide(axis)
             If horizontal Then
                 If far Then top += reserve Else bottom -= reserve
@@ -233,11 +257,14 @@ Namespace ExcelOps
         End Function
 
         Private Function LegendWidth() As Double
-            Return Math.Min(_width * 0.45, 25 + _legendItems.Max(Function(item) Measure(item.Name, AxisFontSize)))
+            Return Math.Min(_width * 0.45, 25 + _legendItems.Max(Function(item) Measure(item.Name, _legendText)))
         End Function
 
-        Private Function LegendRows(Optional lineWidth As Double? = Nothing) As List(Of List(Of (Name As String, Color As String, IsLine As Boolean)))
-            Dim available = If(lineWidth, _width - 12)
+        Private Function LegendRows() As List(Of List(Of (Name As String, Color As String, IsLine As Boolean)))
+            Dim manual = Child(Child(_legend, "layout"), "manualLayout")
+            Dim manualWidth = Number(Value(manual, "w"))
+            Dim available = If(manualWidth.HasValue AndAlso manualWidth.Value > 0 AndAlso manualWidth.Value <= 1 AndAlso Value(manual, "wMode") <> "edge",
+                               manualWidth.GetValueOrDefault() * _width - 1.6 * _legendText.Size, _width - 12)
             Dim rows As New List(Of List(Of (Name As String, Color As String, IsLine As Boolean)))
             Dim occupied = 0.0
             For Each item In _legendItems
@@ -255,26 +282,25 @@ Namespace ExcelOps
         Private Sub DrawLegend()
             If _legendItems.Count = 0 Then Return
             Dim manual = Child(Child(_legend, "layout"), "manualLayout")
-            Dim fontSize = TextSize(_legend, AxisFontSize)
+            Dim fontSize = _legendText.Size
             Dim padding = fontSize * 0.8
             Dim firstBaseline = fontSize * 1.6
             Dim vertical = _legendPosition = "r" OrElse _legendPosition = "tr" OrElse _legendPosition = "l"
             If vertical Then
                 Dim x = If(_legendPosition = "l", 10, _width - LegendWidth() + 2)
-                Dim y = If(_legendPosition = "tr", _plot.Top + 12, (_height - _legendItems.Count * 16) / 2 + 12)
+                Dim rowHeight = Math.Max(16, fontSize + 2)
+                Dim y = If(_legendPosition = "tr", _plot.Top + 12, (_height - _legendItems.Count * rowHeight) / 2 + 12)
                 Dim position = ReadManualAnnotationPosition(manual, x - padding, y - firstBaseline)
                 If position.X.HasValue Then x = position.X.Value + padding
                 If position.Y.HasValue Then y = position.Y.Value + firstBaseline
                 Dim lineKeyWidth = If(position.X.HasValue OrElse position.Y.HasValue, fontSize * 2, 9)
                 For Each item In _legendItems
                     DrawLegendItem(item, x, y, lineKeyWidth)
-                    y += 16
+                    y += rowHeight
                 Next
                 Return
             End If
-            Dim width = Number(Value(manual, "w"))
-            Dim rows = LegendRows(If(width.HasValue AndAlso width.Value > 0 AndAlso width.Value <= 1 AndAlso Value(manual, "wMode") <> "edge",
-                                     width * _width - 2 * padding, Nothing))
+            Dim rows = LegendRows()
             Dim rowY = If(_legendPosition = "t", _plot.Top - rows.Count * LegendRowHeight + 10, _height - rows.Count * LegendRowHeight - 6)
             Dim manualY = ReadManualAnnotationPosition(manual, 0, rowY - firstBaseline).Y
             If manualY.HasValue Then rowY = manualY.Value + firstBaseline
@@ -296,11 +322,11 @@ Namespace ExcelOps
             Else
                 Rect(x, y - 8, 8, 8, item.Color)
             End If
-            Label(x + If(item.IsLine, lineWidth + 3, 12), y, item.Name, "start", TextSize(_legend, AxisFontSize), TextColor(_legend, "#595959"))
+            StyledLabel(x + If(item.IsLine, lineWidth + 3, 12), y, item.Name, "start", _legendText)
         End Sub
 
-        Private Shared Function LegendItemWidth(name As String) As Double
-            Return 24 + Measure(name, AxisFontSize)
+        Private Function LegendItemWidth(name As String) As Double
+            Return 24 + Measure(name, _legendText)
         End Function
 
         Private Function Category(index As Integer, Optional level As Integer = 0) As String
@@ -334,12 +360,6 @@ Namespace ExcelOps
 
         Private Function TextColor(element As XElement, fallback As String) As String
             Return _chart.Fill(Child(element, "txPr")?.Descendants(Art + "defRPr").FirstOrDefault(), fallback)
-        End Function
-
-        Private Function AxisTextColor(axis As XElement) As String
-            Dim preset = _chart.ChartSpace.Descendants(ChartNamespace + "style").Any()
-            Dim chartText = TextColor(_chart.ChartSpace, If(preset, "#595959", _chart.Palette(1)))
-            Return TextColor(axis, chartText)
         End Function
 
         Private Shared Function TextSize(element As XElement, fallback As Double) As Double
@@ -416,6 +436,23 @@ Namespace ExcelOps
             Return If(scale.Percent AndAlso (String.IsNullOrEmpty(format) OrElse format = "General"), "0%", format)
         End Function
 
+        Private Shared Function AxisDisplayUnit(axis As XElement) As Double
+            Dim units = Child(axis, "dispUnits")
+            Select Case Value(units, "builtInUnit")
+                Case "hundreds" : Return 1.0E2
+                Case "thousands" : Return 1.0E3
+                Case "tenThousands" : Return 1.0E4
+                Case "hundredThousands" : Return 1.0E5
+                Case "millions" : Return 1.0E6
+                Case "tenMillions" : Return 1.0E7
+                Case "hundredMillions" : Return 1.0E8
+                Case "billions" : Return 1.0E9
+                Case "trillions" : Return 1.0E12
+            End Select
+            Dim custom = Number(Value(units, "custUnit")).GetValueOrDefault()
+            Return If(custom > 0, custom, 1)
+        End Function
+
         Private Shared Function N(number As Double) As String
             Return number.ToString("0.###", CultureInfo.InvariantCulture)
         End Function
@@ -441,9 +478,11 @@ Namespace ExcelOps
             _writer.WriteEndElement()
         End Sub
 
-        Private Sub Path(data As String, fill As String, Optional stroke As String = "none", Optional width As Double = 0, Optional dash As String = Nothing)
+        Private Sub Path(data As String, fill As String, Optional stroke As String = "none", Optional width As Double = 0,
+                         Optional dash As String = Nothing, Optional cap As String = Nothing)
             Start("path", "d", data, "fill", fill, "stroke", stroke, "stroke-width", N(width))
             If dash IsNot Nothing Then _writer.WriteAttributeString("stroke-dasharray", dash)
+            If cap IsNot Nothing Then _writer.WriteAttributeString("stroke-linecap", cap)
             _writer.WriteEndElement()
         End Sub
 

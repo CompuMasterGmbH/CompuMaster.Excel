@@ -13,32 +13,52 @@ Namespace ExcelOps
             Dim scale = New AxisScale(valueAxis, group.Series.SelectMany(Function(series) series.Values), Math.Max(260, Math.Min(_plot.Width, _plot.Height)))
             Dim centerX = _plot.Left + _plot.Width / 2
             Dim centerY = _plot.Top + _plot.Height / 2
-            Dim fontSize = TextSize(categoryAxis, AxisFontSize)
-            Dim labelWidth = Enumerable.Range(0, _chart.Count).Max(Function(index) Measure(Category(index), fontSize))
+            Dim categoryText = ReadAxisTextStyle(categoryAxis)
+            Dim fontSize = categoryText.Size
+            Dim labelWidth = Enumerable.Range(0, _chart.Count).Max(Function(index) Measure(Category(index), categoryText))
             Dim radius = Math.Max(2, Math.Min(_plot.Width / 2 - Math.Min(labelWidth + 7, _plot.Width * 0.28), _plot.Height / 2 - fontSize - 8))
-            Dim catColor = TextColor(categoryAxis, "#595959")
-            Dim axisColor = _chart.Fill(Child(categoryAxis, "spPr")?.Element(Art + "ln"), "#D9D9D9")
-            Dim gridColor = _chart.Fill(Child(Child(valueAxis, "majorGridlines"), "spPr")?.Element(Art + "ln"), "#D9D9D9")
+            Dim categoryGrid = Child(categoryAxis, "majorGridlines")
+            Dim categoryStroke = If(categoryGrid Is Nothing, ReadAxisStroke(categoryAxis, "#D9D9D9"), ReadGridStroke(categoryGrid, "#D9D9D9"))
+            Dim majorGrid = Child(valueAxis, "majorGridlines")
+            Dim majorStroke = ReadGridStroke(majorGrid, "#D9D9D9")
+            Dim minorGrid = Child(valueAxis, "minorGridlines")
+            Dim valueStroke = ReadAxisStroke(valueAxis, "#BFBFBF")
+            Dim valueText = ReadAxisTextStyle(valueAxis)
+            Dim valueHidden = Enabled(valueAxis, "delete")
             Dim positions = Enumerable.Range(0, _chart.Count).Select(Function(index) 2 * Math.PI * index / _chart.Count - Math.PI / 2).ToArray()
 
-            If Not Enabled(valueAxis, "delete") Then
+            Dim minorMark = Value(valueAxis, "minorTickMark")
+            If minorGrid IsNot Nothing OrElse (Not valueHidden AndAlso HasTickMarks(minorMark)) Then
+                Dim minorStroke = ReadGridStroke(minorGrid, "#E7E7E7")
+                For Each tick In scale.MinorTicks(valueAxis)
+                    Dim distance = radius * scale.Ratio(tick)
+                    If minorGrid IsNot Nothing Then DrawRadarGrid(centerX, centerY, positions, distance, minorStroke)
+                    If Not valueHidden Then DrawAxisTick(centerY - distance, centerX, False, -1, minorMark, 2, valueStroke)
+                Next
+            End If
+            If Not valueHidden OrElse majorGrid IsNot Nothing Then
+                Dim format = AxisFormat(valueAxis, scale)
+                Dim displayUnit = AxisDisplayUnit(valueAxis)
                 For Each tick In scale.Ticks()
                     Dim distance = radius * scale.Ratio(tick)
-                    DrawRadarGrid(centerX, centerY, positions, distance, gridColor)
+                    DrawRadarGrid(centerX, centerY, positions, distance, majorStroke)
+                    If valueHidden Then Continue For
+                    DrawAxisTick(centerY - distance, centerX, False, -1, Value(valueAxis, "majorTickMark"), 4, valueStroke)
                     If Value(valueAxis, "tickLblPos") <> "none" Then
-                        Label(centerX - 4, centerY - distance + 4, FormatNumber(tick, AxisFormat(valueAxis, scale)), "end", TextSize(valueAxis, AxisFontSize), TextColor(valueAxis, "#595959"))
+                        StyledLabel(centerX - 4, centerY - distance + 4, FormatNumber(tick / displayUnit, format), "end", valueText)
                     End If
                 Next
             End If
-            If Not Enabled(categoryAxis, "delete") Then
+            Dim categoryHidden = Enabled(categoryAxis, "delete")
+            If Not categoryHidden OrElse categoryGrid IsNot Nothing Then
                 For index = 0 To _chart.Count - 1
                     Dim angle = positions(index)
                     Dim dx = Math.Cos(angle)
                     Dim dy = Math.Sin(angle)
-                    Line(centerX, centerY, centerX + dx * radius, centerY + dy * radius, axisColor, 1)
-                    If Value(categoryAxis, "tickLblPos") = "none" Then Continue For
+                    StrokeAxisLine(centerX, centerY, centerX + dx * radius, centerY + dy * radius, categoryStroke)
+                    If categoryHidden OrElse Value(categoryAxis, "tickLblPos") = "none" Then Continue For
                     Dim align = If(dx < -0.15, "end", If(dx > 0.15, "start", "middle"))
-                    Label(centerX + dx * (radius + 7), centerY + dy * (radius + 7) + fontSize * 0.35, Category(index), align, fontSize, catColor)
+                    StyledLabel(centerX + dx * (radius + 7), centerY + dy * (radius + 7) + fontSize * 0.35, Category(index), align, categoryText)
                 Next
             End If
 
@@ -76,15 +96,16 @@ Namespace ExcelOps
                 For Each point In points
                     If symbol <> "none" Then DrawMarker(marker, symbol, point.X, point.Y, PointColor(series, point.Index, color))
                     Dim info = DataLabel(group, series, point.Index, series.ValueAt(point.Index).GetValueOrDefault(), Nothing)
-                    Label(point.X + 4, point.Y - 4, info.Text, "start", info.Size, info.Color)
+                    StyledLabel(point.X + 4, point.Y - 4, info.Text, "start", info.Style)
                 Next
             Next
         End Sub
 
-        Private Sub DrawRadarGrid(centerX As Double, centerY As Double, positions As Double(), distance As Double, color As String)
-            If distance <= 0 Then Return
+        Private Sub DrawRadarGrid(centerX As Double, centerY As Double, positions As Double(), distance As Double,
+                                  stroke As (Color As String, Width As Double, Dash As String, Cap As String))
+            If distance <= 0 OrElse stroke.Color = "none" OrElse stroke.Width <= 0 Then Return
             Dim data = "M" & String.Join(" L", positions.Select(Function(angle) OnCircle(centerX, centerY, distance, angle))) & " Z"
-            Path(data, "none", color, 1)
+            Path(data, "none", stroke.Color, stroke.Width, stroke.Dash, stroke.Cap)
         End Sub
 
         Private Sub DrawStock(group As Group, scale As AxisScale, seriesOffset As Integer, reversed As Boolean, onTicks As Boolean)
@@ -181,7 +202,7 @@ Namespace ExcelOps
                     Dim height = 2 * secondRadius * share
                     Rect(secondLeft, bottom - height, secondRadius * 0.7, height, color, "#FFFFFF", 1)
                     Dim info = DataLabel(group, series, index, series.ValueAt(index).GetValueOrDefault(), points(index) / total)
-                    Label(secondX, bottom - height / 2 + info.Size * 0.33, info.Text, "middle", info.Size, info.Color)
+                    StyledLabel(secondX, bottom - height / 2 + info.Size * 0.33, info.Text, "middle", info.Style)
                     bottom -= height
                 Else
                     Dim finish = angle + share * 2 * Math.PI
@@ -232,7 +253,7 @@ Namespace ExcelOps
             Dim info = DataLabel(group, series, index, series.ValueAt(index).GetValueOrDefault(), share)
             Dim distance = If(info.Position = "outEnd", radius + 10, If(info.Position = "inEnd", radius - 7, radius * 0.65))
             Dim align = If(info.Position = "outEnd", If(Math.Cos(angle) < 0, "end", "start"), "middle")
-            Label(x + Math.Cos(angle) * distance, y + Math.Sin(angle) * distance + info.Size * 0.33, info.Text, align, info.Size, info.Color)
+            StyledLabel(x + Math.Cos(angle) * distance, y + Math.Sin(angle) * distance + info.Size * 0.33, info.Text, align, info.Style)
         End Sub
     End Class
 

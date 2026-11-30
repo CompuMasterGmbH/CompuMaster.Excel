@@ -34,10 +34,11 @@ Namespace ExcelOps
                 Path(face.Data, face.Fill, If(joinFaces, face.Fill, face.Stroke), If(joinFaces, 0.4, 1))
             Next
             If topDown AndAlso Not Enabled(categoryAxis, "delete") Then
+                Dim style = ReadAxisTextStyle(categoryAxis, 11)
                 For index = 0 To _chart.Count - 1
                     Dim x = SpatialCategory(index, centered)
                     Dim point = scene.Project(New SpatialPoint(If(reversed, 1 - x, x), 0, 1))
-                    Label(point.X, point.Y + 17, Category(index), "middle", 11, "#595959")
+                    StyledLabel(point.X, point.Y + 17, Category(index), "middle", style)
                 Next
             End If
         End Sub
@@ -68,59 +69,107 @@ Namespace ExcelOps
 
         Private Sub DrawSpatialAxes(scene As Projection, group As Group, scale As AxisScale, valueAxis As XElement,
                                     categoryAxis As XElement, depthAxis As XElement, centered As Boolean, reversed As Boolean)
-            Dim valueAxisColor = _chart.Fill(Child(valueAxis, "spPr")?.Element(Art + "ln"), "#898989")
-            Dim categoriesColor = _chart.Fill(Child(categoryAxis, "spPr")?.Element(Art + "ln"), "#898989")
-            If Not Enabled(valueAxis, "delete") Then
-                Dim grid = Child(valueAxis, "majorGridlines")
-                Dim gridColor = _chart.Fill(Child(grid, "spPr")?.Element(Art + "ln"), "#8C8C8C")
+            Dim valueStroke = ReadAxisStroke(valueAxis, "#898989")
+            Dim categoryStroke = ReadAxisStroke(categoryAxis, "#898989")
+            Dim valueHidden = Enabled(valueAxis, "delete")
+            Dim grid = Child(valueAxis, "majorGridlines")
+            Dim minorGrid = Child(valueAxis, "minorGridlines")
+            Dim minorMark = Value(valueAxis, "minorTickMark")
+            If minorGrid IsNot Nothing OrElse (Not valueHidden AndAlso HasTickMarks(minorMark)) Then
+                Dim minorStroke = ReadGridStroke(minorGrid, "#E7E7E7")
+                For Each tick In scale.MinorTicks(valueAxis)
+                    DrawSpatialValueTick(scene, group.Horizontal, scale.Ratio(tick), minorGrid IsNot Nothing, minorStroke,
+                                         If(valueHidden, Nothing, minorMark), 2, valueStroke)
+                Next
+            End If
+            If Not valueHidden OrElse grid IsNot Nothing Then
+                Dim gridStroke = ReadGridStroke(grid, "#8C8C8C")
                 Dim format = AxisFormat(valueAxis, scale)
+                Dim displayUnit = AxisDisplayUnit(valueAxis)
+                Dim valueText = ReadAxisTextStyle(valueAxis, 11)
                 For Each tick In scale.Ticks()
                     Dim fraction = scale.Ratio(tick)
-                    Dim edge = If(group.Horizontal, New SpatialPoint(fraction, 0, 0), New SpatialPoint(0, fraction, 0))
-                    Dim frontEdge = If(group.Horizontal, New SpatialPoint(fraction, 0, 1), New SpatialPoint(0, fraction, 1))
-                    Dim opposite = If(group.Horizontal, New SpatialPoint(fraction, 1, 0), New SpatialPoint(1, fraction, 0))
-                    Dim back = scene.Project(edge)
-                    Dim front = scene.Project(frontEdge)
-                    Dim oppositeBack = scene.Project(opposite)
-                    If grid IsNot Nothing OrElse valueAxis Is Nothing Then
-                        Line(front.X, front.Y, back.X, back.Y, gridColor, 1)
-                        Line(back.X, back.Y, oppositeBack.X, oppositeBack.Y, gridColor, 1)
-                    End If
-                    If Value(valueAxis, "tickLblPos") <> "none" Then
-                        Label(front.X - 5, front.Y + If(group.Horizontal, 10, 4), FormatNumber(tick, format), "end", 11, "#595959")
+                    DrawSpatialValueTick(scene, group.Horizontal, fraction, grid IsNot Nothing OrElse valueAxis Is Nothing, gridStroke,
+                                         If(valueHidden, Nothing, Value(valueAxis, "majorTickMark")), 4, valueStroke)
+                    If Not valueHidden AndAlso Value(valueAxis, "tickLblPos") <> "none" Then
+                        Dim front = scene.Project(If(group.Horizontal, New SpatialPoint(fraction, 0, 1), New SpatialPoint(0, fraction, 1)))
+                        StyledLabel(front.X - 5, front.Y + If(group.Horizontal, 10, 4), FormatNumber(tick / displayUnit, format), "end", valueText)
                     End If
                 Next
-                If Not group.Horizontal Then
+                If Not valueHidden AndAlso Not group.Horizontal Then
                     Dim lower = scene.Project(New SpatialPoint(0, 0, 1))
                     Dim upper = scene.Project(New SpatialPoint(0, 1, 1))
-                    Line(lower.X, lower.Y, upper.X, upper.Y, valueAxisColor, 1)
+                    StrokeAxisLine(lower.X, lower.Y, upper.X, upper.Y, valueStroke)
                 End If
             End If
             Dim frontLeft = scene.Project(New SpatialPoint(0, 0, 1))
             Dim frontRight = scene.Project(New SpatialPoint(1, 0, 1))
             Dim backRight = scene.Project(New SpatialPoint(1, 0, 0))
-            If Not Enabled(categoryAxis, "delete") Then Line(frontLeft.X, frontLeft.Y, frontRight.X, frontRight.Y, categoriesColor, 1)
+            If Not Enabled(categoryAxis, "delete") Then StrokeAxisLine(frontLeft.X, frontLeft.Y, frontRight.X, frontRight.Y, categoryStroke)
             Line(frontRight.X, frontRight.Y, backRight.X, backRight.Y, "#898989", 1)
             If depthAxis IsNot Nothing AndAlso Not Enabled(depthAxis, "delete") AndAlso Value(depthAxis, "tickLblPos") <> "none" Then
+                Dim depthText = ReadAxisTextStyle(depthAxis, 10)
                 For index = 0 To group.Series.Length - 1
                     Dim depth = SeriesTrack(group, index)
                     Dim z = If(group.IsSurface, depth / Math.Max(1.0, group.Series.Length - 1), (depth + 0.5) / group.Series.Length)
                     Dim point = scene.Project(New SpatialPoint(1, 0, z))
-                    Label(point.X + 5, point.Y + 5, group.Series(index).Name, "start", 10, "#595959")
+                    StyledLabel(point.X + 5, point.Y + 5, group.Series(index).Name, "start", depthText)
                 Next
             End If
-            If Enabled(categoryAxis, "delete") OrElse Value(categoryAxis, "tickLblPos") = "none" Then Return
+            Dim categoryHidden = Enabled(categoryAxis, "delete")
+            Dim categoryMajor = Child(categoryAxis, "majorGridlines")
+            Dim categoryMinor = Child(categoryAxis, "minorGridlines")
+            Dim categoryMark = If(categoryHidden, Nothing, Value(categoryAxis, "majorTickMark"))
+            Dim categoryMinorMark = If(categoryHidden, Nothing, Value(categoryAxis, "minorTickMark"))
+            If categoryMajor IsNot Nothing OrElse categoryMinor IsNot Nothing OrElse HasTickMarks(categoryMark) OrElse HasTickMarks(categoryMinorMark) Then
+                Dim fractions = CategoryTickFractions(categoryAxis, Not centered, _plot.Width).ToArray()
+                If categoryMinor IsNot Nothing OrElse HasTickMarks(categoryMinorMark) Then
+                    Dim stroke = ReadGridStroke(categoryMinor, "#E7E7E7")
+                    For Each fraction In MinorCategoryFractions(fractions, _plot.Width)
+                        DrawSpatialCategoryTick(scene, group.Horizontal, If(reversed, 1 - fraction, fraction), categoryMinor IsNot Nothing,
+                                                stroke, categoryMinorMark, 2, categoryStroke)
+                    Next
+                End If
+                Dim majorStroke = ReadGridStroke(categoryMajor, "#D9D9D9")
+                For Each fraction In fractions
+                    DrawSpatialCategoryTick(scene, group.Horizontal, If(reversed, 1 - fraction, fraction), categoryMajor IsNot Nothing,
+                                            majorStroke, categoryMark, 4, categoryStroke)
+                Next
+            End If
+            If categoryHidden OrElse Value(categoryAxis, "tickLblPos") = "none" Then Return
+            Dim categoryText = ReadAxisTextStyle(categoryAxis, 11)
             Dim stepSize = Math.Max(1, IntValue(categoryAxis, "tickLblSkip", CInt(Math.Ceiling(_chart.Count * 23 / _plot.Width))))
             For index = 0 To _chart.Count - 1 Step stepSize
                 Dim fraction = SpatialCategory(index, centered)
                 If reversed Then fraction = 1 - fraction
                 Dim point = scene.Project(If(group.Horizontal, New SpatialPoint(0, fraction, 0), New SpatialPoint(fraction, 0, 1)))
-                If Value(categoryAxis, "majorTickMark") = "out" Then
-                    Line(point.X, point.Y, point.X - If(group.Horizontal, 4, 0), point.Y + If(group.Horizontal, 0, 4), categoriesColor, 1)
-                End If
-                Label(point.X + If(group.Horizontal, -6, 0), point.Y + If(group.Horizontal, 4, 17), Category(index),
-                      If(group.Horizontal, "end", "middle"), 11, "#595959")
+                StyledLabel(point.X + If(group.Horizontal, -6, 0), point.Y + If(group.Horizontal, 4, 17), Category(index),
+                            If(group.Horizontal, "end", "middle"), categoryText)
             Next
+        End Sub
+
+        Private Sub DrawSpatialValueTick(scene As Projection, horizontal As Boolean, fraction As Double, grid As Boolean,
+                                         gridStroke As (Color As String, Width As Double, Dash As String, Cap As String), mark As String, length As Double,
+                                         axisStroke As (Color As String, Width As Double, Dash As String, Cap As String))
+            Dim back = scene.Project(If(horizontal, New SpatialPoint(fraction, 0, 0), New SpatialPoint(0, fraction, 0)))
+            Dim front = scene.Project(If(horizontal, New SpatialPoint(fraction, 0, 1), New SpatialPoint(0, fraction, 1)))
+            Dim opposite = scene.Project(If(horizontal, New SpatialPoint(fraction, 1, 0), New SpatialPoint(1, fraction, 0)))
+            If grid Then
+                StrokeAxisLine(front.X, front.Y, back.X, back.Y, gridStroke)
+                StrokeAxisLine(back.X, back.Y, opposite.X, opposite.Y, gridStroke)
+            End If
+            DrawAxisTick(If(horizontal, front.X, front.Y), If(horizontal, front.Y, front.X), horizontal, If(horizontal, 1, -1), mark, length, axisStroke)
+        End Sub
+
+        Private Sub DrawSpatialCategoryTick(scene As Projection, horizontal As Boolean, fraction As Double, grid As Boolean,
+                                            gridStroke As (Color As String, Width As Double, Dash As String, Cap As String), mark As String, length As Double,
+                                            axisStroke As (Color As String, Width As Double, Dash As String, Cap As String))
+            Dim start = scene.Project(If(horizontal, New SpatialPoint(0, fraction, 0), New SpatialPoint(fraction, 0, 1)))
+            If grid Then
+                Dim finish = scene.Project(If(horizontal, New SpatialPoint(1, fraction, 0), New SpatialPoint(fraction, 0, 0)))
+                StrokeAxisLine(start.X, start.Y, finish.X, finish.Y, gridStroke)
+            End If
+            DrawAxisTick(If(horizontal, start.Y, start.X), If(horizontal, start.X, start.Y), Not horizontal, If(horizontal, -1, 1), mark, length, axisStroke)
         End Sub
 
         Private Sub ProjectColumns(scene As Projection, faces As List(Of ProjectedFace), group As Group, band As CartesianGroup, scale As AxisScale)
@@ -389,7 +438,7 @@ Namespace ExcelOps
                 _writer.WriteEndElement()
                 Dim data = DataLabel(group, series, sector.Index, series.Values(sector.Index).Value, shares(sector.Index) / sum)
                 Dim midpoint = (sector.Start + sector.Finish) / 2
-                Label(sector.X + Math.Cos(midpoint) * radius * 0.64, sector.Y + Math.Sin(midpoint) * radius * 0.64 * tilt, data.Text, "middle", data.Size, data.Color)
+                StyledLabel(sector.X + Math.Cos(midpoint) * radius * 0.64, sector.Y + Math.Sin(midpoint) * radius * 0.64 * tilt, data.Text, "middle", data.Style)
             Next
         End Sub
 

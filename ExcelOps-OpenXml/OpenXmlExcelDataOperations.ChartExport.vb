@@ -67,7 +67,9 @@ Namespace ExcelOps
             End Using
             Dim format = ChartFormat(options)
             Dim palette As String() = Nothing
-            Dim font = WorkbookPart.ThemePart?.Theme?.ThemeElements?.FontScheme?.MinorFont?.LatinFont?.Typeface?.Value
+            Dim scheme = WorkbookPart.ThemePart?.Theme?.ThemeElements?.FontScheme
+            Dim font = scheme?.MinorFont?.LatinFont?.Typeface?.Value
+            Dim majorFont = scheme?.MajorFont?.LatinFont?.Typeface?.Value
             Dim date1904 = If(WorkbookPart.Workbook.WorkbookProperties?.Date1904?.Value, False)
             For Each anchor In root.Elements()
                 If Not anchor.Descendants().Any(AddressOf IsChartLink) Then Continue For
@@ -107,7 +109,7 @@ Namespace ExcelOps
                         If classicPart IsNot Nothing Then
                             Dim model = New OpenXmlChartModel(chartSpace, palette, Function(formula) ReadChartReference(formula, referenceSheet),
                                                               Function(id) ReadEmbeddedChartPicture(classicPart, id))
-                            svg = OpenXmlChartSvg.Render(model, name, rectangle.Width, rectangle.Height, If(font, "Calibri"), date1904)
+                            svg = OpenXmlChartSvg.Render(model, name, rectangle.Width, rectangle.Height, If(font, "Calibri"), date1904, majorFont)
                             title = model.Title
                         Else
                             Dim model = New OpenXmlExtendedChart(chartSpace, Function(formula, levelRows) ReadExtendedChartReference(formula, referenceSheet, levelRows),

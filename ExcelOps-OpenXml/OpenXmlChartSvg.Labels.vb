@@ -61,7 +61,7 @@ Namespace ExcelOps
                 If item.Info.LeaderStyle IsNot Nothing AndAlso (item.External OrElse item.Info.ManualLayout IsNot Nothing) Then
                     DrawDataLabelLeader(item.Info, position, item.EdgeX, item.EdgeY)
                 End If
-                Label(position.X, position.Y, item.Info.Text, position.Align, item.Info.Size, item.Info.Color)
+                StyledLabel(position.X, position.Y, item.Info.Text, position.Align, item.Info.Style)
             Next
         End Sub
 
@@ -137,11 +137,11 @@ Namespace ExcelOps
                                    Optional numericCategory As String = Nothing, Optional bubbleSize As Double? = Nothing) As ChartDataLabel
             Dim groupLabels = Child(group.Xml, "dLbls")
             Dim seriesLabels = Child(series.Xml, "dLbls")
-            If groupLabels Is Nothing AndAlso seriesLabels Is Nothing Then Return New ChartDataLabel(String.Empty, Nothing, 0, Nothing, Nothing, Nothing)
+            If groupLabels Is Nothing AndAlso seriesLabels Is Nothing Then Return New ChartDataLabel(String.Empty, Nothing, Nothing, Nothing, Nothing)
             Dim individual = If(seriesLabels?.Elements(ChartNamespace + "dLbl").FirstOrDefault(Function(node) IntValue(node, "idx", -1) = index),
                                 groupLabels?.Elements(ChartNamespace + "dLbl").FirstOrDefault(Function(node) IntValue(node, "idx", -1) = index))
             Dim options = {individual, seriesLabels, groupLabels}
-            If LabelOption(options, "delete", "0") = "1" Then Return New ChartDataLabel(String.Empty, Nothing, 0, Nothing, Nothing, Nothing)
+            If LabelOption(options, "delete", "0") = "1" Then Return New ChartDataLabel(String.Empty, Nothing, Nothing, Nothing, Nothing)
             Dim style = options.FirstOrDefault(Function(node) Child(node, "txPr") IsNot Nothing)
             Dim format = options.Select(Function(node) CStr(Child(node, "numFmt")?.Attribute("formatCode"))).FirstOrDefault(Function(code) code IsNot Nothing)
             Dim valueList As New List(Of String)
@@ -150,7 +150,7 @@ Namespace ExcelOps
             Else
                 If LabelOption(options, "showSerName", "0") = "1" Then valueList.Add(series.Name)
                 If LabelOption(options, "showCatName", "0") = "1" Then valueList.Add(If(numericCategory, Category(index)))
-                If LabelOption(options, "showVal", "0") = "1" Then valueList.Add(FormatNumber(raw, format))
+                If LabelOption(options, "showVal", "0") = "1" Then valueList.Add(FormatNumber(raw, If(format, series.ValueFormat)))
                 If bubbleSize.HasValue AndAlso LabelOption(options, "showBubbleSize", "0") = "1" Then valueList.Add(FormatNumber(bubbleSize.Value, format))
                 If share.HasValue AndAlso LabelOption(options, "showPercent", "0") = "1" Then valueList.Add(FormatNumber(share.Value, If(format, "0%")))
             End If
@@ -161,7 +161,7 @@ Namespace ExcelOps
             Dim leader = If(LabelOption(options, "showLeaderLines", "0") = "1",
                             options.Select(Function(node) Child(node, "leaderLines")).FirstOrDefault(Function(item) item IsNot Nothing), Nothing)
             Return New ChartDataLabel(String.Join(If(separator, ", "), valueList), position,
-                                      TextSize(style, If(IsCircular, 12, 11)), TextColor(style, "#404040"), manualLayout, leader)
+                                      ReadTextStyle(style, If(IsCircular, 12, 11), "#404040"), manualLayout, leader)
         End Function
 
         Private Sub DrawPointDataLabel(info As ChartDataLabel, x As Double, y As Double)
@@ -176,12 +176,12 @@ Namespace ExcelOps
 
         Private Sub DrawDataLabel(info As ChartDataLabel, x As Double, y As Double, align As String)
             Dim placement = PositionDataLabel(info, x, y, align)
-            Label(placement.X, placement.Y, info.Text, placement.Align, info.Size, info.Color)
+            StyledLabel(placement.X, placement.Y, info.Text, placement.Align, info.Style)
         End Sub
 
         Private Function PositionDataLabel(info As ChartDataLabel, x As Double, y As Double, align As String) As (X As Double, Y As Double, Align As String)
             If info.ManualLayout Is Nothing Then Return (x, y, align)
-            Dim textWidth = info.Text.Split(ChrW(10)).Max(Function(line) Measure(line, info.Size))
+            Dim textWidth = info.Text.Split(ChrW(10)).Max(Function(line) Measure(line, info.Style))
             Dim padding = info.Size * 0.75
             Dim textLeft = x - If(align = "end", textWidth, If(align = "middle", textWidth / 2, 0))
             Dim saved = ReadManualAnnotationPosition(info.ManualLayout, textLeft - padding, y - info.Size * 1.3)
@@ -204,16 +204,20 @@ Namespace ExcelOps
         Private Structure ChartDataLabel
             Friend ReadOnly Text As String
             Friend ReadOnly Position As String
-            Friend ReadOnly Size As Double
-            Friend ReadOnly Color As String
+            Friend ReadOnly Style As ChartTextStyle
             Friend ReadOnly ManualLayout As XElement
             Friend ReadOnly LeaderStyle As XElement
 
-            Friend Sub New(text As String, position As String, size As Double, color As String, manualLayout As XElement, leaderStyle As XElement)
+            Friend ReadOnly Property Size As Double
+                Get
+                    Return Style.Size
+                End Get
+            End Property
+
+            Friend Sub New(text As String, position As String, style As ChartTextStyle, manualLayout As XElement, leaderStyle As XElement)
                 Me.Text = text
                 Me.Position = position
-                Me.Size = size
-                Me.Color = color
+                Me.Style = style
                 Me.ManualLayout = manualLayout
                 Me.LeaderStyle = leaderStyle
             End Sub

@@ -59,6 +59,55 @@ Partial Public Class OpenXmlExcelOpsTest
     End Sub
 
     <Test>
+    Public Sub OpenXmlChartExport_UsesSavedAxisStrokesTicksAndBothGridLevels()
+        Using workbook = ChartExportWorkbook("styled-column")
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+            Dim lines = svg.Elements(SvgNs + "line").ToArray()
+            Dim axis = lines.Single(Function(line) CStr(line.Attribute("stroke")) = "#884422" AndAlso line.Attribute("stroke-dasharray") IsNot Nothing)
+            Assert.That(CStr(axis.Attribute("stroke-width")), [Is].EqualTo("2"))
+            Assert.That(CStr(axis.Attribute("stroke-dasharray")), [Is].EqualTo("6 4"))
+            Dim marks = lines.Where(Function(line) CStr(line.Attribute("stroke")) = "#884422" AndAlso line.Attribute("stroke-dasharray") Is Nothing).ToArray()
+            Assert.That(marks, Has.Length.EqualTo(13))
+            Assert.That(marks.Count(Function(line) System.Math.Abs(System.Math.Abs(CDbl(line.Attribute("x2")) - CDbl(line.Attribute("x1"))) - 8) < 0.001), [Is].EqualTo(4))
+            Assert.That(lines.Count(Function(line) CStr(line.Attribute("stroke")) = "#778899"), [Is].EqualTo(9))
+            Assert.That(lines.Count(Function(line) CStr(line.Attribute("stroke")) = "#112233"), [Is].EqualTo(4))
+        End Using
+    End Sub
+
+    <TestCase("styled-column")>
+    <TestCase("styled-radar")>
+    <TestCase("styled-spatial")>
+    Public Sub OpenXmlChartExport_PreservesLabelFontsAndGridlineStroke(kind As String)
+        Using workbook = ChartExportWorkbook(kind)
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+            Dim label = svg.Descendants(SvgNs + "text").First(Function(item) item.Value = "12")
+            Assert.That(CStr(label.Attribute("font-family")), Does.StartWith("Arial,"))
+            Assert.That(CStr(label.Attribute("font-weight")), [Is].EqualTo("bold"))
+            Dim legend = svg.Descendants(SvgNs + "text").Single(Function(item) item.Value = "First")
+            Assert.That(CStr(legend.Attribute("font-family")), Does.StartWith("Courier New,"))
+            Assert.That(CStr(legend.Attribute("font-style")), [Is].EqualTo("italic"))
+            Assert.That(CStr(legend.Attribute("font-size")), [Is].EqualTo("20"))
+            Assert.That(svg.Descendants().Any(Function(item) CStr(item.Attribute("stroke")) = "#778899" AndAlso
+                CStr(item.Attribute("stroke-width")) = "1.5" AndAlso CStr(item.Attribute("stroke-dasharray")) = "4.5 3"), [Is].True)
+        End Using
+    End Sub
+
+    <TestCase("builtInUnit", "millions")>
+    <TestCase("custUnit", "1000000")>
+    Public Sub OpenXmlChartExport_ScalesAxisLabelsAndPreservesTheSeriesFormat(unitElement As String, unitValue As String)
+        Using workbook = ChartExportWorkbook("styled-units-" & unitElement & "-" & unitValue)
+            Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
+            Dim labels = svg.Descendants(SvgNs + "text").ToArray()
+            Dim title = labels.Single(Function(item) item.Value = "Amount")
+            Assert.That(CStr(title.Attribute("font-family")), Does.StartWith("Times New Roman,"))
+            Assert.That(CStr(title.Attribute("font-weight")), [Is].EqualTo("bold"))
+            Assert.That(CStr(title.Attribute("font-size")), [Is].EqualTo("16"))
+            Assert.That(labels.Select(Function(item) item.Value), Does.Contain("4.0").And.Contain("1,250,000"))
+            Assert.That(svg.Elements(SvgNs + "line").Count(Function(item) CStr(item.Attribute("stroke")) = "#868686"), [Is].EqualTo(5))
+        End Using
+    End Sub
+
+    <Test>
     Public Sub OpenXmlChartExport_DrawsTheEntireHoleOfASingleSliceDoughnut()
         Using workbook = ChartExportWorkbook("doughnut-single")
             Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
@@ -152,7 +201,8 @@ Partial Public Class OpenXmlExcelOpsTest
             Dim svg = XElement.Parse(Encoding.UTF8.GetString(workbook.ExportWorksheetCharts("Data").Single().ToArray()))
             Dim horizontal = svg.Elements(SvgNs + "line").Where(Function(line) CStr(line.Attribute("y1")) = CStr(line.Attribute("y2"))).ToArray()
             Dim categoryAxis = horizontal.Single(Function(line) CStr(line.Attribute("stroke")) = "#BFBFBF")
-            Dim grid = horizontal.Where(Function(line) CStr(line.Attribute("stroke")) = "#D9D9D9").ToArray()
+            Dim grid = horizontal.Where(Function(line) line IsNot categoryAxis).ToArray()
+            Assert.That(grid, Has.Length.GreaterThan(3))
             Assert.That(CDbl(categoryAxis.Attribute("y1")), [Is].EqualTo(CDbl(grid(3).Attribute("y1"))).Within(0.01))
         End Using
     End Sub
@@ -830,7 +880,36 @@ Partial Public Class OpenXmlExcelOpsTest
         Dim legend = "<c:legend><c:legendPos val='b'/></c:legend>"
         Dim chartFlags = ""
         Dim title = "<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Example &lt;chart&gt; &amp; totals</a:t></a:r></a:p></c:rich></c:tx></c:title>"
+        Dim groupParts = group.Split("-"c)
+        If group.StartsWith("styled-units-", StringComparison.Ordinal) Then group = "styled-units"
         Select Case group
+            Case "styled-units"
+                first = FixtureSeries("First", 0, {1250000, 2500000, 3750000}).Replace(">General<", ">#,##0<")
+                primary = "<c:barChart><c:barDir val='col'/><c:grouping val='clustered'/>" & first &
+                    "<c:dLbls><c:showVal val='1'/></c:dLbls><c:axId val='1'/><c:axId val='2'/></c:barChart>"
+                axes = "<c:catAx><c:axId val='1'/><c:scaling/><c:axPos val='b'/><c:crossAx val='2'/></c:catAx>" &
+                    "<c:valAx><c:axId val='2'/><c:scaling><c:max val='4000000'/><c:min val='0'/></c:scaling><c:axPos val='l'/>" &
+                    "<c:majorGridlines/><c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p>" &
+                    "<a:pPr><a:defRPr sz='1200'><a:latin typeface='Times New Roman'/></a:defRPr></a:pPr>" &
+                    "<a:r><a:rPr b='1'/><a:t>Amount</a:t></a:r></a:p></c:rich></c:tx></c:title>" &
+                    "<c:numFmt formatCode='0.0' sourceLinked='0'/><c:crossAx val='1'/><c:majorUnit val='1000000'/>" &
+                    $"<c:dispUnits><c:{groupParts(2)} val='{groupParts(3)}'/></c:dispUnits></c:valAx>"
+            Case "styled-column", "styled-radar", "styled-spatial"
+                Dim family = If(group = "styled-radar", "radarChart", If(group = "styled-spatial", "bar3DChart", "barChart"))
+                Dim options = If(group = "styled-radar", "<c:radarStyle val='standard'/>", "<c:barDir val='col'/><c:grouping val='clustered'/>")
+                first = FixtureSeries("First", 0, {1, 5, 9})
+                primary = $"<c:{family}>{options}{first}<c:axId val='1'/><c:axId val='2'/></c:{family}>"
+                legend = "<c:legend><c:legendPos val='b'/>" &
+                    "<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz='1500' i='1'><a:latin typeface='Courier New'/></a:defRPr></a:pPr></a:p></c:txPr></c:legend>"
+                axes = "<c:catAx><c:axId val='1'/><c:scaling/><c:axPos val='b'/>" &
+                    "<c:majorGridlines><c:spPr><a:ln><a:solidFill><a:srgbClr val='112233'/></a:solidFill></a:ln></c:spPr></c:majorGridlines>" &
+                    "<c:crossAx val='2'/></c:catAx>" &
+                    "<c:valAx><c:axId val='2'/><c:scaling><c:max val='12'/><c:min val='0'/></c:scaling><c:axPos val='l'/>" &
+                    "<c:minorGridlines><c:spPr><a:ln w='14288'><a:solidFill><a:srgbClr val='778899'/></a:solidFill><a:prstDash val='dash'/></a:ln></c:spPr></c:minorGridlines>" &
+                    "<c:majorTickMark val='cross'/><c:minorTickMark val='in'/>" &
+                    "<c:spPr><a:ln w='19050'><a:solidFill><a:srgbClr val='884422'/></a:solidFill><a:prstDash val='dash'/></a:ln></c:spPr>" &
+                    "<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz='1200' b='1'><a:latin typeface='Arial'/></a:defRPr></a:pPr></a:p></c:txPr>" &
+                    "<c:crossAx val='1'/><c:majorUnit val='4'/><c:minorUnit val='1'/></c:valAx>"
             Case "manual-bar-grid"
                 title = ""
                 legend = ""

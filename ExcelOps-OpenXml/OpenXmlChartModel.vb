@@ -143,6 +143,7 @@ Namespace ExcelOps
             Friend ReadOnly Name As String
             Friend ReadOnly SourceName As String
             Friend ReadOnly Values As Double?()
+            Friend ReadOnly ValueFormat As String
             Friend ReadOnly XValues As Double?()
             Friend ReadOnly Sizes As Double?()
             Friend ReadOnly Categories As String()()
@@ -153,7 +154,10 @@ Namespace ExcelOps
                 Dim savedName = ReadText(Child(xml, "tx"), readReference)
                 SourceName = If(String.IsNullOrEmpty(savedName), Nothing, savedName)
                 Name = If(SourceName, $"Series {order + 1}")
-                Values = ReadData(If(Child(xml, "val"), Child(xml, "yVal")), readReference).Select(AddressOf Number).ToArray()
+                Dim valueData = If(Child(xml, "val"), Child(xml, "yVal"))
+                Values = ReadData(valueData, readReference).Select(AddressOf Number).ToArray()
+                Dim valueCache = If(Child(valueData, "numLit"), Child(Child(valueData, "numRef"), "numCache"))
+                ValueFormat = Child(valueCache, "formatCode")?.Value
                 XValues = ReadData(Child(xml, "xVal"), readReference).Select(AddressOf Number).ToArray()
                 Sizes = ReadData(Child(xml, "bubbleSize"), readReference).Select(AddressOf Number).ToArray()
                 Dim cat = Child(xml, "cat")

@@ -55,11 +55,12 @@ Namespace ExcelOps
                 Dim axis = band.Key
                 If Enabled(axis, "delete") OrElse Value(axis, "tickLblPos") = "none" Then Continue For
                 Dim scale As New AxisScale(axis, band.ToArray(), plot.Width, HorizontalValueTickSpacing, AutoValueAxisFit.Category, True)
-                Dim size = TextSize(axis, AxisFontSize)
+                Dim style = ReadAxisTextStyle(axis)
                 Dim format = AxisFormat(axis, scale)
+                Dim displayUnit = AxisDisplayUnit(axis)
                 For Each tick In scale.Ticks()
                     Dim center = plot.Left + plot.Width * scale.Ratio(tick)
-                    Dim halfWidth = Measure(FormatNumber(tick, format), size) / 2
+                    Dim halfWidth = Measure(FormatNumber(tick / displayUnit, format), style) / 2
                     minimumShift = Math.Max(minimumShift, PlotSideInset + halfWidth - center)
                     maximumShift = Math.Min(maximumShift, _width - PlotSideInset - halfWidth - center)
                 Next

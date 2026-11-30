@@ -25,6 +25,13 @@ Namespace ExcelOps
                               CategoryCrossing(categoryAxis, horizontal, reverse, onTicks))
             Next
             DrawCategories(primaryCategory, axisGroups(0).Key, valueScales(0), horizontal, categoryReversed, onTicks)
+            Dim drawnCategories As New HashSet(Of XElement) From {primaryCategory}
+            For axisIndex = 1 To axisGroups.Length - 1
+                Dim categoryAxis = _chart.CategoryAxis(axisGroups(axisIndex).First().Group)
+                If categoryAxis Is Nothing OrElse Not drawnCategories.Add(categoryAxis) Then Continue For
+                Dim reverse = Value(Child(categoryAxis, "scaling"), "orientation") = "maxMin"
+                DrawCategories(categoryAxis, axisGroups(axisIndex).Key, valueScales(axisIndex), horizontal, reverse, onTicks)
+            Next
 
             StartPlotClip()
             Dim seriesOffset = 0
@@ -59,97 +66,129 @@ Namespace ExcelOps
         End Sub
 
         Private Sub DrawValueAxis(axis As XElement, scale As AxisScale, horizontal As Boolean, primary As Boolean, Optional crossing As Double? = Nothing)
-            If Enabled(axis, "delete") Then Return
+            Dim hidden = Enabled(axis, "delete")
             Dim position = Value(axis, "axPos", If(horizontal, "b", If(primary, "l", "r")))
             Dim far = position = "r" OrElse position = "t"
             Dim coordinate = If(crossing, If(horizontal, If(far, _plot.Top, _plot.Bottom), If(far, _plot.Right, _plot.Left)))
-            Dim lineStyle = Child(axis, "spPr")?.Element(Art + "ln")
-            Dim gridStyle = Child(Child(axis, "majorGridlines"), "spPr")?.Element(Art + "ln")
-            Dim axisColor = _chart.Fill(lineStyle, "#BFBFBF")
-            Dim gridColor = _chart.Fill(gridStyle, "#D9D9D9")
-            Dim gridWidth = Number(CStr(gridStyle?.Attribute("w"))).GetValueOrDefault(9525) / 9525
-            Dim dottedHairline = gridWidth > 0 AndAlso gridWidth < 1 AndAlso CStr(gridStyle?.Element(Art + "prstDash")?.Attribute("val")) = "sysDot"
-            ' Keep system dots visible at the chart's normal display scale.
-            If dottedHairline Then gridWidth = 1
-            Dim gridDash = LineDash(gridStyle, gridWidth)
-            Dim gridCap = If(dottedHairline, "square", Nothing)
+            Dim axisStroke = ReadAxisStroke(axis, "#BFBFBF")
+            Dim majorGrid = ReadGridStroke(Child(axis, "majorGridlines"), "#D9D9D9")
+            Dim minorGrid = Child(axis, "minorGridlines")
+            Dim minorStroke = ReadGridStroke(minorGrid, "#E7E7E7")
+            Dim majorMark = Value(axis, "majorTickMark")
+            Dim minorMark = Value(axis, "minorTickMark")
+            Dim side = If(horizontal Xor far, 1.0, -1.0)
             Dim renderGrid = If(axis Is Nothing, primary, Child(axis, "majorGridlines") IsNot Nothing)
+            If hidden AndAlso Not renderGrid AndAlso minorGrid Is Nothing Then Return
             Dim labelPosition = Value(axis, "tickLblPos", "nextTo")
             Dim labelFar = labelPosition = "high" OrElse (labelPosition = "nextTo" AndAlso far)
             Dim labelBase = If(labelPosition = "nextTo", coordinate,
                                If(horizontal, If(labelFar, _plot.Top, _plot.Bottom), If(labelFar, _plot.Right, _plot.Left)))
-            Dim labelCoordinate = labelBase + If(horizontal, If(labelFar, -5, 14), If(labelFar, 5, -5))
             Dim format = AxisFormat(axis, scale)
-            Dim fontSize = TextSize(axis, AxisFontSize)
-            Dim fontColor = AxisTextColor(axis)
+            Dim displayUnit = AxisDisplayUnit(axis)
+            Dim textStyle = ReadAxisTextStyle(axis)
+            Dim clearance = If(labelPosition = "nextTo", TickLabelClearance(axis), 0)
+            Dim labelCoordinate = labelBase + If(horizontal, If(labelFar, -5 - clearance, textStyle.Size + 2.0 / 3 + clearance),
+                                                  If(labelFar, 5 + clearance, -5 - clearance))
+            If minorGrid IsNot Nothing OrElse (Not hidden AndAlso HasTickMarks(minorMark)) Then
+                For Each tick In scale.MinorTicks(axis)
+                    Dim point = ValuePosition(tick, scale, horizontal)
+                    If minorGrid IsNot Nothing Then DrawGridLine(point, horizontal, minorStroke)
+                    If Not hidden Then DrawAxisTick(point, coordinate, horizontal, side, minorMark, 2, axisStroke)
+                Next
+            End If
             For Each tick In scale.Ticks()
                 Dim point = ValuePosition(tick, scale, horizontal)
-                If renderGrid Then
-                    If horizontal Then
-                        Line(point, _plot.Top, point, _plot.Bottom, gridColor, gridWidth, gridDash, gridCap)
-                    Else
-                        Line(_plot.Left, point, _plot.Right, point, gridColor, gridWidth, gridDash, gridCap)
-                    End If
-                End If
+                If renderGrid Then DrawGridLine(point, horizontal, majorGrid)
+                If hidden Then Continue For
+                DrawAxisTick(point, coordinate, horizontal, side, majorMark, 4, axisStroke)
                 If labelPosition = "none" Then Continue For
-                Dim text = FormatNumber(tick, format)
+                Dim text = FormatNumber(tick / displayUnit, format)
                 If horizontal Then
-                    Label(point, labelCoordinate, text, "middle", fontSize, fontColor)
+                    StyledLabel(point, labelCoordinate, text, "middle", textStyle)
                 Else
-                    Label(labelCoordinate, point + fontSize * 0.33, text, If(labelFar, "start", "end"), fontSize, fontColor)
+                    StyledLabel(labelCoordinate, point + textStyle.Size * 0.33, text, If(labelFar, "start", "end"), textStyle)
                 End If
             Next
+            If hidden Then Return
             If horizontal Then
-                Line(_plot.Left, coordinate, _plot.Right, coordinate, axisColor, 1)
+                StrokeAxisLine(_plot.Left, coordinate, _plot.Right, coordinate, axisStroke)
             Else
-                Line(coordinate, _plot.Top, coordinate, _plot.Bottom, axisColor, 1)
+                StrokeAxisLine(coordinate, _plot.Top, coordinate, _plot.Bottom, axisStroke)
             End If
             DrawAxisTitle(axis, horizontal, far)
         End Sub
 
         Private Sub DrawCategories(axis As XElement, valueAxis As XElement, scale As AxisScale,
                                    horizontal As Boolean, reversed As Boolean, onTicks As Boolean)
-            If Enabled(axis, "delete") Then Return
+            Dim hidden = Enabled(axis, "delete")
             Dim labelPosition = Value(axis, "tickLblPos", "nextTo")
             Dim far = AxisLabelsAtFarSide(axis)
             Dim crossing = ValuePosition(scale.CrossingValue(valueAxis), scale, horizontal)
             Dim coordinate = If(labelPosition = "nextTo", crossing, If(horizontal, If(far, _plot.Right, _plot.Left), If(far, _plot.Top, _plot.Bottom)))
-            Dim axisColor = _chart.Fill(Child(axis, "spPr")?.Element(Art + "ln"), "#BFBFBF")
-            Dim size = TextSize(axis, AxisFontSize)
-            Dim color = AxisTextColor(axis)
+            Dim axisStroke = ReadAxisStroke(axis, "#BFBFBF")
+            Dim textStyle = ReadAxisTextStyle(axis)
+            Dim available = If(horizontal, _plot.Height, _plot.Width)
+            Dim isHorizontalAxis = Not horizontal
+            Dim axisSide = Value(axis, "axPos", If(horizontal, "l", "b"))
+            Dim side = If(axisSide = "l" OrElse axisSide = "t", -1.0, 1.0)
+            Dim majorGrid = Child(axis, "majorGridlines")
+            Dim minorGrid = Child(axis, "minorGridlines")
+            Dim majorMark = Value(axis, "majorTickMark")
+            Dim minorMark = Value(axis, "minorTickMark")
+            If majorGrid IsNot Nothing OrElse minorGrid IsNot Nothing OrElse
+               (Not hidden AndAlso (HasTickMarks(majorMark) OrElse HasTickMarks(minorMark))) Then
+                Dim fractions = CategoryTickFractions(axis, onTicks, available).ToArray()
+                Dim majorStroke = ReadGridStroke(majorGrid, "#D9D9D9")
+                Dim minorStroke = ReadGridStroke(minorGrid, "#E7E7E7")
+                If minorGrid IsNot Nothing OrElse (Not hidden AndAlso HasTickMarks(minorMark)) Then
+                    For Each fraction In MinorCategoryFractions(fractions, available)
+                        Dim point = CategoryCoordinate(fraction, horizontal, reversed)
+                        If minorGrid IsNot Nothing Then DrawGridLine(point, isHorizontalAxis, minorStroke)
+                        If Not hidden Then DrawAxisTick(point, crossing, isHorizontalAxis, side, minorMark, 2, axisStroke)
+                    Next
+                End If
+                For Each fraction In fractions
+                    Dim point = CategoryCoordinate(fraction, horizontal, reversed)
+                    If majorGrid IsNot Nothing Then DrawGridLine(point, isHorizontalAxis, majorStroke)
+                    If Not hidden Then DrawAxisTick(point, crossing, isHorizontalAxis, side, majorMark, 4, axisStroke)
+                Next
+            End If
+            If hidden Then Return
             If horizontal Then
-                Line(crossing, _plot.Top, crossing, _plot.Bottom, axisColor, 1)
+                StrokeAxisLine(crossing, _plot.Top, crossing, _plot.Bottom, axisStroke)
             Else
-                Line(_plot.Left, crossing, _plot.Right, crossing, axisColor, 1)
+                StrokeAxisLine(_plot.Left, crossing, _plot.Right, crossing, axisStroke)
             End If
             If labelPosition <> "none" Then
-                Dim available = If(horizontal, _plot.Height, _plot.Width)
+                If labelPosition = "nextTo" Then coordinate += TickLabelClearance(axis) * If(horizontal Xor far, -1, 1)
+                Dim angle = If(horizontal OrElse axis Is _chart.CategoryAxis(_chart.Groups(0)), _categoryLabelAngle,
+                               CategoryLabelAngle(axis, CategoryLabelWidth(textStyle), available / Math.Max(1, _chart.Count)))
                 If _dateScale Is Nothing Then
-                    Dim stepSize = Math.Max(1, IntValue(axis, "tickLblSkip", CInt(Math.Ceiling((size + 2) / Math.Max(0.01, available) * _chart.Count))))
+                    Dim stepSize = Math.Max(1, IntValue(axis, "tickLblSkip", CInt(Math.Ceiling((textStyle.Size + 2) / Math.Max(0.01, available) * _chart.Count))))
                     For index = 0 To _chart.Count - 1 Step stepSize
-                        DrawCategoryLabel(CategoryPosition(index, horizontal, reversed, onTicks), coordinate, Category(index), horizontal, far, size, color)
+                        DrawCategoryLabel(CategoryPosition(index, horizontal, reversed, onTicks), coordinate, Category(index), horizontal, far, textStyle, angle)
                     Next
-                    If Not horizontal AndAlso Not Enabled(axis, "noMultiLvlLbl") Then DrawCategoryLevels(coordinate, reversed, onTicks, size, color, far)
+                    If Not horizontal AndAlso Not Enabled(axis, "noMultiLvlLbl") Then DrawCategoryLevels(coordinate, reversed, onTicks, textStyle, far)
                 Else
                     For Each tick In _dateScale.Ticks(available)
                         Dim point = CategoryCoordinate(_dateScale.Ratio(tick), horizontal, reversed)
-                        DrawCategoryLabel(point, coordinate, FormatNumber(tick, DateAxisFormat()), horizontal, far, size, color)
+                        DrawCategoryLabel(point, coordinate, FormatNumber(tick, DateAxisFormat()), horizontal, far, textStyle, angle)
                     Next
                 End If
             End If
             DrawAxisTitle(axis, Not horizontal, far)
         End Sub
 
-        Private Sub DrawCategoryLabel(point As Double, coordinate As Double, text As String, horizontal As Boolean, far As Boolean, size As Double, color As String)
+        Private Sub DrawCategoryLabel(point As Double, coordinate As Double, text As String, horizontal As Boolean, far As Boolean, style As ChartTextStyle, angle As Double)
             If horizontal Then
-                Label(coordinate + If(far, 5, -5), point + size * 0.33, text, If(far, "start", "end"), size, color)
+                StyledLabel(coordinate + If(far, 5, -5), point + style.Size * 0.33, text, If(far, "start", "end"), style)
             Else
-                Dim align = If(_categoryLabelAngle = 0, "middle", If((_categoryLabelAngle < 0) Xor far, "end", "start"))
-                Label(point, coordinate + If(far, -5, size + 4), text, align, size, color, _categoryLabelAngle)
+                Dim align = If(angle = 0, "middle", If((angle < 0) Xor far, "end", "start"))
+                StyledLabel(point, coordinate + If(far, -5, style.Size + 4), text, align, style, angle)
             End If
         End Sub
 
-        Private Sub DrawCategoryLevels(coordinate As Double, reversed As Boolean, onTicks As Boolean, size As Double, color As String, far As Boolean)
+        Private Sub DrawCategoryLevels(coordinate As Double, reversed As Boolean, onTicks As Boolean, style As ChartTextStyle, far As Boolean)
             For level = 1 To _chart.Categories.Length - 1
                 Dim start = 0
                 While start < _chart.Count
@@ -158,7 +197,7 @@ Namespace ExcelOps
                         finish += 1
                     End While
                     Dim middle = (CategoryPosition(start, False, reversed, onTicks) + CategoryPosition(finish - 1, False, reversed, onTicks)) / 2
-                    Label(middle, coordinate + If(far, -1, 1) * (size + 4 + level * 15), Category(start, level), "middle", size, color)
+                    StyledLabel(middle, coordinate + If(far, -1, 1) * (style.Size + 4 + level * Math.Max(15, style.Size + 1)), Category(start, level), "middle", style)
                     start = finish
                 End While
             Next
@@ -168,11 +207,11 @@ Namespace ExcelOps
             Dim title = Child(axis, "title")
             If title Is Nothing Then Return
             Dim value = ReadText(title, _chart.ReadReference)
-            Dim size = TextSize(title, 12)
+            Dim style = ReadAxisTextStyle(title, 12)
             Dim x = If(horizontal, _plot.Left + _plot.Width / 2, If(far, _width - 6, 12))
-            Dim y = If(horizontal, If(far, size + 3, _height - If(_legendPosition = "b", 24, 5)), _plot.Top + _plot.Height / 2)
+            Dim y = If(horizontal, If(far, style.Size + 3, _height - If(_legendPosition = "b", 24, 5)), _plot.Top + _plot.Height / 2)
             If Not horizontal Then Start("g", "transform", "rotate(-90 " & N(x) & " " & N(y) & ")")
-            Label(x, y, value, "middle", size, TextColor(title, "#595959"))
+            StyledLabel(x, y, value, "middle", style)
             If Not horizontal Then _writer.WriteEndElement()
         End Sub
 
@@ -289,11 +328,22 @@ Namespace ExcelOps
         End Sub
 
         Private Shared Function LineDash(style As XElement, width As Double) As String
+            Dim custom = style?.Element(Art + "custDash")
+            If custom IsNot Nothing Then
+                Dim lengths = custom.Elements(Art + "ds").SelectMany(Function(stepElement) {
+                    Number(CStr(stepElement.Attribute("d"))).GetValueOrDefault() * width / 100000,
+                    Number(CStr(stepElement.Attribute("sp"))).GetValueOrDefault() * width / 100000
+                }).ToArray()
+                If lengths.Length > 0 AndAlso lengths.All(Function(length) length > 0) Then Return String.Join(" ", lengths.Select(AddressOf N))
+            End If
             Select Case CStr(style?.Element(Art + "prstDash")?.Attribute("val"))
                 Case "dash", "sysDash" : Return N(width * 3) & " " & N(width * 2)
                 Case "lgDash" : Return N(width * 8) & " " & N(width * 3)
                 Case "dot", "sysDot" : Return N(width) & " " & N(width * 2)
-                Case "dashDot" : Return N(width * 3) & " " & N(width * 2) & " " & N(width) & " " & N(width * 2)
+                Case "dashDot", "sysDashDot" : Return N(width * 3) & " " & N(width * 2) & " " & N(width) & " " & N(width * 2)
+                Case "lgDashDot" : Return String.Join(" ", {8, 3, 1, 3}.Select(Function(length) N(length * width)))
+                Case "lgDashDotDot" : Return String.Join(" ", {8, 3, 1, 3, 1, 3}.Select(Function(length) N(length * width)))
+                Case "sysDashDotDot" : Return String.Join(" ", {3, 2, 1, 2, 1, 2}.Select(Function(length) N(length * width)))
                 Case Else : Return Nothing
             End Select
         End Function
@@ -565,6 +615,32 @@ Namespace ExcelOps
                 For index = 0 To CInt(Math.Floor(count + 0.0000001))
                     Dim tick = _minimum + index * _unit
                     Yield If(Math.Abs(tick) < _unit * 0.0000001, 0, tick)
+                Next
+            End Function
+
+            Friend Iterator Function MinorTicks(axis As XElement) As IEnumerable(Of Double)
+                If _logBase > 0 Then
+                    Dim first = CInt(Math.Floor(_minimum))
+                    Dim last = CInt(Math.Ceiling(_maximum)) - 1
+                    Dim factors = CInt(Math.Ceiling(_logBase)) - 2
+                    Dim stride = Math.Max(1, CInt(Math.Ceiling(CDbl(last - first + 1) * factors / 1000)))
+                    For exponent = first To last
+                        For factor = 2 To factors + 1 Step stride
+                            Dim value = Math.Pow(_logBase, exponent) * factor
+                            If value > 0 AndAlso Not Double.IsInfinity(value) AndAlso Contains(value) Then Yield value
+                        Next
+                    Next
+                    Return
+                End If
+                Dim interval = Number(Value(axis, "minorUnit")).GetValueOrDefault(_unit / 5)
+                If interval <= 0 Then Return
+                Dim count = Math.Floor((_maximum - _minimum) / interval)
+                If Double.IsInfinity(count) Then Return
+                Dim stepSize = Math.Max(1, Math.Ceiling(count / 1000)) * interval
+                For index = 1 To CInt(Math.Floor((_maximum - _minimum) / stepSize + 0.0000001))
+                    Dim offset = index * stepSize
+                    Dim majorIndex = offset / _unit
+                    If Math.Abs(majorIndex - Math.Round(majorIndex)) > 0.0000001 Then Yield _minimum + offset
                 Next
             End Function
 
