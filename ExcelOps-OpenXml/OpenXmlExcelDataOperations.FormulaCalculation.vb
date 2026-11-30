@@ -280,7 +280,9 @@ Namespace ExcelOps
                     If ReadSpillCell(worksheet, rowIndex, columnIndex, spillValue) Then Return spillValue
                 End If
                 Dim spill As SpillArea = Nothing
-                If (Not hasSpills OrElse Not worksheet.SpillAnchors.TryGetValue((rowIndex, columnIndex), spill)) AndAlso
+                If hasSpills Then worksheet.SpillAnchors.TryGetValue((rowIndex, columnIndex), spill)
+                Dim singleCellArray = spill Is Nothing AndAlso IsSingleCellArray(formulaDefinition, rowIndex, columnIndex)
+                If spill Is Nothing AndAlso Not singleCellArray AndAlso
                    _owner.IsGroupedFormulaCell(worksheet.Part, worksheet.Name, rowIndex, columnIndex, formulaDefinition, includeShared:=False) Then
                     Throw UnsupportedFormula(worksheet.Name, rowIndex, columnIndex, formulaDefinition?.Text, "Grouped, array and data-table formulas are outside the supported calculation scope.")
                 End If
@@ -321,7 +323,7 @@ Namespace ExcelOps
                 Dim previousArrayEvaluation = _run.ArrayEvaluation
                 Dim previousIntersectOperators = _run.IntersectOperators
                 _run.ActiveLocation = location
-                _run.ArrayEvaluation = spill IsNot Nothing
+                _run.ArrayEvaluation = spill IsNot Nothing OrElse singleCellArray
                 _run.IntersectOperators = False
                 _run.TransitionEvaluation = worksheet.TransitionEvaluation
                 _run.CellExpressionDepth = _run.ExpressionDepth + 1
@@ -336,11 +338,16 @@ Namespace ExcelOps
                     Dim value = EvaluateExpression(expression, address)
                     If TypeOf value Is FormulaLambda Then value = New FormulaError(CalcErrorCode)
                     If value Is MissingLambdaArgument Then value = Nothing
-                    ' Ordinary stored formulas use implicit intersection for a reference result.
-                    If spill Is Nothing AndAlso TypeOf value Is FormulaArea AndAlso IsMultiValue(value) Then
-                        value = ImplicitIntersection(value, address)
+                    Dim result As Object
+                    If spill IsNot Nothing Then
+                        result = StageSpill(worksheet, spill, value)
+                    ElseIf singleCellArray Then
+                        result = If(FirstArrayResult(value), 0.0)
+                    Else
+                        ' Ordinary stored formulas use implicit intersection for a reference result.
+                        If TypeOf value Is FormulaArea AndAlso IsMultiValue(value) Then value = ImplicitIntersection(value, address)
+                        result = If(Scalar(value), 0.0)
                     End If
-                    Dim result = If(spill Is Nothing, If(Scalar(value), 0.0), StageSpill(worksheet, spill, value))
                     _results.Add(cell, (worksheet.Part, location, result))
                     If _run.TrackDependencies Then _run.Dependencies(location) = _run.Frames.Peek()
                     Return result

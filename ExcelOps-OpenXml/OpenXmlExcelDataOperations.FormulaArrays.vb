@@ -1,4 +1,6 @@
-﻿Namespace ExcelOps
+﻿Imports DocumentFormat.OpenXml.Spreadsheet
+
+Namespace ExcelOps
 
     Partial Public Class OpenXmlExcelDataOperations
 
@@ -26,6 +28,24 @@
         End Class
 
         Private NotInheritable Partial Class FormulaCalculation
+
+            Private Shared Function IsSingleCellArray(formula As CellFormula, row As Integer, column As Integer) As Boolean
+                If If(formula?.FormulaType?.Value, CellFormulaValues.Normal) <> CellFormulaValues.Array OrElse
+                    formula.Reference Is Nothing Then Return False
+                Dim range = ReadStructuralRange(formula.Reference.Value)
+                Return range.First.Row = row AndAlso range.Last.Row = row AndAlso
+                    range.First.Column = column AndAlso range.Last.Column = column
+            End Function
+
+            Private Function FirstArrayResult(value As Object) As Object
+                Dim area = TryCast(value, FormulaArea)
+                If area IsNot Nothing Then Return Scalar(SliceArea(area, 0, 0, 0, 0))
+                Dim matrix = TryCast(value, FormulaMatrix)
+                If matrix Is Nothing Then Return Scalar(value)
+                If matrix.Values.Length = 0 Then Return New FormulaError(CalcErrorCode)
+                Dim first = matrix.At(0, 0)
+                Return If(TypeOf first Is FormulaArea, CObj(New FormulaError("#VALUE!")), first)
+            End Function
 
             Private Shared Function IsMultiValue(value As Object) As Boolean
                 Dim area = TryCast(value, FormulaArea)

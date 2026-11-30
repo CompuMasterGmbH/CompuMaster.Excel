@@ -446,6 +446,65 @@ Public Class OpenXmlFormulaCalculationTest
         End Using
     End Sub
 
+    ' Each Excel FormulaArray call has a single destination even when the internal result is an array.
+    <Test>
+    Public Sub RecalculatesExcelLegacyArraysWithSingleCellOutput()
+        Const source As String = "'Input''s data'!"
+        Dim cases As (Formula As String, Expected As Object)() = {
+            ("SUM(" & source & "A1:A2+1)", 1.0),
+            (source & "A1:A2", 5.0),
+            ("ABS(" & source & "A1:A2)", 5.0),
+            ("OR(" & source & "A1:A2>0)", True),
+            ("ISNUMBER(" & source & "B1:B2)", False),
+            ("IF(" & source & "A1:A2>0,""Positive"",""Other"")", "Positive"),
+            ("IFERROR(" & source & "A1:A2,0)", 5.0)
+        }
+        Dim bytes = CreateWorkbook()
+        Using stream As New MemoryStream()
+            stream.Write(bytes, 0, bytes.Length)
+            Using file = SpreadsheetDocument.Open(stream, True)
+                Dim sheet = file.WorkbookPart.Workbook.Sheets.Elements(Of Sheet)().First()
+                Dim part = DirectCast(file.WorkbookPart.GetPartById(sheet.Id.Value), WorksheetPart)
+                Dim cells = cases.Select(Function(item, index)
+                                             Dim address = ExcelCell.LocalCellAddress(4, index + 2)
+                                             Return New Cell With {.CellReference = address,
+                                                 .CellFormula = New CellFormula(item.Formula) With {
+                                                     .FormulaType = CellFormulaValues.Array, .Reference = address
+                                                 }}
+                                         End Function)
+                part.Worksheet = New Worksheet(New SheetData(New Row(cells) With {.RowIndex = 5UI}))
+            End Using
+            bytes = stream.ToArray()
+        End Using
+        Dim output = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") & ".xlsx")
+        Try
+            Using workbook As New OpenXmlExcelDataOperations(bytes, Options())
+                workbook.WriteCellValue("Input's data", 0, 0, 5)
+                workbook.WriteCellValue("Input's data", 1, 0, -6)
+                workbook.WriteCellValue("Input's data", 0, 1, "word")
+                workbook.WriteCellValue("Input's data", 1, 1, 12)
+                workbook.RecalculateAll()
+                workbook.SaveCopyAs(output, recalculateWorkbook:=False, SaveOptionsForDisabledCalculationEngines.NoReset)
+            End Using
+            Using reopened As New OpenXmlExcelDataOperations(output, OpenMode.OpenExistingFile, Options())
+                For index = 0 To cases.Length - 1
+                    Dim address = ExcelCell.LocalCellAddress(4, index + 2)
+                    Assert.That(ReadResult(reopened, address), [Is].EqualTo(cases(index).Expected), address)
+                Next
+            End Using
+            Using file = SpreadsheetDocument.Open(output, False)
+                Dim sheet = file.WorkbookPart.Workbook.Sheets.Elements(Of Sheet)().First()
+                Dim part = DirectCast(file.WorkbookPart.GetPartById(sheet.Id.Value), WorksheetPart)
+                For Each cell In part.Worksheet.Descendants(Of Cell)()
+                    Assert.That(cell.CellFormula.FormulaType.Value, [Is].EqualTo(CellFormulaValues.Array))
+                    Assert.That(cell.CellFormula.Reference.Value, [Is].EqualTo(cell.CellReference.Value))
+                Next
+            End Using
+        Finally
+            If File.Exists(output) Then File.Delete(output)
+        End Try
+    End Sub
+
     <Test>
     Public Sub ReportsGroupedFormulasWithoutWritingCaches()
         Using workbook As New OpenXmlExcelDataOperations(CreateWorkbook(arrayFormula:=True), Options())
