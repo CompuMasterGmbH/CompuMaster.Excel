@@ -279,6 +279,19 @@ When Open XML needs to calculate one of the four `FORECAST.ETS` functions, `TRAN
 
 The [RTD section](#real-time-data-rtd) covers the implemented Windows COM and application-provider paths. It includes setup, update behavior, and alternatives for remote servers and other platforms.
 
+## Resetting saved calculation caches
+
+A workbook-wide reset removes saved formula-cell results, data cached by linked worksheet charts and chart sheets, and saved images identified as chart previews. Chart references, literal series data, and authored pictures remain in the workbook. Only unused preview image parts are removed. A screenshot inserted as an ordinary picture remains an authored picture.
+
+For example, save a copy for complete recalculation in Excel.
+
+```csharp
+workbook.SaveCopyAs("recalculate.xlsx", false,
+    ExcelDataOperationsBase.SaveOptionsForDisabledCalculationEngines.AlwaysResetCalculatedValuesForForcedCellRecalculation);
+```
+
+The exported copy requests full recalculation on open. To keep the saved results and previews, select `NoReset` without a separate workbook-wide reset. For a headless export after reset, recalculate the formula cells. Open XML can render supported charts from direct worksheet references when their cached points are absent. Chart sources that depend on Excel-only features can require opening and saving in Excel first. [Chart series cache](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.charts.numberingcache) · [ChartEx preview](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-odrawxml/416e664f-c6f6-4ed9-914b-4eaaa20724dd)
+
 ## Chart rendering
 
 Select the Open XML SVG backend to export supported worksheet charts and chart sheets. The renderer uses saved chart caches before direct cell references. For example, editing a source value from 10 to 30 without updating the chart cache can still render 10. Open and save in Excel to refresh a stale cache. When there is no chart cache, a direct local A1 range can use the stored cell values instead.
