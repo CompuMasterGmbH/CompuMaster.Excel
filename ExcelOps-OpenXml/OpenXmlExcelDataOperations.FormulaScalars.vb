@@ -34,9 +34,27 @@ Namespace ExcelOps
                     Case Else
                         If arguments.Count <> 2 Then Return New FormulaError("#VALUE!")
                 End Select
+                If _run.ArrayEvaluation Then
+                    Return BroadcastReferenceArguments(arguments, formulaCell, Function(inputs) NumericArrayValue(name, inputs),
+                                                       checkErrors:=False)
+                End If
                 Dim values As Double() = Nothing
                 Dim failure = ReadNumbers(arguments, formulaCell, values, coerceDateText:=True)
                 If failure IsNot Nothing Then Return failure
+                Return NumericFunctionValue(name, values)
+            End Function
+
+            Private Function NumericArrayValue(name As String, inputs As Object()) As Object
+                Dim values(inputs.Length - 1) As Double
+                For index = 0 To inputs.Length - 1
+                    Dim input = NumberValue(inputs(index), coerceDateText:=True)
+                    If TypeOf input Is FormulaError Then Return input
+                    values(index) = DirectCast(input, Double)
+                Next
+                Return NumericFunctionValue(name, values)
+            End Function
+
+            Private Function NumericFunctionValue(name As String, values As Double()) As Object
                 Dim number = values(0)
                 Select Case name
                     Case "INT" : Return Math.Floor(number)

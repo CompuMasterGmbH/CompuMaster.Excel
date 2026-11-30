@@ -63,6 +63,47 @@ Public Class OpenXmlSpillFormulaTest
     End Sub
 
     <Test>
+    Public Sub EvaluatesNumericFunctionsForEachArrayPosition()
+        Dim options As New ExcelDataOperationsOptions(WriteProtectionMode.ReadOnly) With {.DisableCalculationEngine = False}
+        Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+            Const sheet As String = "Sheet1"
+            For index = 0 To 5
+                workbook.WriteCellValue(sheet, index, 0, (index + 1) * 10)
+            Next
+            workbook.WriteCellValue(sheet, 0, 1, -5.25)
+            workbook.WriteCellValue(sheet, 1, 1, 2)
+            workbook.WriteCellFormula(sheet, 2, 1, "NA()", False)
+
+            Dim cases As (Formula As String, Output As Object(,))() = {
+                ("SUM(IF(MOD(ROW(A1:A6),2)=0,A1:A6))", New Object(,) {{120.0}}),
+                ("MOD(B1:B3,{2,0})", New Object(,) {{0.75, "#DIV/0!"}, {0.0, "#DIV/0!"}, {"#N/A", "#N/A"}}),
+                ("ROUND(B1:B3,{0,1})", New Object(,) {{-5.0, -5.3}, {2.0, 2.0}, {"#N/A", "#N/A"}}),
+                ("SQRT(B1:B3)", New Object(,) {{"#NUM!"}, {Math.Sqrt(2)}, {"#N/A"}})
+            }
+            For index = 0 To cases.Length - 1
+                workbook.WriteDynamicArrayFormula(sheet, 0, 4 + index * 3, cases(index).Formula, immediatelyCalculateCellValue:=False)
+            Next
+            workbook.RecalculateAll()
+
+            For index = 0 To cases.Length - 1
+                Dim expected = cases(index).Output
+                For row = 0 To expected.GetLength(0) - 1
+                    For column = 0 To expected.GetLength(1) - 1
+                        Dim address = ExcelCell.LocalCellAddress(row, 4 + index * 3 + column)
+                        Dim wanted = expected(row, column)
+                        Dim actual = Value(workbook, sheet, address)
+                        If TypeOf wanted Is Double Then
+                            Assert.That(actual, [Is].EqualTo(wanted).Within(0.000000000001), address)
+                        Else
+                            Assert.That(actual, [Is].EqualTo(wanted), address)
+                        End If
+                    Next
+                Next
+            Next
+        End Using
+    End Sub
+
+    <Test>
     Public Sub WritesGroupingFormulasWithExcelAggregationTokens()
         Dim options As New ExcelDataOperationsOptions(WriteProtectionMode.ReadOnly) With {.DisableCalculationEngine = False}
         Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
