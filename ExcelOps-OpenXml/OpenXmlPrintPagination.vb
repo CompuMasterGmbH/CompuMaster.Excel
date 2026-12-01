@@ -2,6 +2,8 @@
 
     Friend NotInheritable Class OpenXmlPrintPagination
 
+        Friend Const MaximumPageCount As Integer = 10000
+
         Friend Structure Band
             Friend ReadOnly First As Integer
             Friend ReadOnly AfterLast As Integer
@@ -60,6 +62,7 @@
 
             Dim rowPages = SplitAxis(rows, height, scalePercent, useManualBreaks:=Not fitting)
             Dim columnPages = SplitAxis(columns, width, scalePercent, useManualBreaks:=Not fitting)
+            If CLng(rowPages.Count) * columnPages.Count > MaximumPageCount Then Throw New NotSupportedException("The print area exceeds the Open XML export page limit.")
             Dim pages = If(overThenDown,
                 rowPages.SelectMany(Function(rowPage) columnPages.Select(Function(columnPage) New Page(rowPage, columnPage))),
                 columnPages.SelectMany(Function(columnPage) rowPages.Select(Function(rowPage) New Page(rowPage, columnPage))))

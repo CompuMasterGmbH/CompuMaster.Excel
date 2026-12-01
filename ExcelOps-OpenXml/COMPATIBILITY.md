@@ -543,3 +543,7 @@ Automatic axes and plot layouts are approximated. For example, the same column c
 On Windows, `ExportChartImage` and `ExportChartSheetImage` return caller-owned `System.Drawing.Image` objects when a PNG encoder is supplied through `ExcelDataOperationsOptions.LegacyChartRasterEncoder`. For example, configure `SkiaChartRasterEncoder` before opening the workbook. Use the encoded methods for chart exports on Linux or macOS. [Image-returning chart methods](chart-export.md#image-returning-methods-on-windows)
 
 The chart export guide contains the full coverage table, backend and format choices, and HTML examples. [Chart export](chart-export.md)
+
+## PDF and print layout
+
+The [PDF export guide](pdf-export.md) describes the page settings, worksheet formatting, drawings and charts supported by headless export. It also covers missing formula values, diagnostics and the differences observed against Microsoft Excel.

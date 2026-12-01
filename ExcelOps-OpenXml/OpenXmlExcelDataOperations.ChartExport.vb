@@ -58,21 +58,21 @@ Namespace ExcelOps
 
         Private Function RenderOpenXmlCharts(drawing As DrawingsPart, grid As ChartGrid, sheetName As String,
                                              options As ChartExportOptions, Optional viewport As ChartRectangle? = Nothing,
-                                             Optional validateOnFirstChart As Boolean = False) As List(Of (Image As RenderedChart, Anchor As ChartRectangle))
-            Dim result As New List(Of (Image As RenderedChart, Anchor As ChartRectangle))
+                                             Optional validateOnFirstChart As Boolean = False,
+                                             Optional onUnsupported As Action(Of String, Exception) = Nothing,
+                                             Optional readValue As Func(Of String, Integer, Integer, Cell, Object) = Nothing) As List(Of (Image As RenderedChart, Anchor As ChartRectangle, Order As Integer))
+            Dim result As New List(Of (Image As RenderedChart, Anchor As ChartRectangle, Order As Integer))
             If drawing Is Nothing Then Return result
-            ' Use the live drawing tree so structural changes are visible before the workbook is saved.
-            Dim root As XElement
-            Using reader = XmlReader.Create(New StringReader(drawing.WorksheetDrawing.OuterXml), ChartXmlSettings())
-                root = XElement.Load(reader)
-            End Using
+            Dim root = ReadWorksheetDrawing(drawing)
             Dim format = ChartFormat(options)
             Dim palette As String() = Nothing
             Dim scheme = WorkbookPart.ThemePart?.Theme?.ThemeElements?.FontScheme
             Dim font = scheme?.MinorFont?.LatinFont?.Typeface?.Value
             Dim majorFont = scheme?.MajorFont?.LatinFont?.Typeface?.Value
             Dim date1904 = If(WorkbookPart.Workbook.WorkbookProperties?.Date1904?.Value, False)
+            Dim anchorOrder = 0
             For Each anchor In root.Elements()
+                anchorOrder += 1
                 If Not anchor.Descendants().Any(AddressOf IsChartLink) Then Continue For
                 Dim properties = anchor.Descendants(DrawingNamespace + "cNvPr").FirstOrDefault()
                 Dim name = If(CStr(properties?.Attribute("name")), If(grid Is Nothing, sheetName, $"Chart {result.Count + 1}"))
@@ -111,22 +111,24 @@ Namespace ExcelOps
                         Dim svg As Byte()
                         Dim title As String
                         If classicPart IsNot Nothing Then
-                            Dim model = New OpenXmlChartModel(chartSpace, palette, Function(formula) ReadChartReference(formula, referenceSheet),
+                            Dim model = New OpenXmlChartModel(chartSpace, palette, Function(formula) ReadChartReference(formula, referenceSheet, readValue),
                                                               Function(id) ReadEmbeddedChartPicture(classicPart, id))
                             svg = OpenXmlChartSvg.Render(model, name, placement.Width, placement.Height, If(font, "Calibri"), date1904, majorFont)
                             title = model.Title
                         Else
-                            Dim model = New OpenXmlExtendedChart(chartSpace, Function(formula, levelRows) ReadExtendedChartReference(formula, referenceSheet, levelRows),
+                            Dim model = New OpenXmlExtendedChart(chartSpace, Function(formula, levelRows) ReadExtendedChartReference(formula, referenceSheet, levelRows, readValue),
                                                                  options?.MapRegionSource)
                             svg = model.Render(name, placement.Width, placement.Height, If(font, "Calibri"), palette)
                             title = model.Title
                         End If
                         Dim image As New RenderedChart(placement.Apply(svg), "image/svg+xml", "svg", If(String.IsNullOrEmpty(title), name, title))
                         If format <> "svg" Then image = options.RasterEncoder.Encode(image, format, rectangle.Width, rectangle.Height)
-                        result.Add((image, rectangle))
+                        result.Add((image, rectangle, anchorOrder))
                     Next
                 Catch ex As NotSupportedException
-                    Throw New NotSupportedException($"Unable to render chart '{name}' on sheet '{sheetName}': {ex.Message}", ex)
+                    Dim message = $"Unable to render chart '{name}' on sheet '{sheetName}': {ex.Message}"
+                    If onUnsupported Is Nothing Then Throw New NotSupportedException(message, ex)
+                    onUnsupported(message, ex)
                 End Try
             Next
             Return result
@@ -211,11 +213,11 @@ Namespace ExcelOps
             Friend ReadOnly Rows As Lazy(Of Long())
             Friend ReadOnly Columns As Lazy(Of Long())
 
-            Friend Sub New(worksheet As WorksheetPart)
+            Friend Sub New(worksheet As WorksheetPart, Optional digitWidth As Integer = 7, Optional useExactRowPoints As Boolean = False)
                 Dim format = worksheet.Worksheet.GetFirstChild(Of SheetFormatProperties)()
-                Rows = New Lazy(Of Long())(Function() ReadChartRowPositions(GetSheetData(worksheet), format))
+                Rows = New Lazy(Of Long())(Function() ReadChartRowPositions(GetSheetData(worksheet), format, useExactRowPoints))
                 Columns = New Lazy(Of Long())(Function() ReadChartColumnPositions(
-                    worksheet.Worksheet.GetFirstChild(Of Columns)(), DefaultChartColumnWidth(format), 7))
+                    worksheet.Worksheet.GetFirstChild(Of Columns)(), DefaultChartColumnWidth(format, digitWidth), digitWidth))
             End Sub
 
             Friend Function Rectangle(firstRow As Integer, lastRow As Integer, firstColumn As Integer, lastColumn As Integer) As ChartRectangle
@@ -272,11 +274,11 @@ Namespace ExcelOps
             Return positions(index.Value) + If(CType(marker.Element(DrawingNamespace + (coordinate & "Off")), Long?), 0L)
         End Function
 
-        Private Function ReadChartReference(formula As String, defaultSheet As String) As String()
-            Return ReadChartReferenceLevels(formula, defaultSheet, False, False).Single()
+        Private Function ReadChartReference(formula As String, defaultSheet As String, readValue As Func(Of String, Integer, Integer, Cell, Object)) As String()
+            Return ReadChartReferenceLevels(formula, defaultSheet, False, False, readValue).Single()
         End Function
 
-        Private Function ReadExtendedChartReference(formula As String, defaultSheet As String, rowsAreLevels As Boolean) As String()()
+        Private Function ReadExtendedChartReference(formula As String, defaultSheet As String, rowsAreLevels As Boolean, readValue As Func(Of String, Integer, Integer, Cell, Object)) As String()()
             Dim current = formula.Trim().TrimStart("="c)
             Dim names = WorkbookPart.Workbook.DefinedNames
             Dim visited As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
@@ -290,10 +292,10 @@ Namespace ExcelOps
                 If definition Is Nothing Then Exit While
                 current = definition.Text.Trim().TrimStart("="c)
             End While
-            Return ReadChartReferenceLevels(current, defaultSheet, True, rowsAreLevels)
+            Return ReadChartReferenceLevels(current, defaultSheet, True, rowsAreLevels, readValue)
         End Function
 
-        Private Function ReadChartReferenceLevels(formula As String, defaultSheet As String, allowRectangle As Boolean, rowsAreLevels As Boolean) As String()()
+        Private Function ReadChartReferenceLevels(formula As String, defaultSheet As String, allowRectangle As Boolean, rowsAreLevels As Boolean, readValue As Func(Of String, Integer, Integer, Cell, Object)) As String()()
             Dim reference = ChartCellReference.Match(formula.Trim())
             If Not reference.Success Then Throw New NotSupportedException($"Chart data reference '{formula}' requires a saved chart cache.")
             Dim sheet = If(reference.Groups("sheet").Success, reference.Groups("sheet").Value, defaultSheet)
@@ -320,7 +322,7 @@ Namespace ExcelOps
                     Dim row = first.Row + If(rowsAreLevels, level, point)
                     Dim column = first.Column + If(rowsAreLevels, point, level)
                     Dim cell = GetCell(sheet, row, column)
-                    Dim value = ReadCellValue(sheet, row, column, cell)
+                    Dim value = If(readValue Is Nothing, ReadCellValue(sheet, row, column, cell), readValue(sheet, row, column, cell))
                     If TypeOf value Is DateTime Then value = DirectCast(value, DateTime).ToOADate()
                     points(point) = If(value Is Nothing, Nothing, Convert.ToString(value, CultureInfo.InvariantCulture))
                 Next

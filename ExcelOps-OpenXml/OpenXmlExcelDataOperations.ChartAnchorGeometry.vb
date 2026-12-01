@@ -48,6 +48,7 @@ Namespace ExcelOps
                 Throw New StructuralReferenceCompatibilityException(EngineName,
                     "keeping the physical chart size requires the Excel column width of the workbook's Normal font")
             End If
+
             Const digitWidth As Integer = 7
             Dim defaultWidth = DefaultChartColumnWidth(format)
             Return New ChartAnchorGeometry(
@@ -55,19 +56,18 @@ Namespace ExcelOps
                 ReadChartColumnPositions(editedColumns, defaultWidth, digitWidth))
         End Function
 
-        Private Shared Function DefaultChartColumnWidth(format As SheetFormatProperties) As Long
-            Const digitWidth As Integer = 7
+        Private Shared Function DefaultChartColumnWidth(format As SheetFormatProperties, Optional digitWidth As Integer = 7) As Long
+
             Return If(format?.DefaultColumnWidth IsNot Nothing, ColumnWidthInPixels(format.DefaultColumnWidth.Value, digitWidth),
                 CLng(Math.Ceiling((If(format?.BaseColumnWidth?.Value, 8UI) * digitWidth + 5) / 8.0)) * 8)
         End Function
 
-        Private Shared Function ReadChartRowPositions(data As SheetData, format As SheetFormatProperties) As Long()
-            Const emusPerPixel As Long = 9525
+        Private Shared Function ReadChartRowPositions(data As SheetData, format As SheetFormatProperties, Optional useExactPoints As Boolean = False) As Long()
             Dim defaultVisibleHeight = If(format?.DefaultRowHeight?.Value, 15.0)
-            Dim defaultPixels = If(If(format?.ZeroHeight?.Value, False), 0L, RowHeightInPixels(defaultVisibleHeight))
+            Dim defaultHeight = If(If(format?.ZeroHeight?.Value, False), 0L, AnchorRowHeight(defaultVisibleHeight, useExactPoints))
             Dim positions(RowCount) As Long
             For i = 1 To RowCount
-                positions(i) = defaultPixels * emusPerPixel
+                positions(i) = defaultHeight
             Next
             Dim rowIndex = 0
             For Each row In data.Elements(Of Row)()
@@ -75,7 +75,7 @@ Namespace ExcelOps
                 If If(row.Hidden?.Value, False) Then
                     positions(rowIndex) = 0
                 Else
-                    positions(rowIndex) = RowHeightInPixels(If(row.Height?.Value, defaultVisibleHeight)) * emusPerPixel
+                    positions(rowIndex) = AnchorRowHeight(If(row.Height?.Value, defaultVisibleHeight), useExactPoints)
                 End If
             Next
             SumChartPositions(positions)
@@ -99,6 +99,10 @@ Namespace ExcelOps
             End If
             SumChartPositions(positions)
             Return positions
+        End Function
+
+        Private Shared Function AnchorRowHeight(points As Double, exact As Boolean) As Long
+            Return If(exact, CLng(Math.Round(points * 12700, MidpointRounding.AwayFromZero)), RowHeightInPixels(points) * 9525)
         End Function
 
         Private Shared Function RowHeightInPixels(points As Double) As Long
