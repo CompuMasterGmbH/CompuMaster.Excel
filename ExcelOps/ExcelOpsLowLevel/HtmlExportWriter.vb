@@ -15,6 +15,8 @@ Namespace ExcelOps
         Private NotInheritable Class Budget
             Friend Characters As Long
             Friend Cells As Long
+            Friend InlineCharacters As Long
+            Friend Media As HtmlExportMedia
         End Class
 
         Friend Sub New(builder As StringBuilder, limits As HtmlExportResourceLimits)
@@ -28,6 +30,15 @@ Namespace ExcelOps
         End Sub
 
         Friend ReadOnly Property Builder As StringBuilder
+
+        Friend Property Media As HtmlExportMedia
+            Get
+                Return _budget.Media
+            End Get
+            Set(value As HtmlExportMedia)
+                _budget.Media = value
+            End Set
+        End Property
 
         Friend Function CreateCapture() As HtmlExportWriter
             Return New HtmlExportWriter(New StringBuilder(), _limits, _budget)
@@ -124,17 +135,33 @@ Namespace ExcelOps
 
         Friend Sub AppendMarkup(generator As Action(Of StringBuilder))
             Dim start = Builder.Length
+            Dim inlineStart = _budget.InlineCharacters
             generator(Builder)
-            ReserveCharacters(Builder.Length - start)
+            ReserveCharacters(Builder.Length - start - (_budget.InlineCharacters - inlineStart))
+        End Sub
+
+        Friend Sub ReserveInline(characters As Long)
+            Dim limits = If(_limits, HtmlExportResourceLimits.Default)
+            Dim required = _budget.InlineCharacters + characters
+            HtmlExportMedia.CheckLimit(NameOf(limits.MaxInlineCharacters), limits.MaxInlineCharacters, required)
+            CheckTotal(_budget.Characters + required, limits)
+            _budget.InlineCharacters = required
         End Sub
 
         Private Sub ReserveCharacters(additional As Long)
-            If _limits Is Nothing Then Return
-            Dim required = _budget.Characters + additional
-            If required > _limits.MaxOutputCharacters Then
-                Throw New HtmlExportLimitExceededException(NameOf(HtmlExportResourceLimits.MaxOutputCharacters), _limits.MaxOutputCharacters, required)
+            Media?.Cancellation.ThrowIfCancellationRequested()
+            Dim required = Math.Max(0, _budget.Characters + additional)
+            If _limits IsNot Nothing Then
+                HtmlExportMedia.CheckLimit(NameOf(_limits.MaxOutputCharacters), _limits.MaxOutputCharacters, required)
+                CheckTotal(required + _budget.InlineCharacters, _limits)
+            ElseIf _budget.InlineCharacters <> 0 Then
+                CheckTotal(required + _budget.InlineCharacters, HtmlExportResourceLimits.Default)
             End If
             _budget.Characters = required
+        End Sub
+
+        Private Shared Sub CheckTotal(required As Long, limits As HtmlExportResourceLimits)
+            HtmlExportMedia.CheckLimit(NameOf(limits.MaxTotalOutputCharacters), Math.Min(limits.MaxTotalOutputCharacters, Integer.MaxValue), required)
         End Sub
 
     End Class

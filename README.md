@@ -107,9 +107,9 @@ The following known limitations remain:
 
 Use separately owned packages and streams for parallel jobs, with one thread accessing each package at a time. The independent-package regression tests cover selected operations, not every feature. Other lazy initialization paths, the shared `RAND()` seed, and publicly mutable operator/validation objects still require investigation; these code observations are not all demonstrated runtime defects.
 
-## Chart images in HTML
+## Embedded worksheet pictures and charts in HTML
 
-The Open XML engine can render supported worksheet charts and chart sheets as SVG through the encoded chart export API. Select `HtmlChartOutputMode.Embed` or `HtmlChartOutputMode.Files` to include charts in an HTML export. See [chart export options and coverage](ExcelOps-OpenXml/chart-export.md).
+Open XML can include worksheet pictures and rendered charts in the shared HTML export. Select their output modes independently and use `ExportChartSheets` for standalone chart sheets. The [HTML media guide](ExcelOps-OpenXml/html-export-media.md) covers each engine, examples, limits, and the behavior of file and in-memory exports.
 
 ## Reviewing HTML export tests
 
@@ -138,9 +138,9 @@ Open XML, EPPlus 4 FixCalcs and EPPlus Polyform apply these defaults to a worksh
 | --- | ---: |
 | Grid positions per exported worksheet | 100,000 |
 | Combined grid positions per export | 500,000 |
-| HTML output in UTF-16 code units | 24,000,000 |
+| Ordinary HTML in UTF-16 code units | 24,000,000 |
 
-The grid is the exported rectangle after applying the range options. Its size includes blanks and positions covered by merged cells. The HTML limit includes markup and escaped text. An export exceeding a limit throws `HtmlExportLimitExceededException` before creating or replacing a destination file. The exception supplies the limit name, the configured limit and the amount reached when it stopped the export.
+The grid is the exported rectangle after applying the range options. Its size includes blanks and positions covered by merged cells. The ordinary HTML limit includes markup and escaped text. Inline data URLs and other media have [separate limits](ExcelOps-OpenXml/html-export-media.md#resource-limits). An export exceeding a limit throws `HtmlExportLimitExceededException` before creating or replacing a destination file. The exception supplies the limit name, the configured limit and the amount reached when it stopped the export.
 
 Supply `ResourceLimits` on the export options to give a larger trusted export more room. This example raises the worksheet limit and uses the defaults for the other limits.
 

@@ -1,6 +1,7 @@
 ﻿Option Explicit On
 Option Strict On
 Imports System.Text
+Imports System.Threading
 
 Namespace ExcelOps
 
@@ -175,6 +176,18 @@ Namespace ExcelOps
         ''' <summary>Gets or sets how chart images are included in the HTML output.</summary>
         ''' <value>The default preserves the engine's existing HTML output.</value>
         Public Property ChartOutputMode As HtmlChartOutputMode
+
+        ''' <summary>Gets or sets how embedded worksheet pictures are included in HTML.</summary>
+        ''' <value>The default preserves the engine's existing HTML output.</value>
+        Public Property PictureOutputMode As HtmlPictureOutputMode
+
+        ''' <summary>Gets or sets the destination for separate assets from an in-memory HTML export.</summary>
+        ''' <remarks>Called once with the complete batch of relative URLs mapped to encoded bytes, and only after rendering succeeds.
+        ''' The caller is responsible for committing the batch atomically. File exports write assets next to the HTML file.</remarks>
+        Public Property AssetSink As Action(Of IReadOnlyDictionary(Of String, Byte()))
+
+        ''' <summary>Gets or sets the token used to cancel an HTML export before committing its outputs.</summary>
+        Public Property CancellationToken As CancellationToken
 
         ''' <summary>Gets or sets the chart format and backend for embedded or linked images.</summary>
         ''' <value>Nothing uses the engine's default backend and format.</value>

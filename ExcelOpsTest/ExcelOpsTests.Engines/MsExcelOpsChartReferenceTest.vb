@@ -198,20 +198,8 @@ Namespace ExcelOpsTests.Engines
                     Dim htmlOptions As New HtmlWorkbookExportOptions With {
                         .ExportWorkSheets = False, .ExportChartSheets = True, .ChartOutputMode = HtmlChartOutputMode.Embed
                     }
-                    Assert.That(workbook.ExportWorkbookToHtml(htmlOptions).ToString(), Does.Contain("src=""data:image/png;base64,"))
-
-                    Dim outputDirectory = CreateChartTestDirectory()
-                    Try
-                        Dim target = Path.Combine(outputDirectory, "chart.html")
-                        htmlOptions.ChartOutputMode = HtmlChartOutputMode.Files
-                        workbook.ExportWorkbookToHtml(target, htmlOptions)
-                        Dim asset = Directory.EnumerateFiles(outputDirectory, "*.png", SearchOption.AllDirectories).Single()
-                        Dim source = Path.GetFileName(Path.GetDirectoryName(asset)) & "/" & Path.GetFileName(asset)
-                        Assert.That(File.ReadAllBytes(asset).Take(4), [Is].EqualTo(New Byte() {&H89, &H50, &H4E, &H47}))
-                        Assert.That(File.ReadAllText(target), Does.Contain("src=""" & source & """"))
-                    Finally
-                        Directory.Delete(outputDirectory, True)
-                    End Try
+                    Assert.That(Assert.Throws(Of NotSupportedException)(Sub() workbook.ExportWorkbookToHtml(htmlOptions)).Message,
+                                Does.Contain(workbook.EngineName))
                 End If
             Finally
                 workbook.Close()

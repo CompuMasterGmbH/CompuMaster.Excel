@@ -121,6 +121,8 @@ methods to observe the same exception. On Windows, Spire's engine-specific
 `SaveToHtml` and `SaveWorksheetToHtml` methods remain available.
 
 
+The [shared HTML media guide](../ExcelOps-OpenXml/html-export-media.md) compares the engine defaults, supported output modes, and separate asset handling.
+
 ### Missing formula results in HTML
 
 The EPPlus and Open XML exporters read stored formula results by default. A formula in the exported area without a result raises `MissingCalculatedCellValueException`, with the position and formula. Set `HtmlSheetExportOptions.MissingFormulaResultText` to plain text such as `"#Value?"`, or set it to `""` to explicitly leave the cell blank. The exporter HTML-encodes the replacement text. A computed empty string, zero, false, or an Excel error is a stored result.

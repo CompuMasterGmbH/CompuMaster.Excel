@@ -96,6 +96,11 @@ Namespace ExcelOps
         ''' <remarks>The default is <see langword="False"/>. Enabling this filter does not guarantee engine support for chart rendering.</remarks>
         Public Property ExportChartSheets As Boolean = False
 
+        ''' <summary>Gets or sets how selected standalone chart sheets are included in HTML.</summary>
+        ''' <value>The default embeds the chart on each selected Open XML chart sheet.</value>
+        ''' <remarks>Set <see cref="ExportChartSheets"/> to select chart sheets. This setting is independent of the worksheet chart mode.</remarks>
+        Public Property ChartSheetOutputMode As HtmlChartOutputMode
+
         ''' <summary>
         ''' Gets or sets whether worksheets are exported.
         ''' </summary>
