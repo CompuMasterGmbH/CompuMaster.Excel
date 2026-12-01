@@ -10,8 +10,9 @@ Imports Excel2010 = DocumentFormat.OpenXml.Office2010.Excel
 
 Partial Public Class OpenXmlExcelOpsTest
 
-    <Test>
-    Public Sub AllowsRemovingAnotherSheetAndCopiesWorksheetWithLegacyNotesAndHeaderImage()
+    <TestCase(False)>
+    <TestCase(True)>
+    Public Sub AllowsRemovingAnotherSheetAndCopiesWorksheetWithLegacyNotesAndHeaderImage(contentOnly As Boolean)
         Dim input = Path.Combine(_directory, "notes.xlsx")
         Dim output = Path.Combine(_directory, "notes-copy.xlsx")
         CreateStructuralWorkbook(input, {ValueCell("A1", 1)}, {ValueCell("A1", 2)})
@@ -41,8 +42,17 @@ Partial Public Class OpenXmlExcelOpsTest
             Assert.Throws(Of NotSupportedException)(Sub() source.AddRow(DataSheet, 0, 1, True))
             source.RemoveSheet("Check")
             source.RenameWorksheet(DataSheet, "Report", True)
-            source.CopySheet("Report", target, CopyWorksheetFormulaMode.PreserveFormulas)
+            If contentOnly Then
+                target.AddSheet("Report")
+                source.CopySheetContent("Report", target, "Report", CopySheetOption.TargetSheetMustExist)
+            Else
+                source.CopySheet("Report", target, CopyWorksheetFormulaMode.PreserveFormulas)
+            End If
             target.SaveCopyAs(output, SaveOptionsForDisabledCalculationEngines.NoReset)
+            If contentOnly Then
+                target.ClearSheet("Report")
+                target.SaveCopyAs(Path.Combine(_directory, "notes-cleared.xlsx"), SaveOptionsForDisabledCalculationEngines.NoReset)
+            End If
         End Using
 
         Using saved = SpreadsheetDocument.Open(output, False)
@@ -50,11 +60,25 @@ Partial Public Class OpenXmlExcelOpsTest
             Dim sheet = DirectCast(saved.WorkbookPart.GetPartById(item.Id.Value), WorksheetPart)
             Assert.That(sheet.WorksheetCommentsPart.Comments.GetFirstChild(Of CommentList)().GetFirstChild(Of Comment)().InnerText, [Is].EqualTo("A note"))
             Dim vml = sheet.GetPartById(sheet.Worksheet.GetFirstChild(Of LegacyDrawing)().Id.Value)
-            Dim header = sheet.GetPartById(sheet.Worksheet.GetFirstChild(Of LegacyDrawingHeaderFooter)().Id.Value)
             Assert.That(ReadBytes(vml.GetStream()), [Is].EqualTo(noteDrawing))
-            Assert.That(ReadBytes(header.GetStream()), [Is].EqualTo(headerDrawing))
-            Assert.That(ReadBytes(header.GetPartById("rId1").GetStream()), [Is].EqualTo(ImageBytes))
+            Dim headerReference = sheet.Worksheet.GetFirstChild(Of LegacyDrawingHeaderFooter)()
+            If contentOnly Then
+                Assert.That(headerReference, [Is].Null, "Copying cells leaves page headers with their workbook.")
+            Else
+                Dim header = sheet.GetPartById(headerReference.Id.Value)
+                Assert.That(ReadBytes(header.GetStream()), [Is].EqualTo(headerDrawing))
+                Assert.That(ReadBytes(header.GetPartById("rId1").GetStream()), [Is].EqualTo(ImageBytes))
+            End If
         End Using
+        If contentOnly Then
+            Using saved = SpreadsheetDocument.Open(Path.Combine(_directory, "notes-cleared.xlsx"), False)
+                Dim report = saved.WorkbookPart.Workbook.Sheets.Elements(Of Sheet)().Single(Function(item) item.Name.Value = "Report")
+                Dim sheet = DirectCast(saved.WorkbookPart.GetPartById(report.Id.Value), WorksheetPart)
+                Assert.That(sheet.Worksheet.GetFirstChild(Of LegacyDrawing)(), [Is].Null)
+                Assert.That(sheet.WorksheetCommentsPart, [Is].Null)
+                Assert.That(sheet.VmlDrawingParts, [Is].Empty)
+            End Using
+        End If
     End Sub
 
     <Test>

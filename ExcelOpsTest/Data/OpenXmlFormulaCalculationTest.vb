@@ -1485,6 +1485,24 @@ Public Class OpenXmlFormulaCalculationTest
         End Try
     End Sub
 
+    <Test>
+    Public Sub ClearsTheEntireDataTableAndRejectsPartialEdits()
+        Dim options As New ExcelDataOperationsOptions(WriteProtectionMode.ReadOnly) With {.DisableCalculationEngine = False}
+        Using workbook As New OpenXmlExcelDataOperations(CreateDataTableWorkbook(False), options)
+            workbook.RecalculateAll()
+            Assert.Throws(Of NotSupportedException)(Sub() workbook.ClearCells(New ExcelRange("Grid", "B3:C4")))
+            Assert.Throws(Of NotSupportedException)(Sub() workbook.WriteCellValue("Grid", 2, 1, 7))
+            Assert.Throws(Of NotSupportedException)(Sub() workbook.WriteCellFormula("Grid", 3, 3, "1+2", False))
+            Assert.That(workbook.LookupCellValueAsObject("Grid", 2, 1, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(14.0))
+
+            workbook.ClearCells(New ExcelRange("Grid", "B3:D4"))
+            Assert.That(workbook.LookupCellValueAsObject("Grid", 2, 1, FormulaCalculationMode.UseCachedValueOnly), [Is].Null)
+            Assert.That(workbook.LookupCellValueAsObject("Grid", 1, 1, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(1.0))
+            workbook.WriteCellFormula("Grid", 2, 1, "1+2", True)
+            Assert.That(workbook.LookupCellValueAsObject("Grid", 2, 1, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(3.0))
+        End Using
+    End Sub
+
     Private Shared Function CreateDataTableWorkbook(automaticExceptTables As Boolean) As Byte()
         Dim original = CreateWorkbook()
         Using stream As New MemoryStream()

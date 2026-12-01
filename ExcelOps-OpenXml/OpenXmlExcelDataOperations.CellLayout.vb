@@ -22,7 +22,7 @@ Namespace ExcelOps
         End Sub
 
         ''' <inheritdoc/>
-        ''' <remarks>Clears cells and formatting and preserves worksheet row heights, column widths and layout.</remarks>
+        ''' <remarks>Clears cells and conditional formatting and preserves worksheet row heights, column widths and layout.</remarks>
         Public Overrides Sub ClearSheet(sheetName As String)
             ClearCellRectangle(sheetName, Nothing)
         End Sub
@@ -30,13 +30,27 @@ Namespace ExcelOps
         Private Sub ClearCellRectangle(sheetName As String, range As ExcelRange)
             Using LockWorkbookOperation()
                 Dim part = GetWorksheetPart(sheetName)
-                ValidateCellLayoutEdit(part, range, "Clearing cells")
+                ValidateCellLayoutEdit(part, range, "Clearing cells", replaceConditionalFormatting:=range Is Nothing, clearFormulaGroups:=True)
                 CheckFormulaGroups(part, sheetName, range, allowEntireGroup:=True)
                 Dim merges = part.Worksheet.GetFirstChild(Of MergeCollection)()
                 Dim selectedMerges = If(merges?.Elements(Of MergeCell)(), Enumerable.Empty(Of MergeCell)()).
                     Where(Function(merge) range Is Nothing OrElse RectanglesOverlap(range, New ExcelRange(sheetName, merge.Reference.Value))).ToArray()
                 If range IsNot Nothing AndAlso selectedMerges.Any(Function(merge) Not ContainsRectangle(range, New ExcelRange(sheetName, merge.Reference.Value))) Then
                     Throw New InvalidOperationException("A merged range must be cleared as a whole.")
+                End If
+                If range Is Nothing AndAlso part.Worksheet.GetFirstChild(Of LegacyDrawing)() IsNot Nothing Then
+                    Dim partId = WorkbookPart.GetIdOfPart(part)
+                    Using changes As New StagedWorkbookChanges()
+                        changes.Add(Me, Sub(book)
+                                            Dim worksheetPart = DirectCast(book.GetPartById(partId), WorksheetPart)
+                                            RemoveWorksheetNotes(worksheetPart)
+                                            SaveWorksheet(worksheetPart.Worksheet, worksheetPart)
+                                        End Sub, resetFormulaResults:=False)
+                        changes.Apply()
+                    End Using
+                    part = GetWorksheetPart(sheetName)
+                    merges = part.Worksheet.GetFirstChild(Of MergeCollection)()
+                    selectedMerges = If(merges?.Elements(Of MergeCell)(), Enumerable.Empty(Of MergeCell)()).ToArray()
                 End If
 
                 Dim data = GetSheetData(part)
@@ -57,6 +71,9 @@ Namespace ExcelOps
                 Next
 
                 If range Is Nothing Then
+                    For Each formatting In WorksheetConditionalFormattingContainers(part.Worksheet).ToArray()
+                        formatting.Remove()
+                    Next
                     For Each row In rows
                         row.Value.StyleIndex = Nothing
                         row.Value.CustomFormat = Nothing
@@ -129,9 +146,12 @@ Namespace ExcelOps
             End Using
         End Sub
 
-        Private Sub ValidateCellLayoutEdit(part As WorksheetPart, range As ExcelRange, operation As String)
+        Private Sub ValidateCellLayoutEdit(part As WorksheetPart, range As ExcelRange, operation As String,
+                                           Optional replaceConditionalFormatting As Boolean = False,
+                                           Optional clearFormulaGroups As Boolean = False)
             If If(part.Worksheet.GetFirstChild(Of SheetProtection)()?.Sheet?.Value, False) Then Throw UnsupportedOperation(operation & " in a protected worksheet")
-            ValidateWorksheetStructure(part, Nothing, allowSpills:=HasSupportedSpillMetadata(FormulaCellMetadata))
+            ValidateWorksheetStructure(part, Nothing, allowSpills:=HasSupportedSpillMetadata(FormulaCellMetadata),
+                                       replaceConditionalFormatting:=replaceConditionalFormatting, clearFormulaGroups:=clearFormulaGroups)
             If part.TableDefinitionParts.Any(Function(table) range Is Nothing OrElse RectanglesOverlap(range, New ExcelRange(
                 range.AddressStart.SheetName, table.Table.Reference.Value))) Then
                 Throw UnsupportedOperation(operation & " inside an Excel table")

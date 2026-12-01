@@ -6,6 +6,17 @@ Imports Excel2010 = DocumentFormat.OpenXml.Office2010.Excel
 Namespace ExcelOps
 
     Partial Public Class OpenXmlExcelDataOperations
+        Private Shared Function IsConditionalFormattingContainer(element As OpenXmlElement) As Boolean
+            If TypeOf element Is ConditionalFormatting Then Return True
+            If Not TypeOf element Is WorksheetExtensionList OrElse Not element.HasChildren Then Return False
+            Return element.ChildElements.All(Function(extension) TypeOf extension Is WorksheetExtension AndAlso
+                extension.ChildElements.Count = 1 AndAlso TypeOf extension.FirstChild Is Excel2010.ConditionalFormattings)
+        End Function
+
+        Private Shared Function WorksheetConditionalFormattingContainers(worksheet As Worksheet) As IEnumerable(Of OpenXmlElement)
+            Return worksheet.ChildElements.Where(AddressOf IsConditionalFormattingContainer)
+        End Function
+
         Private Shared Function IsSupportedWorksheetConditionalFormatting(element As OpenXmlElement) As Boolean
             If TypeOf element Is ConditionalFormatting Then
                 Return element.ChildElements.All(Function(rule) TypeOf rule Is ConditionalFormattingRule AndAlso

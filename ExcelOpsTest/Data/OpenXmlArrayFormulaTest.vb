@@ -81,6 +81,50 @@ Public Class OpenXmlArrayFormulaTest
         End Try
     End Sub
 
+    <Test>
+    Public Sub ReplacesASingleCellLegacyArrayAndClearsAnEntireMultiCellArray()
+        Dim bytes As Byte()
+        Using stream As New MemoryStream()
+            Using package = SpreadsheetDocument.Create(stream, DocumentFormat.OpenXml.SpreadsheetDocumentType.Workbook)
+                Dim book = package.AddWorkbookPart()
+                Dim sheet = book.AddNewPart(Of WorksheetPart)()
+                book.Workbook = New Workbook(New Sheets(New Sheet With {.Id = book.GetIdOfPart(sheet), .Name = "Sheet1", .SheetId = 1UI}))
+                sheet.Worksheet = New Worksheet(New SheetData(
+                    New Row(New Cell With {.CellReference = "A1", .CellValue = New CellValue("2")},
+                            New Cell With {.CellReference = "C1", .CellFormula = New CellFormula("A1*2") With {
+                                .FormulaType = CellFormulaValues.Array, .Reference = "C1"},
+                                .CellValue = New CellValue("4")},
+                            New Cell With {.CellReference = "D1", .CellFormula = New CellFormula("A1:A2*2") With {
+                                .FormulaType = CellFormulaValues.Array, .Reference = "D1:D2"},
+                                .CellValue = New CellValue("4")},
+                            New Cell With {.CellReference = "E1", .CellFormula = New CellFormula("A1+1")}) With {.RowIndex = 1UI},
+                    New Row(New Cell With {.CellReference = "A2", .CellValue = New CellValue("3")},
+                            New Cell With {.CellReference = "C2", .CellFormula = New CellFormula("A2*2") With {
+                                .FormulaType = CellFormulaValues.Array, .Reference = "C2"},
+                                .CellValue = New CellValue("6")},
+                            New Cell With {.CellReference = "D2", .CellValue = New CellValue("6")}) With {.RowIndex = 2UI}))
+            End Using
+            bytes = stream.ToArray()
+        End Using
+
+        Dim options As New ExcelDataOperationsOptions(WriteProtectionMode.ReadOnly) With {.DisableCalculationEngine = False}
+        Using workbook As New OpenXmlExcelDataOperations(bytes, options)
+            workbook.WriteCellValue("Sheet1", 0, 2, 7)
+            workbook.WriteCellFormula("Sheet1", 1, 2, "A2+7", True)
+            Assert.Throws(Of NotSupportedException)(Sub() workbook.ClearCells(New ExcelRange("Sheet1", "D2")))
+            Assert.Throws(Of NotSupportedException)(Sub() workbook.WriteCellFormula("Sheet1", 0, 3, "1+2", True))
+            workbook.RecalculateAll()
+            Assert.That(workbook.LookupCellValueAsObject("Sheet1", 0, 2, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(7.0))
+            Assert.That(workbook.LookupCellValueAsObject("Sheet1", 1, 2, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(10.0))
+            Assert.That(workbook.LookupCellValueAsObject("Sheet1", 1, 3, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(6.0))
+
+            workbook.ClearCells(New ExcelRange("Sheet1", "D1:D2"))
+            Assert.That(workbook.LookupCellValueAsObject("Sheet1", 0, 3, FormulaCalculationMode.UseCachedValueOnly), [Is].Null)
+            Assert.That(workbook.LookupCellValueAsObject("Sheet1", 1, 3, FormulaCalculationMode.UseCachedValueOnly), [Is].Null)
+            Assert.That(workbook.LookupCellValueAsObject("Sheet1", 0, 4, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(3.0))
+        End Using
+    End Sub
+
     Private Shared Function CreateWorkbook() As OpenXmlExcelDataOperations
         Dim options As New ExcelDataOperationsOptions(WriteProtectionMode.ReadOnly) With {.DisableCalculationEngine = False}
         Dim workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)

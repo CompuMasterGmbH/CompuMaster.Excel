@@ -1,4 +1,5 @@
 ﻿Imports System.IO
+Imports DocumentFormat.OpenXml.Packaging
 Imports DocumentFormat.OpenXml.Spreadsheet
 
 Namespace ExcelOps
@@ -19,6 +20,27 @@ Namespace ExcelOps
             Next
             Return data
         End Function
+
+        Private Sub ExpandSharedFormulaForCellEdit(part As WorksheetPart, sheetName As String, formula As CellFormula)
+            If If(formula?.FormulaType?.Value, CellFormulaValues.Normal) <> CellFormulaValues.Shared Then Return
+            If formula.SharedIndex Is Nothing Then Throw New InvalidDataException("A shared formula has no group index.")
+
+            Dim groupIndex = formula.SharedIndex.Value
+            Dim cells = GetSheetData(part).Descendants(Of Cell)().Where(
+                Function(cell) cell.CellFormula?.SharedIndex IsNot Nothing AndAlso cell.CellFormula.SharedIndex.Value = groupIndex AndAlso
+                    If(cell.CellFormula.FormulaType?.Value, CellFormulaValues.Normal) = CellFormulaValues.Shared).ToArray()
+            Dim group = ReadSharedFormulaGroups(cells)
+            Dim individual = cells.Select(
+                Function(cell)
+                    Dim address = ReadSharedCellAddress(cell)
+                    Dim text = ResolveSharedFormulaText(cell.CellFormula, group, sheetName, address.Row, address.Column, Nothing, True)
+                    Return (Formula:=cell.CellFormula, Text:=text)
+                End Function).ToArray()
+            For Each item In individual
+                MakeIndividualFormula(item.Formula, item.Text)
+            Next
+            InvalidateGroupedFormulaRanges(part)
+        End Sub
 
         Private NotInheritable Class SharedFormulaGroup
             Friend ReadOnly First As ReferenceEndpoint

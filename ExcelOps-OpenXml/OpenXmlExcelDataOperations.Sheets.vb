@@ -157,11 +157,11 @@ Namespace ExcelOps
             If Not IsVisible(selected) Then Throw New InvalidOperationException("A hidden worksheet cannot be selected.")
             Dim view = GetOrCreateFirstWorkbookView()
             Dim index = CUInt(sheets.IndexOf(selected))
-            If If(view.ActiveTab?.Value, 0UI) <> index Then
+            If view.ActiveTab?.InnerText = "-1" OrElse If(view.ActiveTab?.Value, 0UI) <> index Then
                 view.ActiveTab = index
                 _workbookChanged = True
             End If
-            If If(view.FirstSheet?.Value, 0UI) > index Then
+            If view.FirstSheet?.InnerText = "-1" OrElse If(view.FirstSheet?.Value, 0UI) > index Then
                 view.FirstSheet = index
                 _workbookChanged = True
             End If
@@ -270,8 +270,9 @@ Namespace ExcelOps
         Public Overrides Function SelectedSheetName() As String
             Using LockWorkbookOperation()
                 Dim sheets = WorkbookSheets()
-                Dim index = WorkbookPart.Workbook.BookViews?.GetFirstChild(Of WorkbookView)()?.ActiveTab?.Value
-                Dim active = sheets.ElementAtOrDefault(CInt(If(index, 0UI)))
+                Dim savedIndex = WorkbookPart.Workbook.BookViews?.GetFirstChild(Of WorkbookView)()?.ActiveTab
+                Dim index = If(savedIndex Is Nothing OrElse savedIndex.InnerText = "-1", 0UI, savedIndex.Value)
+                Dim active = If(index < CUInt(sheets.Count), sheets(CInt(index)), Nothing)
                 Return If(active IsNot Nothing AndAlso IsVisible(active), active.Name?.Value, Nothing)
             End Using
         End Function

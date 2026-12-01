@@ -7,6 +7,33 @@ Imports DocumentFormat.OpenXml.Spreadsheet
 Imports NUnit.Framework
 
 Partial Public Class OpenXmlExcelOpsTest
+    <TestCase(False, 46357.5625)>
+    <TestCase(True, 44895.5625)>
+    Public Sub WriteCellValue_StoresDatesInTheWorkbookDateSystem(date1904 As Boolean, expectedSerial As Double)
+        Dim input = Path.Combine(_directory, "date-input.xlsx")
+        Dim output = Path.Combine(_directory, "date-output.xlsx")
+        CreateStructuralWorkbook(input, {ValueCell("A1", 1)}, {ValueCell("A1", 2)})
+        Using package = SpreadsheetDocument.Open(input, True)
+            package.WorkbookPart.Workbook.WorkbookProperties = New WorkbookProperties With {.Date1904 = date1904}
+        End Using
+        Dim options As New ExcelDataOperationsOptions(WriteProtectionMode.ReadOnly) With {.DisableCalculationEngine = False}
+        Dim timestamp As New DateTime(2026, 12, 1, 13, 30, 0)
+        Using workbook As New OpenXmlExcelDataOperations(input, OpenMode.OpenExistingFile, options)
+            workbook.WriteCellValue(DataSheet, 0, 0, timestamp)
+            workbook.ApplyCellFormatting(New ExcelRange(DataSheet, "A2"), New ExcelCellFormatting With {.NumberFormat = "0.00"})
+            workbook.WriteCellValue(DataSheet, 1, 0, timestamp)
+            workbook.WriteCellFormula(DataSheet, 2, 0, "A1+A2", True)
+            Assert.That(workbook.LookupCellValue(Of DateTime)(DataSheet, 0, 0, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(timestamp))
+            Assert.That(workbook.LookupCellFormat(DataSheet, 1, 0), [Is].EqualTo("0.00"))
+            Assert.That(workbook.LookupCellValueAsObject(DataSheet, 1, 0, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(expectedSerial))
+            Assert.That(workbook.LookupCellValueAsObject(DataSheet, 2, 0, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(2 * expectedSerial))
+            workbook.SaveCopyAs(output, recalculateWorkbook:=False, SaveOptionsForDisabledCalculationEngines.NoReset)
+        End Using
+        Using reopened As New OpenXmlExcelDataOperations(output, OpenMode.OpenExistingFile, options)
+            Assert.That(reopened.LookupCellValue(Of DateTime)(DataSheet, 0, 0, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(timestamp))
+            Assert.That(reopened.LookupCellValue(Of Double)(DataSheet, 0, 0, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(expectedSerial))
+        End Using
+    End Sub
 
     <Test>
     Public Sub MergesUnmergesAndClearsCellRectanglesAndWorksheetContents()
@@ -60,6 +87,70 @@ Partial Public Class OpenXmlExcelOpsTest
             Assert.That(sheet.Descendants(Of Cell)(), [Is].Empty)
             Assert.That(sheet.Descendants(Of Column)().Single(Function(col) col.Min.Value = 3UI).Width.Value, [Is].EqualTo(28.0))
             Assert.That(sheet.Descendants(Of Row)().Single(Function(row) row.RowIndex.Value = 3UI).Height.Value, [Is].EqualTo(25.0))
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub ClearingSheetRemovesItsConditionalFormattingButKeepsItsLayout()
+        Dim source = Path.Combine(_directory, "clear-layout-conditional-format.xlsx")
+        Dim output = Path.Combine(_directory, "clear-layout-conditional-format-output.xlsx")
+        CreateConditionalFormattingWorkbook(source, "Layout", "A1:A4", "A1>1", "FF112233")
+
+        Dim options As New ExcelDataOperationsOptions(WriteProtectionMode.ReadOnly)
+        Using workbook As New OpenXmlExcelDataOperations(source, OpenMode.OpenExistingFile, options)
+            workbook.ClearSheet("Layout")
+            workbook.SaveCopyAs(output, SaveOptionsForDisabledCalculationEngines.NoReset)
+        End Using
+        Using document = SpreadsheetDocument.Open(output, False)
+            Dim sheet = document.WorkbookPart.WorksheetParts.Single().Worksheet
+            Assert.That(sheet.Elements(Of ConditionalFormatting)(), [Is].Empty)
+            Assert.That(sheet.Descendants(Of Cell)(), [Is].Empty)
+            Assert.That(sheet.Descendants(Of Column)().Single().Width.Value, [Is].EqualTo(28.0))
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub CopySheetContentReplacesConditionalFormattingAndMapsTheDifferentialStyle()
+        Dim sourcePath = Path.Combine(_directory, "copy-conditional-source.xlsx")
+        Dim targetPath = Path.Combine(_directory, "copy-conditional-target.xlsx")
+        Dim output = Path.Combine(_directory, "copy-conditional-output.xlsx")
+        CreateConditionalFormattingWorkbook(sourcePath, "Inputs", "A1:A4", "A1>1", "FF112233")
+        CreateConditionalFormattingWorkbook(targetPath, "Result", "D1:D3", "D1>0", "FF445566")
+
+        Dim options As New ExcelDataOperationsOptions(WriteProtectionMode.ReadOnly)
+        Using source As New OpenXmlExcelDataOperations(sourcePath, OpenMode.OpenExistingFile, options),
+              target As New OpenXmlExcelDataOperations(targetPath, OpenMode.OpenExistingFile, options)
+            source.CopySheetContent("Inputs", target, "Result", CopySheetOption.TargetSheetMustExist)
+            target.SaveCopyAs(output, SaveOptionsForDisabledCalculationEngines.NoReset)
+        End Using
+        Using document = SpreadsheetDocument.Open(output, False)
+            Dim book = document.WorkbookPart
+            Dim formatting = book.WorksheetParts.Single().Worksheet.Elements(Of ConditionalFormatting)().Single()
+            Dim rule = formatting.Elements(Of ConditionalFormattingRule)().Single()
+            Dim formats = book.WorkbookStylesPart.Stylesheet.DifferentialFormats.Elements(Of DifferentialFormat)().ToArray()
+            Assert.That(formatting.SequenceOfReferences.InnerText, [Is].EqualTo("A1:A4"))
+            Assert.That(rule.Elements(Of Formula)().Single().Text, [Is].EqualTo("A1>1"))
+            Assert.That(formats(0).Fill.PatternFill.ForegroundColor.Rgb.Value, [Is].EqualTo("FF445566"))
+            Assert.That(formats(CInt(rule.FormatId.Value)).Fill.PatternFill.ForegroundColor.Rgb.Value, [Is].EqualTo("FF112233"))
+        End Using
+    End Sub
+
+    Private Shared Sub CreateConditionalFormattingWorkbook(path As String, name As String, area As String, expression As String, color As String)
+        Using package As New CompuMaster.Epplus4.ExcelPackage(New FileInfo(path))
+            Dim sheet = package.Workbook.Worksheets.Add(name)
+            sheet.Cells("A1").Value = 2
+            sheet.Column(1).Width = 28
+            package.Save()
+        End Using
+        Using document = SpreadsheetDocument.Open(path, True)
+            Dim book = document.WorkbookPart
+            Dim fill = New Fill(New PatternFill(New ForegroundColor With {.Rgb = color}) With {.PatternType = PatternValues.Solid})
+            book.WorkbookStylesPart.Stylesheet.DifferentialFormats = New DifferentialFormats(New DifferentialFormat(fill)) With {.Count = 1UI}
+            Dim rule As New ConditionalFormattingRule(New Formula(expression)) With {.Type = ConditionalFormatValues.Expression, .Priority = 1, .FormatId = 0UI}
+            Dim formatting As New ConditionalFormatting(rule) With {
+                .SequenceOfReferences = New DocumentFormat.OpenXml.ListValue(Of DocumentFormat.OpenXml.StringValue) With {.InnerText = area}
+            }
+            book.WorksheetParts.Single().Worksheet.AddChild(formatting)
         End Using
     End Sub
 

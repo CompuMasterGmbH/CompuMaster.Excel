@@ -208,7 +208,7 @@ Namespace ExcelOps
             Return CUInt(remaining.FindLastIndex(AddressOf IsVisible))
         End Function
 
-        Private Function StageSheetTransfer(edit As Action(Of WorkbookPart)) As MemoryStream
+        Private Function StageSheetTransfer(edit As Action(Of WorkbookPart), resetFormulaResults As Boolean) As MemoryStream
             Dim snapshot As New MemoryStream()
             Try
                 _source.WriteTo(snapshot)
@@ -217,9 +217,11 @@ Namespace ExcelOps
                     Dim book = staged.WorkbookPart
                     SaveChangedParts(WorkbookPart, book, clearCache:=False)
                     edit(book)
-                    For Each part In book.WorksheetParts
-                        If ClearFormulaResults(GetSheetData(part), book.CellMetadataPart?.Metadata) Then SaveWorksheet(part.Worksheet, part)
-                    Next
+                    If resetFormulaResults Then
+                        For Each part In book.WorksheetParts
+                            If ClearFormulaResults(GetSheetData(part), book.CellMetadataPart?.Metadata) Then SaveWorksheet(part.Worksheet, part)
+                        Next
+                    End If
                     If book.CalculationChainPart IsNot Nothing Then book.DeletePart(book.CalculationChainPart)
                     If book.Workbook.CalculationProperties Is Nothing Then book.Workbook.CalculationProperties = New CalculationProperties()
                     book.Workbook.CalculationProperties.FullCalculationOnLoad = True
@@ -237,8 +239,8 @@ Namespace ExcelOps
 
             Private ReadOnly _changes As New List(Of (Workbook As OpenXmlExcelDataOperations, Snapshot As MemoryStream, Document As SpreadsheetDocument))
 
-            Friend Sub Add(workbook As OpenXmlExcelDataOperations, edit As Action(Of WorkbookPart))
-                Dim snapshot = workbook.StageSheetTransfer(edit)
+            Friend Sub Add(workbook As OpenXmlExcelDataOperations, edit As Action(Of WorkbookPart), Optional resetFormulaResults As Boolean = True)
+                Dim snapshot = workbook.StageSheetTransfer(edit, resetFormulaResults)
                 Try
                     snapshot.Position = 0
                     Dim document = SpreadsheetDocument.Open(snapshot, False, New OpenSettings With {.AutoSave = False})
@@ -344,14 +346,15 @@ Namespace ExcelOps
             Private ReadOnly _recipient As OpenXmlExcelDataOperations
             Private ReadOnly _existingCount As Integer
             Private _newCount As Integer
-            Private ReadOnly _links As New List(Of (Path As Uri, Index As Integer, Sheets As List(Of String)))
+            Private ReadOnly _links As New List(Of (Path As Uri, Index As Integer, Sheets As List(Of String), Template As ExternalBook))
 
             Friend Sub New(recipient As OpenXmlExcelDataOperations)
                 _recipient = recipient
                 _existingCount = If(recipient.WorkbookPart.Workbook.ExternalReferences?.ChildElements.Count, 0)
             End Sub
 
-            Friend Function ReferenceTo(path As Uri, sheetNames As IEnumerable(Of String), sheet As String) As String
+            Friend Function ReferenceTo(path As Uri, sheetNames As IEnumerable(Of String), sheet As String,
+                                        Optional template As ExternalBook = Nothing) As String
                 Dim link = _links.Find(Function(item) SameTransferPath(item.Path, path))
                 If link.Path Is Nothing Then
                     Dim index = FindIndex(path)
@@ -359,7 +362,7 @@ Namespace ExcelOps
                         _newCount += 1
                         index = _existingCount + _newCount
                     End If
-                    link = (path, index, New List(Of String)(sheetNames))
+                    link = (path, index, New List(Of String)(sheetNames), template)
                     _links.Add(link)
                 End If
                 If Not link.Sheets.Contains(sheet, StringComparer.OrdinalIgnoreCase) Then link.Sheets.Add(sheet)
@@ -375,7 +378,7 @@ Namespace ExcelOps
             Friend Sub ApplyTo(book As WorkbookPart)
                 For Each link In _links
                     If link.Index > _existingCount Then
-                        AddTransferLink(book, link.Path, link.Sheets)
+                        AddTransferLink(book, link.Path, link.Sheets, link.Template)
                     Else
                         Dim external = TransferExternalBook(book, link.Index)
                         If external.SheetNames Is Nothing Then external.SheetNames = New SheetNames()
