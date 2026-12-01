@@ -7,7 +7,8 @@
     <AssemblyName>CompuMaster.Excel.OpenXml</AssemblyName>
     <PackageId>CompuMaster.Excel.OpenXml</PackageId>
     <Authors>CompuMaster GmbH</Authors>
-    <Description>Edits XLSX templates with the Open XML SDK through the ExcelOps API.</Description>
+    <Description>Cross-platform Excel workbook automation for Windows, Linux, and macOS. Edit, recalculate, and export workbooks without installing Microsoft Excel. Broad compatibility with Excel formulas, formatting, and workbook structure.</Description>
+    <PackageTags>Excel XLSX Spreadsheet OpenXML CrossPlatform Windows Linux macOS</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageIcon>logo_64x64.png</PackageIcon>
     <PackageProjectUrl>https://github.com/CompuMasterGmbH/CompuMaster.Excel/</PackageProjectUrl>
