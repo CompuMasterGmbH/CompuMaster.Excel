@@ -18,6 +18,7 @@ This package is based on upstream EPPlus 4.5.3.3; CompuMaster NuGet releases use
 
 * Uses `System.IO.Compression.ZipArchive` for XLSX packaging, with compatibility handling for older encrypted workbooks.
 * Limits ZIP/XML expansion and encrypted-input work when loading XLSX files; callers can adjust the defaults for trusted files.
+* Uses the updated Microsoft PKCS package for VBA project signatures on .NET Framework 4.8, .NET Standard 2.0, and .NET 8.
 
 These limits do not make arbitrary untrusted workbooks safe to parse. See the [security guidance](https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/CM.Data.EpplusFixCalcsEdition/README.md#security-and-untrusted-workbooks).
 

@@ -17,12 +17,15 @@
 
         Private NotInheritable Class FormulaLambda
             Friend ReadOnly Parameters As IReadOnlyList(Of Object)
+            Friend ReadOnly RequiredParameterCount As Integer
             Friend ReadOnly Body As FormulaExpression
             Friend ReadOnly CapturedValues As Dictionary(Of Object, Lazy(Of Object))
             Friend ReadOnly NativeFunction As String
 
-            Friend Sub New(parameters As IReadOnlyList(Of Object), body As FormulaExpression, captured As Dictionary(Of Object, Lazy(Of Object)))
+            Friend Sub New(parameters As IReadOnlyList(Of Object), requiredParameterCount As Integer,
+                           body As FormulaExpression, captured As Dictionary(Of Object, Lazy(Of Object)))
                 Me.Parameters = parameters
+                Me.RequiredParameterCount = requiredParameterCount
                 Me.Body = body
                 CapturedValues = captured
             End Sub
@@ -32,14 +35,15 @@
             End Sub
 
             Friend Function Accepts(arguments As Integer) As Boolean
-                Return NativeFunction IsNot Nothing OrElse Parameters.Count = arguments
+                Return NativeFunction IsNot Nothing OrElse (arguments >= RequiredParameterCount AndAlso arguments <= Parameters.Count)
             End Function
         End Class
 
         Private NotInheritable Partial Class FormulaCalculation
 
-            Friend Function CaptureFormulaLambda(parameters As IReadOnlyList(Of Object), body As FormulaExpression) As FormulaLambda
-                Return New FormulaLambda(parameters, body, New Dictionary(Of Object, Lazy(Of Object))(_localValues))
+            Friend Function CaptureFormulaLambda(parameters As IReadOnlyList(Of Object), requiredParameterCount As Integer,
+                                                 body As FormulaExpression) As FormulaLambda
+                Return New FormulaLambda(parameters, requiredParameterCount, body, New Dictionary(Of Object, Lazy(Of Object))(_localValues))
             End Function
 
             Friend Function InvokeFormulaLambda(callable As Object, arguments As IReadOnlyList(Of FormulaExpression), formulaCell As ExcelCell) As Object
@@ -61,8 +65,8 @@
                 Dim callerValues = _localValues
                 _localValues = New Dictionary(Of Object, Lazy(Of Object))(lambda.CapturedValues)
                 Try
-                    For index = 0 To arguments.Length - 1
-                        Dim value = arguments(index)
+                    For index = 0 To lambda.Parameters.Count - 1
+                        Dim value = If(index < arguments.Length, arguments(index), MissingLambdaArgument)
                         _localValues.Add(lambda.Parameters(index), New Lazy(Of Object)(Function() value))
                     Next
                     Return EvaluateExpression(lambda.Body, formulaCell)

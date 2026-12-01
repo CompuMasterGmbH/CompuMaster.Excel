@@ -25,17 +25,37 @@ Namespace ExcelOps
             End If
         End Sub
 
+        Private Shared Sub RemoveWorksheetNotes(part As WorksheetPart)
+            Dim notes = part.Worksheet.GetFirstChild(Of LegacyDrawing)()
+            If notes Is Nothing Then Return
+            Dim drawing = GetVmlPart(part, notes.Id?.Value)
+            notes.Remove()
+            If drawing IsNot Nothing Then part.DeletePart(drawing)
+            If part.WorksheetCommentsPart IsNot Nothing Then part.DeletePart(part.WorksheetCommentsPart)
+        End Sub
+
+        Private Shared Sub CopyWorksheetNotes(source As WorksheetPart, target As WorksheetPart)
+            RemoveWorksheetNotes(target)
+            Dim notes = source.Worksheet.GetFirstChild(Of LegacyDrawing)()
+            If notes Is Nothing Then Return
+            Dim drawing = target.AddPart(GetVmlPart(source, notes.Id.Value))
+            target.AddPart(source.WorksheetCommentsPart)
+            Dim copied = DirectCast(notes.CloneNode(True), LegacyDrawing)
+            copied.Id = target.GetIdOfPart(drawing)
+            target.Worksheet.AddChild(copied)
+        End Sub
+
         Private Shared Function GetVmlPart(part As WorksheetPart, id As String) As VmlDrawingPart
             Return part.Parts.Where(Function(item) String.Equals(item.RelationshipId, id, StringComparison.Ordinal)).
                 Select(Function(item) TryCast(item.OpenXmlPart, VmlDrawingPart)).FirstOrDefault()
         End Function
 
-        Private Shared Function IsNotesDrawing(part As VmlDrawingPart) As Boolean
+        Private Function IsNotesDrawing(part As VmlDrawingPart) As Boolean
             If part Is Nothing OrElse part.Parts.Any() OrElse part.ExternalRelationships.Any() OrElse part.HyperlinkRelationships.Any() Then Return False
             Dim vml As XNamespace = "urn:schemas-microsoft-com:vml"
             Dim excel As XNamespace = "urn:schemas-microsoft-com:office:excel"
             Try
-                Using input = part.GetStream(), reader = XmlReader.Create(input, New XmlReaderSettings With {.DtdProcessing = DtdProcessing.Prohibit})
+                Using input = part.GetStream(), reader = XmlReader.Create(input, PackageXmlReaderSettings())
                     Dim root = XDocument.Load(reader).Root
                     Dim shapes = root.Descendants(vml + "shape").ToArray()
                     Return shapes.Length > 0 AndAlso Not root.Descendants(vml + "group").Any() AndAlso

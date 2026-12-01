@@ -15,13 +15,23 @@ Namespace ExcelOps
                 Dim maximum = If(optionIsOptional, 2, required)
                 If arguments.Count < required OrElse arguments.Count > maximum Then Return New FormulaError("#VALUE!")
 
+                If _run.ArrayEvaluation Then
+                    Dim inputs = arguments.Select(Function(expression) EvaluateExpression(expression, formulaCell)).ToArray()
+                    Dim matrices = inputs.Select(AddressOf AsMatrix).ToArray()
+                    Return BroadcastMatrices(matrices, Function(values) CalendarValue(name, values(0), values.ElementAtOrDefault(1),
+                        arguments.Count, inputs.ElementAtOrDefault(1) IsNot Nothing), checkErrors:=True)
+                End If
                 Dim input = Scalar(EvaluateExpression(arguments(0), formulaCell))
+                Dim supplied = If(arguments.Count = 2, EvaluateExpression(arguments(1), formulaCell), Nothing)
+                Return CalendarValue(name, input, Scalar(supplied), arguments.Count, supplied IsNot Nothing)
+            End Function
+
+            Private Function CalendarValue(name As String, input As Object, second As Object, argumentCount As Integer,
+                                           secondSupplied As Boolean) As Object
                 Dim serial = ReadCalendarSerial(input)
                 If TypeOf serial Is FormulaError Then Return serial
                 Dim first = DirectCast(serial, Double)
 
-                Dim supplied = If(arguments.Count = 2, EvaluateExpression(arguments(1), formulaCell), Nothing)
-                Dim second = Scalar(supplied)
                 Select Case name
                     Case "DAYS"
                         Dim starting = ReadCalendarSerial(second)
@@ -31,7 +41,7 @@ Namespace ExcelOps
                         Return Math.Floor(first) - Math.Floor(last)
                     Case "EDATE", "EOMONTH"
                         If first < 0 Then Return New FormulaError("#NUM!")
-                        If supplied Is Nothing Then Return New FormulaError("#N/A")
+                        If Not secondSupplied Then Return New FormulaError("#N/A")
                         Dim amount = NumberValue(second)
                         If TypeOf amount Is FormulaError Then Return amount
                         ' Excel interprets text start dates in the 1900 system for month arithmetic.
@@ -41,7 +51,7 @@ Namespace ExcelOps
                         If Not IsCalendarSerialInRange(first) Then Return New FormulaError("#NUM!")
                         Dim whole = CInt(Math.Floor(first))
                         If name = "ISOWEEKNUM" Then Return IsoWeekNumber(whole)
-                        Dim optionValue = If(arguments.Count = 1 OrElse (name = "WEEKNUM" AndAlso supplied Is Nothing), 1.0,
+                        Dim optionValue = If(argumentCount = 1 OrElse (name = "WEEKNUM" AndAlso Not secondSupplied), 1.0,
                                              NumberValue(second))
                         If TypeOf optionValue Is FormulaError Then Return optionValue
                         Return CalendarWeekResult(name, whole, Math.Truncate(DirectCast(optionValue, Double)))

@@ -57,11 +57,35 @@ Namespace ExcelOps
                         If arguments.Count < 3 OrElse arguments.Count > 4 Then Return New FormulaError("#VALUE!")
                 End Select
 
-                Dim values(arguments.Count - 1) As Object
-                For index = 0 To values.Length - 1
-                    values(index) = Scalar(EvaluateExpression(arguments(index), formulaCell))
-                    If TypeOf values(index) Is FormulaError Then Return values(index)
+                Return EvaluateTextArguments(arguments, formulaCell, Function(values) TransformText(name, values))
+            End Function
+
+            Private Function EvaluateTextArguments(arguments As IReadOnlyList(Of FormulaExpression), formulaCell As ExcelCell,
+                                                   calculate As Func(Of Object(), Object)) As Object
+                If _run.ArrayEvaluation Then
+                    Const maxArrayTextCharacters As Integer = 16 * 1024 * 1024
+                    Dim textCharacters = 0
+                    Return BroadcastReferenceArguments(arguments, formulaCell,
+                        Function(values)
+                            Dim result = calculate(values)
+                            Dim text = TryCast(result, String)
+                            If text IsNot Nothing Then textCharacters += text.Length
+                            If textCharacters > maxArrayTextCharacters Then
+                                Throw New NotSupportedException("The text array exceeds the supported character limit.")
+                            End If
+                            Return result
+                        End Function)
+                End If
+
+                Dim scalarValues(arguments.Count - 1) As Object
+                For index = 0 To scalarValues.Length - 1
+                    scalarValues(index) = Scalar(EvaluateExpression(arguments(index), formulaCell))
+                    If TypeOf scalarValues(index) Is FormulaError Then Return scalarValues(index)
                 Next
+                Return calculate(scalarValues)
+            End Function
+
+            Private Function TransformText(name As String, values As Object()) As Object
                 Dim contents = TextValue(values(0))
                 Select Case name
                     Case "EXACT"

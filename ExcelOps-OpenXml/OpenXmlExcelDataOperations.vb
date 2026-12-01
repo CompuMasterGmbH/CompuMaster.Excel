@@ -21,6 +21,7 @@ Namespace ExcelOps
         Private _currentDocumentType As SpreadsheetDocumentType
         Private ReadOnly _changedSheets As New HashSet(Of WorksheetPart)
         Private ReadOnly _changedChartSheets As New HashSet(Of ChartsheetPart)
+        Private _discardSavedChartCaches As Boolean
         Private _workbookChanged As Boolean
         Private _editedStyles As Stylesheet
         Private _calculationChainInvalid As Boolean
@@ -46,12 +47,7 @@ Namespace ExcelOps
         ''' <example>Pass <c>CultureInfo.GetCultureInfo("de-DE")</c> to evaluate <c>TRUE&amp;1.5</c> as <c>WAHR1,5</c>.</example>
         Public Sub New(file As String, mode As OpenMode, options As ExcelDataOperationsOptions, formulaEvaluationCulture As CultureInfo)
             Me.New(options, formulaEvaluationCulture)
-            Try
-                ExecuteOpenModeActions(If(String.IsNullOrEmpty(file), Nothing, Path.GetFullPath(file)), mode, LoadOptions)
-            Catch
-                Close()
-                Throw
-            End Try
+            InitializeWorkbook(Sub() ExecuteOpenModeActions(If(String.IsNullOrEmpty(file), Nothing, Path.GetFullPath(file)), mode, LoadOptions))
         End Sub
 
         ''' <summary>Opens an Open XML workbook or template from bytes.</summary>
@@ -65,12 +61,7 @@ Namespace ExcelOps
         ''' <param name="formulaEvaluationCulture">The workbook's evaluation culture, or <see langword="Nothing"/> to resolve it as described in <see cref="ExcelDataOperationsOptions.FormulaEvaluationCulture"/>.</param>
         Public Sub New(data As Byte(), options As ExcelDataOperationsOptions, formulaEvaluationCulture As CultureInfo)
             Me.New(options, formulaEvaluationCulture)
-            Try
-                LoadAndInitializeWorkbookFile(data, LoadOptions)
-            Catch
-                Close()
-                Throw
-            End Try
+            InitializeWorkbook(Sub() LoadAndInitializeWorkbookFile(data, LoadOptions))
         End Sub
 
         ''' <summary>Opens an Open XML workbook or template from a stream.</summary>
@@ -84,10 +75,16 @@ Namespace ExcelOps
         ''' <param name="formulaEvaluationCulture">The workbook's evaluation culture, or <see langword="Nothing"/> to resolve it as described in <see cref="ExcelDataOperationsOptions.FormulaEvaluationCulture"/>.</param>
         Public Sub New(data As Stream, options As ExcelDataOperationsOptions, formulaEvaluationCulture As CultureInfo)
             Me.New(options, formulaEvaluationCulture)
+            ' Reading a caller-supplied stream can invoke application code.
+            Dim snapshot = CopyPackageInput(data)
             Try
-                LoadAndInitializeWorkbookFile(data, LoadOptions)
+                InitializeWorkbook(
+                    Sub()
+                        OpenInputSnapshot(snapshot)
+                        PostLoadOrCreateWorkbook(LoadOptions)
+                    End Sub)
             Catch
-                Close()
+                snapshot.Dispose()
                 Throw
             End Try
         End Sub
@@ -116,6 +113,13 @@ Namespace ExcelOps
         End Property
 
         ''' <inheritdoc/>
+        Protected Overrides ReadOnly Property SerializeWorkbookOperations As Boolean
+            Get
+                Return True
+            End Get
+        End Property
+
+        ''' <inheritdoc/>
         Protected Overrides ReadOnly Property DefaultCalculationOptions As ExcelEngineDefaultOptions
             Get
                 Return New ExcelEngineDefaultOptions(disableInitialCalculation:=True, disableCalculationEngine:=True)
@@ -133,9 +137,6 @@ Namespace ExcelOps
         Protected Overrides Sub ValidateLoadOptions(options As ExcelDataOperationsOptions)
             If options.DisableCalculationEngine.Value AndAlso Not options.DisableInitialCalculation.Value Then
                 Throw CalculationFeatureDisabled()
-            End If
-            If Not String.IsNullOrEmpty(options.PasswordForOpening) Then
-                Throw New NotSupportedException("The Open XML SDK engine does not open password-encrypted workbooks.")
             End If
         End Sub
 
@@ -159,12 +160,48 @@ Namespace ExcelOps
 
         ''' <inheritdoc/>
         Protected Overrides Sub LoadWorkbook(data As Stream)
+            OpenInputSnapshot(CopyPackageInput(data))
+        End Sub
+
+        Private Function CopyPackageInput(data As Stream) As MemoryStream
             If data Is Nothing Then Throw New ArgumentNullException(NameOf(data))
             ValidateLoadOptions(LoadOptions)
             Dim snapshot As New MemoryStream()
             Try
-                data.CopyTo(snapshot)
+                CopyBoundedPackageInput(data, snapshot)
+                Return snapshot
+            Catch ex As InvalidDataException
+                snapshot.Dispose()
+                Throw New FileCorruptedOrInvalidFileFormatException(FilePath, ex)
+            Catch
+                snapshot.Dispose()
+                Throw
+            End Try
+        End Function
+
+        Private Sub OpenInputSnapshot(snapshot As MemoryStream)
+            Try
+                Dim encryption As OfficeFileEncryption = Nothing
+                Dim encrypted = OfficePackageEncryption.IsCompoundFile(snapshot)
+                If encrypted Then
+                    Dim plaintext = OfficePackageEncryption.OpenPackage(snapshot, LoadOptions, FilePath, PackageLoadLimits, encryption)
+                    snapshot.Dispose()
+                    snapshot = plaintext
+                Else
+                    Dim imported = ConvertXmlWorkbookInput(snapshot)
+                    If imported IsNot Nothing Then
+                        snapshot.Dispose()
+                        snapshot = imported
+                    End If
+                End If
+                ValidatePackageInput(snapshot)
                 OpenSnapshot(snapshot)
+                _fileEncryption = encryption
+            Catch ex As Exception When TypeOf ex Is InvalidDataException OrElse TypeOf ex Is XmlException OrElse
+                                       TypeOf ex Is Security.Cryptography.CryptographicException OrElse TypeOf ex Is EndOfStreamException OrElse
+                                       TypeOf ex Is OpenMcdf.FileFormatException
+                snapshot.Dispose()
+                Throw New FileCorruptedOrInvalidFileFormatException(FilePath, ex)
             Catch
                 snapshot.Dispose()
                 Throw
@@ -175,12 +212,12 @@ Namespace ExcelOps
             snapshot.Position = 0
             Dim document As SpreadsheetDocument = Nothing
             Try
-                document = SpreadsheetDocument.Open(snapshot, False, New OpenSettings With {.AutoSave = False})
+                document = SpreadsheetDocument.Open(snapshot, False, PackageOpenSettings())
                 Select Case document.DocumentType
                     Case SpreadsheetDocumentType.Workbook, SpreadsheetDocumentType.MacroEnabledWorkbook,
-                         SpreadsheetDocumentType.Template, SpreadsheetDocumentType.MacroEnabledTemplate
+                         SpreadsheetDocumentType.Template, SpreadsheetDocumentType.MacroEnabledTemplate, SpreadsheetDocumentType.AddIn
                     Case Else
-                        Throw New NotSupportedException("The Open XML SDK engine supports XLSX, XLSM, XLTX and XLTM files.")
+                        Throw New NotSupportedException("The Open XML SDK engine supports XLSX, XLSM, XLTX, XLTM and XLAM packages.")
                 End Select
                 If document.WorkbookPart?.Workbook?.Sheets Is Nothing Then
                     Throw New InvalidDataException("The package does not contain a workbook with sheets.")
@@ -230,7 +267,7 @@ Namespace ExcelOps
 
         Private ReadOnly Property WorkbookPart As WorkbookPart
             Get
-                If IsClosed Then Throw New InvalidOperationException("No workbook is open.")
+                If _document Is Nothing Then Throw New InvalidOperationException("No workbook is open.")
                 Return _document.WorkbookPart
             End Get
         End Property
@@ -246,42 +283,97 @@ Namespace ExcelOps
         ''' <inheritdoc/>
         Public Overrides ReadOnly Property IsClosed As Boolean
             Get
-                Return _document Is Nothing
+                Using LockWorkbookOperation()
+                    Return _document Is Nothing
+                End Using
             End Get
         End Property
 
+        Private Sub InitializeWorkbook(initialize As Action)
+            Dim retired As OpenXmlNativeRtdClient = Nothing
+            Try
+                Using LockWorkbookOperation()
+                    Try
+                        initialize()
+                    Catch
+                        CloseWorkbookCore(retired)
+                        Throw
+                    End Try
+                End Using
+            Finally
+                retired?.Dispose()
+            End Try
+        End Sub
+
         ''' <inheritdoc/>
         Public Overrides Sub Close()
-            SyncLock WorkbookSaveLock
+            Dim retired As OpenXmlNativeRtdClient = Nothing
+            Try
+                Using LockWorkbookOperation()
+                    CloseWorkbookCore(retired)
+                End Using
+            Finally
+                retired?.Dispose()
+            End Try
+        End Sub
+
+        ''' <inheritdoc/>
+        Protected Overrides Sub ReloadFromFileCore()
+            Dim retired As OpenXmlNativeRtdClient = Nothing
+            Dim failedReload As OpenXmlNativeRtdClient = Nothing
+            Try
+                Using LockWorkbookOperation()
+                    Dim inputPath = FilePath
+                    If String.IsNullOrEmpty(inputPath) Then Throw New ArgumentNullException(NameOf(inputPath))
+                    CloseWorkbookCore(retired)
+                    Try
+                        LoadAndInitializeWorkbookFile(inputPath, LoadOptions)
+                    Catch
+                        CloseWorkbookCore(failedReload)
+                        Throw
+                    End Try
+                End Using
+            Finally
                 Try
-                    _document?.Dispose()
+                    failedReload?.Dispose()
                 Finally
-                    If _formulaWorkbookName IsNot Nothing Then _formulaSession.DetachWorkbook(_formulaWorkbookName, Me)
-                    _formulaWorkbookName = Nothing
-                    _document = Nothing
-                    CloseNativeRtd()
-                    _source?.Dispose()
-                    _source = Nothing
-                    _changedSheets.Clear()
-                    _changedChartSheets.Clear()
-                    _changedTables.Clear()
-                    _changedCharts.Clear()
-                    _changedExtendedCharts.Clear()
-                    _changedDrawings.Clear()
-                    _formulaDependencies.Clear()
-                    _pendingCellEdits.Clear()
-                    _completeDependencyRevision = Nothing
-                    _formulaRanges.Clear()
-                    _authoredDynamicMetadata = Nothing
-                    _editedStyles = Nothing
-                    _workbookChanged = False
-                    _calculationChainInvalid = False
-                    _recalculateOnOpen = False
-                    _automaticCalculation = Nothing
-                    _openedFromFile = False
-                    _vbaProjectRemoved = False
+                    retired?.Dispose()
                 End Try
-            End SyncLock
+            End Try
+        End Sub
+
+        Private Sub CloseWorkbookCore(ByRef retired As OpenXmlNativeRtdClient)
+            retired = _nativeRtd
+            _nativeRtd = Nothing
+            Try
+                _document?.Dispose()
+            Finally
+                If _formulaWorkbookName IsNot Nothing Then _formulaSession.DetachWorkbook(_formulaWorkbookName, Me)
+                _formulaWorkbookName = Nothing
+                _document = Nothing
+                _fileEncryption = Nothing
+                _source?.Dispose()
+                _source = Nothing
+                _changedSheets.Clear()
+                _changedChartSheets.Clear()
+                _changedTables.Clear()
+                _changedCharts.Clear()
+                _changedExtendedCharts.Clear()
+                _changedDrawings.Clear()
+                _discardSavedChartCaches = False
+                _formulaDependencies.Clear()
+                _pendingCellEdits.Clear()
+                _completeDependencyRevision = Nothing
+                _formulaRanges.Clear()
+                _authoredDynamicMetadata = Nothing
+                _editedStyles = Nothing
+                _workbookChanged = False
+                _calculationChainInvalid = False
+                _recalculateOnOpen = False
+                _automaticCalculation = Nothing
+                _openedFromFile = False
+                _vbaProjectRemoved = False
+            End Try
         End Sub
 
         ''' <inheritdoc/>
@@ -298,26 +390,28 @@ Namespace ExcelOps
         ''' <remarks>Controls the workbook calculation mode. Set CalculateOnCellEdit to opt in to in-process automatic calculation after value writes.</remarks>
         Public Overrides Property AutoCalculationEnabledWorkbookSetting As Boolean
             Get
-                Return If(_automaticCalculation, Not IsClosed AndAlso If(WorkbookPart.Workbook.CalculationProperties?.CalculationMode?.Value, CalculateModeValues.Auto) <> CalculateModeValues.Manual)
+                Using LockWorkbookOperation()
+                    Return If(_automaticCalculation, Not IsClosed AndAlso If(WorkbookPart.Workbook.CalculationProperties?.CalculationMode?.Value, CalculateModeValues.Auto) <> CalculateModeValues.Manual)
+                End Using
             End Get
             Set(value As Boolean)
-                SyncLock WorkbookSaveLock
+                Using LockWorkbookOperation()
                     ' The base constructor calls this setter before a package is open.
                     If IsClosed Then Return
                     If AutoCalculationEnabledWorkbookSetting <> value Then _completeDependencyRevision = Nothing
                     Dim originalMode = If(WorkbookPart.Workbook.CalculationProperties?.CalculationMode?.Value, CalculateModeValues.Auto)
                     _automaticCalculation = If(value = (originalMode <> CalculateModeValues.Manual), CType(Nothing, Boolean?), value)
-                End SyncLock
+                End Using
             End Set
         End Property
 
         ''' <summary>Requests a full recalculation when the saved workbook is opened in Excel.</summary>
         ''' <remarks>The request sets automatic workbook calculation and the full-calculation-on-load flag in subsequent saves. Use a save cache option to clear existing cached formula results.</remarks>
         Public Sub RequestRecalculationOnOpen()
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                 If IsClosed Then Throw New InvalidOperationException("No workbook is open.")
                 _recalculateOnOpen = True
-            End SyncLock
+            End Using
         End Sub
 
         ''' <inheritdoc/>
@@ -327,6 +421,12 @@ Namespace ExcelOps
 
         ''' <inheritdoc/>
         Protected Overrides Sub SaveAsInternal(fileName As String, cachedCalculationsOption As SaveOptionsForDisabledCalculationEngines)
+            SaveFileAsInternal(fileName, cachedCalculationsOption, _fileEncryption)
+            LoadOptions.PasswordForOpening = _fileEncryption?.Password
+            If _fileEncryption?.Provider IsNot Nothing Then LoadOptions.OpenXmlExtensibleEncryptionProvider = _fileEncryption.Provider
+        End Sub
+
+        Private Sub SaveFileAsInternal(fileName As String, cachedCalculationsOption As SaveOptionsForDisabledCalculationEngines, encryption As OfficeFileEncryption)
             Dim destination = ValidateSaveDestination(fileName)
             Dim documentType = GetDocumentType(destination)
             Dim clearCache = cachedCalculationsOption = SaveOptionsForDisabledCalculationEngines.AlwaysResetCalculatedValuesForForcedCellRecalculation OrElse
@@ -337,7 +437,19 @@ Namespace ExcelOps
             Dim temporaryFile As New FileStream(temporaryPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None)
             Try
                 Using output = temporaryFile
-                    WritePackage(output, clearCache, documentType, _vbaProjectRemoved OrElse IsMacroFree(documentType))
+                    Dim removeVba = _vbaProjectRemoved OrElse IsMacroFree(documentType)
+                    If encryption Is Nothing Then
+                        WritePackage(output, clearCache, documentType, removeVba)
+                    Else
+                        Using plaintext As New MemoryStream()
+                            Try
+                                WritePackage(plaintext, clearCache, documentType, removeVba)
+                                OfficePackageEncryption.WritePackage(plaintext, output, encryption)
+                            Finally
+                                Array.Clear(plaintext.GetBuffer(), 0, CInt(plaintext.Length))
+                            End Try
+                        End Using
+                    End If
                 End Using
                 If File.Exists(destination) Then
                     File.Replace(temporaryPath, destination, Nothing)
@@ -351,11 +463,16 @@ Namespace ExcelOps
 
         ''' <inheritdoc/>
         Protected Overrides Sub SaveCopyAsCore(filePath As String, recalculateWorkbook As Boolean?, cachedCalculationsOption As SaveOptionsForDisabledCalculationEngines)
-            Dim destination = ValidateSaveDestination(filePath)
+            SaveCopyWithEncryption(filePath, recalculateWorkbook, cachedCalculationsOption, _fileEncryption)
+        End Sub
+
+        Private Sub SaveCopyWithEncryption(filePath As String, recalculateWorkbook As Boolean?,
+                                           cachedCalculationsOption As SaveOptionsForDisabledCalculationEngines, encryption As OfficeFileEncryption, Optional requireSeparatePath As Boolean = False)
+            Dim destination = ValidateSaveDestination(filePath, requireSeparatePath)
             EnsureVisibleSheetForSave()
             If Not recalculateWorkbook.GetValueOrDefault(RecalculationRequired AndAlso Not CalculationModuleDisabled) Then
                 SaveInternal_ApplyCachedCalculationOption(cachedCalculationsOption)
-                SaveAsInternal(destination, cachedCalculationsOption)
+                SaveFileAsInternal(destination, cachedCalculationsOption, encryption)
                 Return
             End If
 
@@ -373,6 +490,7 @@ Namespace ExcelOps
                     calculation.Commit()
                     copy.RecalculationRequired = False
                 End If
+                copy._fileEncryption = encryption
                 copy.SaveAs(destination, recalculateWorkbook:=False, cachedCalculationsOption)
             End Using
         End Sub
@@ -389,11 +507,12 @@ Namespace ExcelOps
             WorkbookSession?.BindTemporaryLink(TemporaryWorkbookName, destination)
         End Sub
 
-        Private Function ValidateSaveDestination(fileName As String) As String
+        Private Function ValidateSaveDestination(fileName As String, Optional requireSeparatePath As Boolean = False) As String
             Dim destination = Path.GetFullPath(fileName)
             Dim pathComparison = If(Path.DirectorySeparatorChar = ChrW(92), StringComparison.OrdinalIgnoreCase, StringComparison.Ordinal)
-            If Me.ReadOnly AndAlso String.Equals(destination, FilePath, pathComparison) Then
-                Throw New FileReadOnlyException(destination)
+            If String.Equals(destination, FilePath, pathComparison) Then
+                If requireSeparatePath Then Throw New ArgumentException("The copy must have a separate file path.", NameOf(fileName))
+                If Me.ReadOnly Then Throw New FileReadOnlyException(destination)
             End If
             Return destination
         End Function
@@ -404,7 +523,8 @@ Namespace ExcelOps
                 Case ".xlsm" : Return SpreadsheetDocumentType.MacroEnabledWorkbook
                 Case ".xltx" : Return SpreadsheetDocumentType.Template
                 Case ".xltm" : Return SpreadsheetDocumentType.MacroEnabledTemplate
-                Case Else : Throw New NotSupportedException("The Open XML SDK engine saves XLSX, XLSM, XLTX and XLTM files.")
+                Case ".xlam" : Return SpreadsheetDocumentType.AddIn
+                Case Else : Throw New NotSupportedException("The Open XML SDK engine saves XLSX, XLSM, XLTX, XLTM and XLAM packages. Save converted XML workbooks as XLSX.")
             End Select
         End Function
 
@@ -417,11 +537,12 @@ Namespace ExcelOps
         ''' <remarks>Includes unsaved changes, VBA and cached formula results. Use SaveAs to give the clone a file path.</remarks>
         ''' <exception cref="InvalidOperationException">The workbook is closed.</exception>
         Public Function Clone() As OpenXmlExcelDataOperations
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                 Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite,
                     Nothing, disableInitialCalculation:=True, disableAutoCalculation:=Nothing, disableCalculationEngine:=CalculationModuleDisabled) With {
                         .FormulaEvaluationCulture = LoadOptions.FormulaEvaluationCulture, .FormulaLocalClock = LoadOptions.FormulaLocalClock,
                         .CalculateOnCellEdit = LoadOptions.CalculateOnCellEdit,
+                        .OpenXmlPackageLoadLimits = LoadOptions.OpenXmlPackageLoadLimits,
                         .AllowedNativeRtdProgIds = LoadOptions.AllowedNativeRtdProgIds?.ToArray(),
                         .AllowKnownStructuralReferenceDifferences = LoadOptions.AllowKnownStructuralReferenceDifferences
                     }
@@ -430,6 +551,7 @@ Namespace ExcelOps
                 Try
                     WritePackage(snapshot, clearCache:=False, documentType:=_currentDocumentType, removeVba:=_vbaProjectRemoved)
                     copy.OpenSnapshot(snapshot)
+                    copy._fileEncryption = _fileEncryption
                     copy.RecalculationRequired = RecalculationRequired
                     copy._recalculateOnOpen = _recalculateOnOpen
                     copy.AutoCalculationResetToEnabledForAllSavedWorkbooks = AutoCalculationResetToEnabledForAllSavedWorkbooks
@@ -438,7 +560,7 @@ Namespace ExcelOps
                     snapshot.Dispose()
                     Throw
                 End Try
-            End SyncLock
+            End Using
         End Function
 
         Private Function CloneObject() As Object Implements ICloneable.Clone
@@ -450,13 +572,13 @@ Namespace ExcelOps
             Dim linkedPaths = ResolvedSessionLinks(sourceWorkbook)
             _source.WriteTo(output)
             If Not (_workbookChanged OrElse _editedStyles IsNot Nothing OrElse _changedSheets.Count > 0 OrElse _changedChartSheets.Count > 0 OrElse _calculationChainInvalid OrElse
-                    _automaticCalculation.HasValue OrElse _recalculateOnOpen OrElse clearCache OrElse
+                    _automaticCalculation.HasValue OrElse _recalculateOnOpen OrElse clearCache OrElse _discardSavedChartCaches OrElse
                     linkedPaths.Count > 0 OrElse
                     (removeVba AndAlso sourceWorkbook.VbaProjectPart IsNot Nothing) OrElse
                     documentType <> _document.DocumentType OrElse (IsMacroFree(documentType) AndAlso HasMacroSheets(sourceWorkbook))) Then Return
 
             output.Position = 0
-            Using target = SpreadsheetDocument.Open(output, True, New OpenSettings With {.AutoSave = False})
+            Using target = SpreadsheetDocument.Open(output, True, PackageOpenSettings())
                 Dim targetWorkbook = target.WorkbookPart
                 If IsMacroFree(documentType) AndAlso HasMacroSheets(targetWorkbook) Then
                     Throw UnsupportedOperation("Saving Excel 4.0 macro sheets to a macro-free format")
@@ -517,17 +639,18 @@ Namespace ExcelOps
                     If ClearFormulaResults(GetSheetData(sheetPart), target.CellMetadataPart?.Metadata) Then SaveWorksheet(sheetPart.Worksheet, sheetPart)
                 Next
             End If
+            If clearCache OrElse _discardSavedChartCaches Then ClearSavedChartCaches(target)
             If (_calculationChainInvalid OrElse clearCache) AndAlso target.CalculationChainPart IsNot Nothing Then
                 target.DeletePart(target.CalculationChainPart)
             End If
-            If _automaticCalculation.HasValue OrElse _recalculateOnOpen OrElse clearCache Then
+            If _automaticCalculation.HasValue OrElse _recalculateOnOpen OrElse clearCache OrElse _discardSavedChartCaches Then
                 Dim workbook = target.Workbook
                 Dim calculation = workbook.CalculationProperties
                 If calculation Is Nothing Then
                     calculation = New CalculationProperties()
                     workbook.CalculationProperties = calculation
                 End If
-                If _recalculateOnOpen OrElse clearCache Then
+                If _recalculateOnOpen OrElse clearCache OrElse _discardSavedChartCaches Then
                     calculation.FullCalculationOnLoad = True
                 End If
                 If _recalculateOnOpen Then
@@ -582,18 +705,18 @@ Namespace ExcelOps
         ''' <inheritdoc/>
         Public Overrides ReadOnly Property HasVbaProject As Boolean
             Get
-                SyncLock WorkbookSaveLock
+                Using LockWorkbookOperation()
                     Return WorkbookPart.VbaProjectPart IsNot Nothing AndAlso Not _vbaProjectRemoved
-                End SyncLock
+                End Using
             End Get
         End Property
 
         ''' <inheritdoc/>
         ''' <remarks>The project is removed from the package on the next save.</remarks>
         Public Overrides Sub RemoveVbaProject()
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                 If HasVbaProject Then _vbaProjectRemoved = True
-            End SyncLock
+            End Using
         End Sub
 
     End Class

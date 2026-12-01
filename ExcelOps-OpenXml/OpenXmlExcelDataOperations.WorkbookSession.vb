@@ -1,6 +1,7 @@
 ﻿Imports System.IO
 Imports System.Globalization
 Imports System.Threading
+Imports System.Runtime.CompilerServices
 Imports DocumentFormat.OpenXml.Packaging
 Imports DocumentFormat.OpenXml.Spreadsheet
 
@@ -8,7 +9,14 @@ Namespace ExcelOps
 
     Partial Public Class OpenXmlExcelDataOperations
 
+        ' Structure and membership acquire this monitor before any workbook monitor.
         Friend Shared ReadOnly WorkbookSessionLock As New Object()
+        Private Shared ReadOnly WorkbookLockRanks As New ConditionalWeakTable(Of Object, WorkbookLockRank)
+        Private Shared _lastWorkbookLockRank As Long
+
+        Private NotInheritable Class WorkbookLockRank
+            Friend ReadOnly Value As Long = Interlocked.Increment(_lastWorkbookLockRank)
+        End Class
         Friend Property WorkbookSession As OpenXmlWorkbookSession
         Friend ReadOnly Property TemporaryWorkbookName As String
             Get
@@ -18,12 +26,17 @@ Namespace ExcelOps
 
         Private _temporaryWorkbookName As String
 
+        Friend Sub RegisterTemporaryWorkbookLink(session As OpenXmlWorkbookSession)
+            session.RegisterTemporaryLink(TemporaryWorkbookName, WorkbookFilePath)
+        End Sub
+
         Private Sub BeginWorkbookIdentity()
             _temporaryWorkbookName = "Book-" & Guid.NewGuid().ToString("N")
             WorkbookSession?.RegisterTemporaryLink(_temporaryWorkbookName)
         End Sub
 
         Private Sub ApplyWorkbookSessionEdit(sheetName As String, shift As StructuralShift, newSheetName As String)
+            WorkbookApplicationCallback.ThrowIfActive()
             SyncLock WorkbookSessionLock
                 Dim workbooks = If(WorkbookSession?.Snapshot(), {Me})
                 WithLockedWorkbooks(workbooks,
@@ -34,13 +47,15 @@ Namespace ExcelOps
             End SyncLock
         End Sub
 
-        Private Shared Function WithLockedWorkbooks(Of T)(workbooks As OpenXmlExcelDataOperations(), action As Func(Of T)) As T
+        Friend Shared Function WithLockedWorkbooks(Of T)(workbooks As OpenXmlExcelDataOperations(), action As Func(Of T)) As T
+            Dim gates = workbooks.Select(Function(book) book.WorkbookSaveLock).Distinct().
+                OrderBy(Function(gate) WorkbookLockRanks.GetValue(gate, Function(key) New WorkbookLockRank()).Value).ToArray()
             Dim locked As Integer
             Try
-                For Each workbook In workbooks
+                For Each gate In gates
                     Dim lockTaken = False
                     Try
-                        Monitor.Enter(workbook.WorkbookSaveLock, lockTaken)
+                        Monitor.Enter(gate, lockTaken)
                     Finally
                         If lockTaken Then locked += 1
                     End Try
@@ -48,7 +63,7 @@ Namespace ExcelOps
                 Return action()
             Finally
                 For index = locked - 1 To 0 Step -1
-                    Monitor.Exit(workbooks(index).WorkbookSaveLock)
+                    Monitor.Exit(gates(index))
                 Next
             End Try
         End Function
@@ -82,11 +97,13 @@ Namespace ExcelOps
             Dim changes As New List(Of (Id As String, Link As ExternalRelationship, Path As Uri))
             Dim session = WorkbookSession
             If session Is Nothing Then Return changes
+            Dim temporaryLinks = session.SnapshotTemporaryLinks()
             For Each part In book.ExternalWorkbookParts
                 Dim bookId = part.ExternalLink?.GetFirstChild(Of ExternalBook)()?.Id?.Value
                 Dim link = part.ExternalRelationships.FirstOrDefault(Function(item) item.Id = bookId)
                 If link Is Nothing Then Continue For
-                Dim resolved = session.ResolveTemporaryLink(link.Uri)
+                Dim resolved As Uri = Nothing
+                If Not link.Uri.IsAbsoluteUri Then temporaryLinks.TryGetValue(link.Uri.OriginalString, resolved)
                 If resolved IsNot Nothing AndAlso resolved.IsAbsoluteUri Then
                     changes.Add((book.GetIdOfPart(part), link, resolved))
                 End If

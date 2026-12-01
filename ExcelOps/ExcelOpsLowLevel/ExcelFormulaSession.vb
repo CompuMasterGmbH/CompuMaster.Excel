@@ -32,7 +32,11 @@ Namespace ExcelOps
         ''' <summary>Registers a custom scalar formula function for this session.</summary>
         ''' <param name="name">The case-insensitive, invariant name used in the formula.</param>
         ''' <param name="implementation">The application code invoked during calculation.</param>
-        ''' <remarks>Engine built-ins take precedence. A second registration with the same name replaces the first.</remarks>
+        ''' <remarks>
+        ''' Engine built-ins take precedence. A second registration with the same name replaces the first.
+        ''' In Open XML, the implementation may read through its context synchronously on the invoking thread.
+        ''' It must not call workbook or session operations directly or wait for work that requires those operations.
+        ''' </remarks>
         Public Sub RegisterFunction(name As String, implementation As Func(Of ExcelFormulaContext, IReadOnlyList(Of ExcelFormulaValue), ExcelFormulaValue))
             RegisterFunction(name, implementation, isVolatile:=False)
         End Sub
@@ -41,6 +45,7 @@ Namespace ExcelOps
         ''' <param name="isVolatile">True to recalculate the function on every automatic calculation pass.</param>
         Public Sub RegisterFunction(name As String, implementation As Func(Of ExcelFormulaContext, IReadOnlyList(Of ExcelFormulaValue), ExcelFormulaValue),
                                     isVolatile As Boolean)
+            WorkbookApplicationCallback.ThrowIfActive()
             If String.IsNullOrWhiteSpace(name) Then Throw New ArgumentException("A function name is required.", NameOf(name))
             If implementation Is Nothing Then Throw New ArgumentNullException(NameOf(implementation))
             If Not Text.RegularExpressions.Regex.IsMatch(name, "^[A-Za-z_][A-Za-z0-9_.]*$") Then
@@ -56,6 +61,7 @@ Namespace ExcelOps
         ''' <param name="name">The registered function name.</param>
         ''' <returns>True if a registration was removed.</returns>
         Public Function RemoveFunction(name As String) As Boolean
+            WorkbookApplicationCallback.ThrowIfActive()
             SyncLock WorkbookSyncRoot
                 If Not _functions.Remove(name) Then Return False
                 _revision += 1
@@ -68,6 +74,7 @@ Namespace ExcelOps
         ''' <param name="implementation">The provider, which receives the formula context and all RTD arguments in order.</param>
         ''' <remarks>Open XML evaluates the provider on automatic calculation passes. A second registration with the same identifier replaces the first.</remarks>
         Public Sub RegisterRtdProvider(progId As String, implementation As Func(Of ExcelFormulaContext, IReadOnlyList(Of ExcelFormulaValue), ExcelFormulaValue))
+            WorkbookApplicationCallback.ThrowIfActive()
             If String.IsNullOrWhiteSpace(progId) Then Throw New ArgumentException("An RTD provider identifier is required.", NameOf(progId))
             If implementation Is Nothing Then Throw New ArgumentNullException(NameOf(implementation))
             SyncLock WorkbookSyncRoot
@@ -80,6 +87,7 @@ Namespace ExcelOps
         ''' <param name="progId">The registered server identifier.</param>
         ''' <returns>True if a registration was removed.</returns>
         Public Function RemoveRtdProvider(progId As String) As Boolean
+            WorkbookApplicationCallback.ThrowIfActive()
             SyncLock WorkbookSyncRoot
                 If Not _rtdProviders.Remove(progId) Then Return False
                 _revision += 1
@@ -91,6 +99,7 @@ Namespace ExcelOps
         ''' <param name="workbookName">The registered name of the workbook containing the selection.</param>
         ''' <param name="cell">The selected cell, or Nothing to clear the selection.</param>
         Public Sub SetActiveCell(workbookName As String, cell As ExcelCell)
+            WorkbookApplicationCallback.ThrowIfActive()
             SyncLock WorkbookSyncRoot
                 If cell Is Nothing Then
                     _activeWorkbook = Nothing

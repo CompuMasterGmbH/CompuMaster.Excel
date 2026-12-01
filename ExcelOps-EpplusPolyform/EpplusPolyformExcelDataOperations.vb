@@ -333,10 +333,8 @@ Namespace ExcelOps
         'Public ReadOnly Property Drawings As OfficeOpenXml.Drawing.ExcelPicture
 
 #Disable Warning CA1822 ' Member als statisch markieren
-        ''' <summary>
-        ''' NOT AVAILABLE, but implemented as stub method for SharedCode compatibility: Reset the calculated cell value from a cell with formula to force MS Excel calculation engine to recalculate the cell value.
-        ''' </summary>
         Private Sub ResetCellValueFromFormulaCellInWholeWorkbook()
+            _discardSavedChartCaches = True
         End Sub
 
         ''' <summary>

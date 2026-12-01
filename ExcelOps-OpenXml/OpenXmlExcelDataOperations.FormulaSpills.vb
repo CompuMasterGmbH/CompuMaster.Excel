@@ -20,6 +20,23 @@ Namespace ExcelOps
             Next
         End Function
 
+        Private Shared Iterator Function ReadCalculatedArrayRanges(metadata As Metadata, cells As IEnumerable(Of Cell)) As IEnumerable(Of SpillArea)
+            For Each cell In cells
+                Dim formula = cell.CellFormula
+                Dim kind = If(formula?.FormulaType?.Value, CellFormulaValues.Normal)
+                If kind <> CellFormulaValues.Array AndAlso kind <> CellFormulaValues.DataTable Then Continue For
+                If formula.Reference Is Nothing Then Continue For
+                If kind = CellFormulaValues.DataTable Then
+                    Yield New SpillArea(cell, Nothing, fixedSize:=True)
+                ElseIf IsDynamicFormulaAnchor(metadata, cell) Then
+                    Yield New SpillArea(cell, Nothing)
+                ElseIf formula.Reference.Value.Contains(":"c) Then
+                    Dim group As New SpillArea(cell, Nothing, fixedSize:=True)
+                    If group.Height > 1 OrElse group.Width > 1 Then Yield group
+                End If
+            Next
+        End Function
+
         Private NotInheritable Partial Class FormulaCalculation
 
             Private Function EvaluateSpillReference(arguments As IReadOnlyList(Of FormulaExpression), formulaCell As ExcelCell) As Object
@@ -38,7 +55,15 @@ Namespace ExcelOps
                 If Not _worksheets.TryGetValue(reference.Sheet, worksheet) Then Return New FormulaError("#REF!")
                 Dim coordinates = (reference.FirstRow, reference.FirstColumn)
                 Dim spill As SpillArea = Nothing
-                If Not worksheet.SpillAnchors.TryGetValue(coordinates, spill) Then Return New FormulaError("#REF!")
+                If Not worksheet.SpillAnchors.TryGetValue(coordinates, spill) Then
+                    Dim cell As Cell = Nothing
+                    worksheet.Cells.TryGetValue(coordinates, cell)
+                    Dim definition = cell?.CellFormula
+                    Dim kind = If(definition?.FormulaType?.Value, CellFormulaValues.Normal)
+                    If definition IsNot Nothing AndAlso (kind = CellFormulaValues.Normal OrElse kind = CellFormulaValues.Shared) Then Return reference
+                    Return New FormulaError("#REF!")
+                End If
+                If spill.FixedSize Then Return New FormulaError("#REF!")
                 Dim anchorValue = ReadCell(worksheet.Name, coordinates.FirstRow, coordinates.FirstColumn)
                 If TypeOf anchorValue Is FormulaError Then Return anchorValue
                 Dim matrix As FormulaMatrix = Nothing
@@ -60,6 +85,12 @@ Namespace ExcelOps
                 Else
                     owner = worksheet.SpillAnchors.Values.FirstOrDefault(Function(spill) spill.Contains(row, column))
                     If owner Is Nothing Then Return False
+                    If owner.DataTable AndAlso UsesSavedDataTableResults Then
+                        Dim stored As Cell = Nothing
+                        worksheet.Cells.TryGetValue(coordinates, stored)
+                        value = ReadStoredCalculationValue(worksheet, row, column, stored)
+                        Return True
+                    End If
                     ReadCell(worksheet.Name, owner.First.Row, owner.First.Column)
                     If worksheet.SpillChildren.TryGetValue(coordinates, owner) Then
                         value = If(worksheet.SpillResults(owner).At(row - owner.First.Row, column - owner.First.Column), 0.0)
@@ -73,10 +104,16 @@ Namespace ExcelOps
             Private Function StageSpill(worksheet As WorksheetSnapshot, spill As SpillArea, result As Object) As Object
                 ' A saved dynamic anchor can return a scalar or an error after its inputs change.
                 Dim matrix = TryCast(result, FormulaMatrix)
-                If matrix Is Nothing AndAlso TypeOf result Is FormulaArea AndAlso IsMultiValue(result) Then matrix = AsMatrix(result)
+                If spill.FixedSize Then
+                    matrix = AsMatrix(result)
+                    If matrix.Rows <> spill.Height OrElse matrix.Columns <> spill.Width Then matrix = ResizeFixedArray(spill, matrix)
+                ElseIf matrix Is Nothing AndAlso TypeOf result Is FormulaArea AndAlso IsMultiValue(result) Then
+                    matrix = AsMatrix(result)
+                End If
                 If matrix Is Nothing Then
                     worksheet.SpillResults(spill) = Nothing
-                    Return If(Scalar(result), 0.0)
+                    Dim anchor = worksheet.Cells((spill.First.Row, spill.First.Column))
+                    Return ApplyDisplayedPrecision(If(Scalar(result), 0.0), worksheet, anchor, spill.First.Column)
                 End If
 
                 If _run.Active.Any(Function(cell) _run.IterationCells.Contains(cell)) Then
@@ -86,6 +123,7 @@ Namespace ExcelOps
                 Dim right = spill.First.Column + matrix.Columns - 1
                 If bottom >= RowCount OrElse right >= ColumnCount OrElse
                     SpillIsBlocked(worksheet, spill, bottom, right) Then
+                    If spill.FixedSize Then Throw New NotSupportedException("The fixed array output range is obstructed.")
                     worksheet.SpillResults(spill) = Nothing
                     Return New FormulaError(SpillErrorCode)
                 End If
@@ -93,6 +131,18 @@ Namespace ExcelOps
                 If matrix.Values.Any(Function(item) TypeOf item Is FormulaArea) Then
                     matrix = New FormulaMatrix(matrix.Rows, matrix.Columns, matrix.Values.Select(
                         Function(item) If(TypeOf item Is FormulaArea, CObj(New FormulaError("#VALUE!")), item)).ToArray())
+                End If
+                If _precisionAsDisplayed Then
+                    Dim values = DirectCast(matrix.Values.Clone(), Object())
+                    For row = spill.First.Row To bottom
+                        For column = spill.First.Column To right
+                            Dim cell As Cell = Nothing
+                            worksheet.Cells.TryGetValue((row, column), cell)
+                            Dim index = (row - spill.First.Row) * matrix.Columns + column - spill.First.Column
+                            values(index) = ApplyDisplayedPrecision(values(index), worksheet, cell, column)
+                        Next
+                    Next
+                    matrix = New FormulaMatrix(matrix.Rows, matrix.Columns, values)
                 End If
                 worksheet.SpillResults(spill) = matrix
                 For row = spill.First.Row To bottom
@@ -102,6 +152,16 @@ Namespace ExcelOps
                     Next
                 Next
                 Return If(matrix.At(0, 0), 0.0)
+            End Function
+
+            Private Shared Function ResizeFixedArray(group As SpillArea, matrix As FormulaMatrix) As FormulaMatrix
+                Dim values = AllocateMatrixValues(group.Height, group.Width)
+                For row = 0 To group.Height - 1
+                    For column = 0 To group.Width - 1
+                        values(row * group.Width + column) = matrix.BroadcastAt(row, column)
+                    Next
+                Next
+                Return New FormulaMatrix(group.Height, group.Width, values)
             End Function
 
             Private Function SpillIsBlocked(worksheet As WorksheetSnapshot, spill As SpillArea, bottom As Integer, right As Integer) As Boolean

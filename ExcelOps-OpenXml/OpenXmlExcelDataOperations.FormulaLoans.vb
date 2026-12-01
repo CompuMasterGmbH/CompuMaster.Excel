@@ -4,6 +4,8 @@
 
         Private NotInheritable Partial Class FormulaCalculation
 
+            Private Const DefaultLoanRateGuess As Double = 0.1
+
             Private Function EvaluateLoanFunction(name As String, arguments As IReadOnlyList(Of FormulaExpression),
                                                  formulaCell As ExcelCell) As Object
                 Dim interestOnly = name = "ISPMT"
@@ -25,7 +27,7 @@
                 Dim columns = inputs.Max(Function(input) input.Columns)
                 Dim values = AllocateMatrixValues(rows, columns)
                 Dim numbers(5) As Double
-                If rateEstimate AndAlso arguments.Count < 6 Then numbers(5) = 0.1
+                If rateEstimate AndAlso arguments.Count < 6 Then numbers(5) = DefaultLoanRateGuess
                 For row = 0 To rows - 1
                     For column = 0 To columns - 1
                         Dim failure As FormulaError = Nothing
@@ -82,7 +84,7 @@
 
                 If rate = 0.0 Then Return FiniteNumber(-(balance + payment * periods))
                 Dim compound = CompoundFactor(1.0 + rate, periods)
-                Dim payments = payment * timing * (compound - 1.0) / rate
+                Dim payments = (payment * (compound - 1.0) / rate) * timing
                 If name = "FV" Then Return FiniteNumber(-(balance * compound + payments))
                 If compound = 0.0 Then Return New FormulaError("#DIV/0!")
                 Return FiniteNumber(-(balance + payments) / compound)
@@ -182,7 +184,11 @@
             End Function
 
             Private Shared Function LogarithmOfOnePlus(value As Double) As Double
-                If Math.Abs(value) >= 0.0001 Then Return Math.Log(1.0 + value)
+                If Math.Abs(value) >= 0.0001 Then
+                    Dim sum = 1.0 + value
+                    ' Recover the bits lost by adding a rate to one before taking the logarithm.
+                    Return Math.Log(sum) * (value / (sum - 1.0))
+                End If
                 Dim fraction = value / (2.0 + value)
                 Dim square = fraction * fraction
                 Return 2.0 * fraction * (1.0 + square * (1.0 / 3.0 + square / 5.0))

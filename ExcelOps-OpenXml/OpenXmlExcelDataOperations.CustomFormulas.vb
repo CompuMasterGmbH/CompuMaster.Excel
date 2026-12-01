@@ -1,4 +1,6 @@
-﻿Namespace ExcelOps
+﻿Imports System.Threading
+
+Namespace ExcelOps
 
     Partial Public Class OpenXmlExcelDataOperations
 
@@ -26,6 +28,8 @@
                              "TRANSLATE", "DETECTLANGUAGE", "STOCKHISTORY", "CALL", "REGISTER.ID"
                             Throw New NotSupportedException("The function " & invariantName & " is not yet implemented by the Open XML calculation engine.")
                     End Select
+                    If If(_run.OfflineCache?.Compatibility.HasFlag(OpenXmlCalculationCompatibility.ExcelWorksheetErrors), False) AndAlso
+                        Not FormulaParser.IsCatalogFunction(invariantName) Then Return New FormulaError("#NAME?")
                     Throw New NotSupportedException("The function " & name & " is outside the supported calculation scope.")
                 End If
 
@@ -39,14 +43,18 @@
                 Dim session = _run.Session
                 Dim views As New Dictionary(Of String, ExcelFormulaWorkbookReference)(StringComparer.OrdinalIgnoreCase)
                 Dim inCall = True
+                Dim invocationThread = Thread.CurrentThread
                 For Each item In session.Workbooks
                     Dim workbook = TryCast(item.Value, OpenXmlExcelDataOperations)
                     If workbook Is Nothing OrElse workbook.IsClosed Then Continue For
                     views.Add(item.Key, New ExcelFormulaWorkbookReference(item.Key,
                         Function(address)
-                            If Not inCall Then Throw New InvalidOperationException("The custom formula invocation has ended.")
+                            If Thread.CurrentThread IsNot invocationThread OrElse Not inCall Then
+                                Throw New InvalidOperationException("The formula context is valid only on the invoking thread during the callback.")
+                            End If
                             ValidateCoordinates(address.RowIndex, address.ColumnIndex)
-                            Return ToFormulaValue(ForWorkbook(workbook).ReadCell(address.SheetName, address.RowIndex, address.ColumnIndex))
+                            Return WorkbookApplicationCallback.ReadThroughFormulaContext(
+                                Function() ToFormulaValue(ForWorkbook(workbook).ReadCell(address.SheetName, address.RowIndex, address.ColumnIndex)))
                         End Function))
                 Next
                 Dim workbookName = If(_owner._formulaWorkbookName,
@@ -55,10 +63,10 @@
                                                        formulaCell, session.ActiveWorkbook, session.ActiveCell, nativeExcelApplication:=Nothing)
                 Try
                     _run.CalledUserCode = True
-                    Dim result = registration.Implementation(context, Array.AsReadOnly(values))
+                    Dim result = WorkbookApplicationCallback.Invoke(Function() registration.Implementation(context, Array.AsReadOnly(values)))
                     If result.Kind = ExcelFormulaValueKind.Error Then Return New FormulaError(DirectCast(result.Value, String))
                     Return result.Value
-                Catch ex As Exception When Not TypeOf ex Is CircularReferenceException AndAlso
+                Catch ex As Exception When Not TypeOf ex Is CircularReferenceException AndAlso Not TypeOf ex Is PreserveCircularFormulas AndAlso
                                            Not TypeOf ex Is FormulaComplexityNotSupportedException AndAlso
                                            Not TypeOf ex Is FeatureDisabledException
                     Throw New InvalidOperationException("The custom formula function " & name & " failed.", ex)

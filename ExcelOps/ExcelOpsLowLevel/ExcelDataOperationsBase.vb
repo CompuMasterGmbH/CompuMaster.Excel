@@ -319,9 +319,7 @@ Namespace ExcelOps
         ''' </summary>
         ''' <remarks>If workbook is still opened, workbook state like selected sheet can be restored from memory, otherwise state will be restored as saved in file</remarks>
         Public Sub ReloadFromFile()
-            SyncLock WorkbookSaveLock
-                    Me.LoadAndInitializeWorkbookFile(Me.FilePath, Me.LoadOptions)
-            End SyncLock
+            ReloadFromFileCore()
         End Sub
 
         ''' <summary>
@@ -330,10 +328,14 @@ Namespace ExcelOps
         ''' <returns>The password required to open the workbook, or <see langword="Nothing"/> when no password is configured.</returns>
         Public Property PasswordForOpening As String
             Get
-                Return Me.LoadOptions.PasswordForOpening
+                Using LockWorkbookOperation()
+                    Return Me.LoadOptions.PasswordForOpening
+                End Using
             End Get
             Set(value As String)
-                Me.LoadOptions.PasswordForOpening = value
+                Using LockWorkbookOperation()
+                    Me.LoadOptions.PasswordForOpening = value
+                End Using
             End Set
         End Property
 
@@ -343,10 +345,14 @@ Namespace ExcelOps
         ''' <returns><see langword="True"/> if the workbook is read-only; otherwise, <see langword="False"/>.</returns>
         Public Property [ReadOnly] As Boolean
             Get
-                Return Me.LoadOptions.FileWriteProtection = ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly
+                Using LockWorkbookOperation()
+                    Return Me.LoadOptions.FileWriteProtection = ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly
+                End Using
             End Get
             Set(value As Boolean)
-                Me.LoadOptions.FileWriteProtection = If(value, ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly, ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
+                Using LockWorkbookOperation()
+                    Me.LoadOptions.FileWriteProtection = If(value, ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly, ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
+                End Using
             End Set
         End Property
 
@@ -356,10 +362,14 @@ Namespace ExcelOps
         ''' <returns><see langword="True"/> if the calculation engine is disabled; otherwise, <see langword="False"/>.</returns>
         Public Property CalculationModuleDisabled As Boolean
             Get
-                Return Me.LoadOptions.DisableCalculationEngine.Value
+                Using LockWorkbookOperation()
+                    Return Me.LoadOptions.DisableCalculationEngine.Value
+                End Using
             End Get
             Set(value As Boolean)
-                Me.LoadOptions.DisableCalculationEngine = value
+                Using LockWorkbookOperation()
+                    Me.LoadOptions.DisableCalculationEngine = value
+                End Using
             End Set
         End Property
 
@@ -369,10 +379,14 @@ Namespace ExcelOps
         ''' <returns><see langword="True"/> if the workbook is recalculated after loading; otherwise, <see langword="False"/>.</returns>
         Public Property AutoCalculationOnLoad As Boolean
             Get
-                Return Not Me.LoadOptions.DisableInitialCalculation.Value
+                Using LockWorkbookOperation()
+                    Return Not Me.LoadOptions.DisableInitialCalculation.Value
+                End Using
             End Get
             Set(value As Boolean)
-                Me.LoadOptions.DisableInitialCalculation = Not value
+                Using LockWorkbookOperation()
+                    Me.LoadOptions.DisableInitialCalculation = Not value
+                End Using
             End Set
         End Property
 
@@ -382,7 +396,20 @@ Namespace ExcelOps
         ''' </summary>
         ''' <returns><see langword="True"/> if saved workbooks are reset to automatic calculation; otherwise, <see langword="False"/>.</returns>
         ''' <remarks>Please note: this property is an engine property and defaults to True</remarks>
-        Public Property AutoCalculationResetToEnabledForAllSavedWorkbooks As Boolean = True
+        Public Property AutoCalculationResetToEnabledForAllSavedWorkbooks As Boolean
+            Get
+                Using LockWorkbookOperation()
+                    Return _autoCalculationResetToEnabledForAllSavedWorkbooks
+                End Using
+            End Get
+            Set(value As Boolean)
+                Using LockWorkbookOperation()
+                    _autoCalculationResetToEnabledForAllSavedWorkbooks = value
+                End Using
+            End Set
+        End Property
+
+        Private _autoCalculationResetToEnabledForAllSavedWorkbooks As Boolean = True
 
         ''' <summary>
         ''' If enabled, the calculation engine will do a full recalculation after every modification.
@@ -447,7 +474,9 @@ Namespace ExcelOps
         ''' <returns>The workbook file path.</returns>
         Public ReadOnly Property FilePath As String
             Get
-                Return _FilePath
+                Using LockWorkbookOperation()
+                    Return _FilePath
+                End Using
             End Get
         End Property
 
@@ -497,6 +526,7 @@ Namespace ExcelOps
         ''' <param name="cachedCalculationsOption">Controls how cached formula results are handled when saving.</param>
         ''' <remarks>Depending on <see cref="AutoCalculationResetToEnabledForAllSavedWorkbooks"/>, <see cref="AutoCalculationEnabledWorkbookSetting"/> will be reset to <see langword="True"/> in the saved workbook.</remarks>
         Public Sub Save(recalculateWorkbook As Boolean?, cachedCalculationsOption As SaveOptionsForDisabledCalculationEngines)
+            If SerializeWorkbookOperations Then WorkbookApplicationCallback.ThrowIfActive()
             SyncLock WorkbookSaveLock
                 SaveCurrentFile(recalculateWorkbook, cachedCalculationsOption)
             End SyncLock
@@ -587,6 +617,7 @@ Namespace ExcelOps
         ''' <param name="cachedCalculationsOption">Controls how cached formula results are handled when saving.</param>
         ''' <remarks>Depending on <see cref="AutoCalculationResetToEnabledForAllSavedWorkbooks"/>, <see cref="AutoCalculationEnabledWorkbookSetting"/> will be reset to <see langword="True"/> in the saved workbook.</remarks>
         Public Sub SaveAs(filePath As String, recalculateWorkbook As Boolean?, cachedCalculationsOption As SaveOptionsForDisabledCalculationEngines)
+            If SerializeWorkbookOperations Then WorkbookApplicationCallback.ThrowIfActive()
             SyncLock WorkbookSaveLock
                 Me.SaveAs_Internal(filePath, recalculateWorkbook, cachedCalculationsOption, SaveMethodMode.SaveAs)
                 OnSavedAs(Me.FilePath)
@@ -611,6 +642,7 @@ Namespace ExcelOps
         ''' <param name="cachedCalculationsOption">Controls how cached formula results are handled when saving.</param>
         ''' <remarks>Depending on <see cref="AutoCalculationResetToEnabledForAllSavedWorkbooks"/>, <see cref="AutoCalculationEnabledWorkbookSetting"/> will be reset to <see langword="True"/> in the saved workbook.</remarks>
         Public Sub SaveCopyAs(filePath As String, recalculateWorkbook As Boolean?, cachedCalculationsOption As SaveOptionsForDisabledCalculationEngines)
+            If SerializeWorkbookOperations Then WorkbookApplicationCallback.ThrowIfActive()
             SyncLock WorkbookSaveLock
                 SaveCopyAsCore(filePath, recalculateWorkbook, cachedCalculationsOption)
             End SyncLock
@@ -802,11 +834,13 @@ Namespace ExcelOps
         <Obsolete("Use the overload with an explicit FormulaCalculationMode argument.", True)>
         <System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)>
         Public Function LookupCellValue(Of T)(range As ExcelRange) As List(Of T)
-            Dim Result As New List(Of T)
-            For Each Cell As ExcelCell In range
-                Result.Add(ReadLegacyCellValue(Of T)(Cell))
-            Next
-            Return Result
+            Using LockWorkbookOperation()
+                Dim Result As New List(Of T)
+                For Each Cell As ExcelCell In range
+                    Result.Add(ReadLegacyCellValue(Of T)(Cell))
+                Next
+                Return Result
+            End Using
         End Function
 
         ''' <summary>
@@ -933,10 +967,14 @@ Namespace ExcelOps
         ''' <returns><see langword="True"/> if recalculation is required; otherwise, <see langword="False"/>.</returns>
         Public Property RecalculationRequired As Boolean
             Get
-                Return Me._RecalculationRequired.GetValueOrDefault(False)
+                Using LockWorkbookOperation()
+                    Return Me._RecalculationRequired.GetValueOrDefault(False)
+                End Using
             End Get
             Set(value As Boolean)
-                _RecalculationRequired = value
+                Using LockWorkbookOperation()
+                    _RecalculationRequired = value
+                End Using
             End Set
         End Property
 
@@ -1056,7 +1094,9 @@ Namespace ExcelOps
         ''' <param name="sheetName">Name of the worksheet.</param>
         ''' <returns>The zero-based column index.</returns>
         Public Function LookupLastContentColumnIndex(sheetName As String) As Integer
-            Return Me.LookupLastContentColumnIndex(sheetName, Me.FindLastMergedCellNonEmpty(sheetName))
+            Using LockWorkbookOperation()
+                Return Me.LookupLastContentColumnIndex(sheetName, Me.FindLastMergedCellNonEmpty(sheetName))
+            End Using
         End Function
 
         ''' <summary>
@@ -1096,7 +1136,9 @@ Namespace ExcelOps
         ''' <param name="sheetName">Name of the worksheet.</param>
         ''' <returns>The zero-based row index.</returns>
         Public Overridable Function LookupLastContentRowIndex(sheetName As String) As Integer
-            Return Me.LookupLastContentRowIndex(sheetName, Me.FindLastMergedCellNonEmpty(sheetName))
+            Using LockWorkbookOperation()
+                Return Me.LookupLastContentRowIndex(sheetName, Me.FindLastMergedCellNonEmpty(sheetName))
+            End Using
         End Function
 
         ''' <summary>
@@ -1137,11 +1179,13 @@ Namespace ExcelOps
         ''' <returns>The located cell.</returns>
         ''' <remarks>Please note: there might be a performance impact (especially with MS Excel interop) in comparison to <see cref="LookupLastCell(String)"/> to check all relevant cells due to required COM overhead</remarks>
         Public Function LookupLastContentCell(sheetName As String) As ExcelCell
-            If sheetName = Nothing Then Throw New ArgumentNullException(NameOf(sheetName))
-            Dim LastMergedCellsNonEmpty As ExcelCell = Me.FindLastMergedCellNonEmpty(sheetName)
-            Dim CellRowIndex As Integer = Me.LookupLastContentRowIndex(sheetName, LastMergedCellsNonEmpty)
-            Dim CellColIndex As Integer = Me.LookupLastContentColumnIndex(sheetName, LastMergedCellsNonEmpty)
-            Return New ExcelOps.ExcelCell(sheetName, CellRowIndex, CellColIndex, Nothing)
+            Using LockWorkbookOperation()
+                If sheetName = Nothing Then Throw New ArgumentNullException(NameOf(sheetName))
+                Dim LastMergedCellsNonEmpty As ExcelCell = Me.FindLastMergedCellNonEmpty(sheetName)
+                Dim CellRowIndex As Integer = Me.LookupLastContentRowIndex(sheetName, LastMergedCellsNonEmpty)
+                Dim CellColIndex As Integer = Me.LookupLastContentColumnIndex(sheetName, LastMergedCellsNonEmpty)
+                Return New ExcelOps.ExcelCell(sheetName, CellRowIndex, CellColIndex, Nothing)
+            End Using
         End Function
 
         ''' <summary>
@@ -1176,22 +1220,24 @@ Namespace ExcelOps
         ''' <param name="sheetName">Name of the worksheet.</param>
         ''' <returns>The located cell.</returns>
         Public Function LookupFirstUnlockedCell(sheetName As String) As ExcelCell
-            Dim LastCell As ExcelCell = Me.LookupLastCell(sheetName)
-            Dim FoundFirstUnlockedCell As ExcelCell = Nothing
-            For MyRowCounterIndex As Integer = 0 To LastCell.RowIndex
-                For MyColCounterIndex As Integer = 0 To LastCell.ColumnIndex
-                    If Me.LookupCellIsLocked(sheetName, MyRowCounterIndex, MyColCounterIndex) = False Then
-                        FoundFirstUnlockedCell = New ExcelCell(sheetName, MyRowCounterIndex, MyColCounterIndex, ExcelCell.ValueTypes.All)
-                    End If
+            Using LockWorkbookOperation()
+                Dim LastCell As ExcelCell = Me.LookupLastCell(sheetName)
+                Dim FoundFirstUnlockedCell As ExcelCell = Nothing
+                For MyRowCounterIndex As Integer = 0 To LastCell.RowIndex
+                    For MyColCounterIndex As Integer = 0 To LastCell.ColumnIndex
+                        If Me.LookupCellIsLocked(sheetName, MyRowCounterIndex, MyColCounterIndex) = False Then
+                            FoundFirstUnlockedCell = New ExcelCell(sheetName, MyRowCounterIndex, MyColCounterIndex, ExcelCell.ValueTypes.All)
+                        End If
+                        If FoundFirstUnlockedCell IsNot Nothing Then
+                            Exit For
+                        End If
+                    Next
                     If FoundFirstUnlockedCell IsNot Nothing Then
                         Exit For
                     End If
                 Next
-                If FoundFirstUnlockedCell IsNot Nothing Then
-                    Exit For
-                End If
-            Next
-            Return FoundFirstUnlockedCell
+                Return FoundFirstUnlockedCell
+            End Using
         End Function
 
         ''' <summary>
@@ -1200,12 +1246,14 @@ Namespace ExcelOps
         ''' <param name="sheetName">Name of the worksheet.</param>
         ''' <returns>The located cell.</returns>
         Public Function LookupFirstUnlockedCellOrFirstCell(sheetName As String) As ExcelCell
-            Dim FoundFirstUnlockedCell As ExcelCell = Me.LookupFirstUnlockedCell(sheetName)
-            If FoundFirstUnlockedCell IsNot Nothing Then
-                Return FoundFirstUnlockedCell
-            Else
-                Return New ExcelCell(sheetName, "A1", ExcelCell.ValueTypes.All)
-            End If
+            Using LockWorkbookOperation()
+                Dim FoundFirstUnlockedCell As ExcelCell = Me.LookupFirstUnlockedCell(sheetName)
+                If FoundFirstUnlockedCell IsNot Nothing Then
+                    Return FoundFirstUnlockedCell
+                Else
+                    Return New ExcelCell(sheetName, "A1", ExcelCell.ValueTypes.All)
+                End If
+            End Using
         End Function
 
         ''' <summary>
@@ -1347,6 +1395,7 @@ Namespace ExcelOps
         ''' Recalculates everything.
         ''' </summary>
         Public Sub RecalculateAll()
+            If SerializeWorkbookOperations Then WorkbookApplicationCallback.ThrowIfActive()
             SyncLock WorkbookSaveLock
                     Me.RecalculateAllInternal()
                     Me.RecalculationRequired = False
@@ -1435,18 +1484,22 @@ Namespace ExcelOps
         ''' Unprotects all sheets.
         ''' </summary>
         Public Sub UnprotectSheets()
-            For Each sheetName As String In Me.SheetNames
-                Me.UnprotectSheet(sheetName)
-            Next
+            Using LockWorkbookOperation()
+                For Each sheetName As String In Me.SheetNames
+                    Me.UnprotectSheet(sheetName)
+                Next
+            End Using
         End Sub
 
         ''' <summary>
         ''' Unprotects all sheets.
         ''' </summary>
         Public Sub UnhideSheets()
-            For Each sheetName As String In Me.SheetNames
-                Me.UnhideSheet(sheetName)
-            Next
+            Using LockWorkbookOperation()
+                For Each sheetName As String In Me.SheetNames
+                    Me.UnhideSheet(sheetName)
+                Next
+            End Using
         End Sub
 
         ''' <summary>
@@ -1568,47 +1621,49 @@ Namespace ExcelOps
         ''' <param name="contentType">Type of worksheet content to include.</param>
         ''' <returns>Text table containing the requested worksheet content.</returns>
         Public Function SheetContentMatrix(sheetName As String, contentType As MatrixContent) As TextTable
-            Dim Result As New TextTable
-            Result.AddColumns(Me.LookupLastContentColumnIndex(sheetName) + 1)
-            Result.AddRows(Me.LookupLastContentRowIndex(sheetName) + 1)
-            For MyRowCounter As Integer = 0 To Result.RowCount - 1
-                For MyColCounter As Integer = 0 To Result.ColumnCount - 1
-                    Select Case contentType
-                        Case MatrixContent.StaticValues
-                            If Me.LookupCellFormula(sheetName, MyRowCounter, MyColCounter) = Nothing Then
+            Using LockWorkbookOperation()
+                Dim Result As New TextTable
+                Result.AddColumns(Me.LookupLastContentColumnIndex(sheetName) + 1)
+                Result.AddRows(Me.LookupLastContentRowIndex(sheetName) + 1)
+                For MyRowCounter As Integer = 0 To Result.RowCount - 1
+                    For MyColCounter As Integer = 0 To Result.ColumnCount - 1
+                        Select Case contentType
+                            Case MatrixContent.StaticValues
+                                If Me.LookupCellFormula(sheetName, MyRowCounter, MyColCounter) = Nothing Then
+                                    Result.Cell(MyRowCounter, MyColCounter) = Me.LookupCellFormattedText(sheetName, MyRowCounter, MyColCounter)
+                                End If
+                            Case MatrixContent.Formulas
+                                If Me.LookupCellFormula(sheetName, MyRowCounter, MyColCounter) <> Nothing Then
+                                    Result.Cell(MyRowCounter, MyColCounter) = "=" & Me.LookupCellFormula(sheetName, MyRowCounter, MyColCounter)
+                                End If
+                            Case MatrixContent.ValuesOfLockedCells
+                                If Me.LookupCellIsLocked(sheetName, MyRowCounter, MyColCounter) Then
+                                    Result.Cell(MyRowCounter, MyColCounter) = Me.LookupCellFormattedText(sheetName, MyRowCounter, MyColCounter)
+                                End If
+                            Case MatrixContent.ValuesOfUnlockedCells
+                                If Not Me.LookupCellIsLocked(sheetName, MyRowCounter, MyColCounter) Then
+                                    Result.Cell(MyRowCounter, MyColCounter) = Me.LookupCellFormattedText(sheetName, MyRowCounter, MyColCounter)
+                                End If
+                            Case MatrixContent.FormulaOrFormattedText
+                                If Me.LookupCellFormula(sheetName, MyRowCounter, MyColCounter) <> Nothing Then
+                                    Result.Cell(MyRowCounter, MyColCounter) = "=" & Me.LookupCellFormula(sheetName, MyRowCounter, MyColCounter)
+                                Else
+                                    Result.Cell(MyRowCounter, MyColCounter) = Me.LookupCellFormattedText(sheetName, MyRowCounter, MyColCounter)
+                                End If
+                            Case MatrixContent.StaticOrCalculatedValues
                                 Result.Cell(MyRowCounter, MyColCounter) = Me.LookupCellFormattedText(sheetName, MyRowCounter, MyColCounter)
-                            End If
-                        Case MatrixContent.Formulas
-                            If Me.LookupCellFormula(sheetName, MyRowCounter, MyColCounter) <> Nothing Then
-                                Result.Cell(MyRowCounter, MyColCounter) = "=" & Me.LookupCellFormula(sheetName, MyRowCounter, MyColCounter)
-                            End If
-                        Case MatrixContent.ValuesOfLockedCells
-                            If Me.LookupCellIsLocked(sheetName, MyRowCounter, MyColCounter) Then
+                            Case MatrixContent.FormattedText
                                 Result.Cell(MyRowCounter, MyColCounter) = Me.LookupCellFormattedText(sheetName, MyRowCounter, MyColCounter)
-                            End If
-                        Case MatrixContent.ValuesOfUnlockedCells
-                            If Not Me.LookupCellIsLocked(sheetName, MyRowCounter, MyColCounter) Then
-                                Result.Cell(MyRowCounter, MyColCounter) = Me.LookupCellFormattedText(sheetName, MyRowCounter, MyColCounter)
-                            End If
-                        Case MatrixContent.FormulaOrFormattedText
-                            If Me.LookupCellFormula(sheetName, MyRowCounter, MyColCounter) <> Nothing Then
-                                Result.Cell(MyRowCounter, MyColCounter) = "=" & Me.LookupCellFormula(sheetName, MyRowCounter, MyColCounter)
-                            Else
-                                Result.Cell(MyRowCounter, MyColCounter) = Me.LookupCellFormattedText(sheetName, MyRowCounter, MyColCounter)
-                            End If
-                        Case MatrixContent.StaticOrCalculatedValues
-                            Result.Cell(MyRowCounter, MyColCounter) = Me.LookupCellFormattedText(sheetName, MyRowCounter, MyColCounter)
-                        Case MatrixContent.FormattedText
-                            Result.Cell(MyRowCounter, MyColCounter) = Me.LookupCellFormattedText(sheetName, MyRowCounter, MyColCounter)
-                        Case MatrixContent.Errors
-                            Result.Cell(MyRowCounter, MyColCounter) = Me.LookupCellErrorValue(sheetName, MyRowCounter, MyColCounter)
-                        Case Else
-                            Throw New NotImplementedException(contentType.ToString)
-                    End Select
+                            Case MatrixContent.Errors
+                                Result.Cell(MyRowCounter, MyColCounter) = Me.LookupCellErrorValue(sheetName, MyRowCounter, MyColCounter)
+                            Case Else
+                                Throw New NotImplementedException(contentType.ToString)
+                        End Select
+                    Next
                 Next
-            Next
-            Result.AutoTrim()
-            Return Result
+                Result.AutoTrim()
+                Return Result
+            End Using
         End Function
 
         ''' <inheritdoc cref="LookupCellErrorValue(String, Integer, Integer)"/>
@@ -1723,10 +1778,12 @@ Namespace ExcelOps
         ''' <param name="cell">Target cell.</param>
         ''' <param name="onlyIfUnlockedCell">Whether the operation is limited to unlocked cells.</param>
         Public Sub ClearCellContent(cell As ExcelCell, onlyIfUnlockedCell As Boolean)
-            If cell.ValidateFullCellAddressInclSheetName() = False Then Throw New ExcelOps.InvalidCellAddressException(cell)
-            If onlyIfUnlockedCell = False OrElse (onlyIfUnlockedCell = True AndAlso Me.LookupCellIsLocked(cell) = False) Then
-                Me.WriteCellValue(Of Object)(cell, Nothing)
-            End If
+            Using LockWorkbookOperation()
+                If cell.ValidateFullCellAddressInclSheetName() = False Then Throw New ExcelOps.InvalidCellAddressException(cell)
+                If onlyIfUnlockedCell = False OrElse (onlyIfUnlockedCell = True AndAlso Me.LookupCellIsLocked(cell) = False) Then
+                    Me.WriteCellValue(Of Object)(cell, Nothing)
+                End If
+            End Using
         End Sub
 
         ''' <summary>
@@ -1807,9 +1864,11 @@ Namespace ExcelOps
         ''' </summary>
         ''' <param name="range">Target cell range.</param>
         Public Sub ClearCellContent(range As ExcelRange)
-            For Each cell In range
-                Me.ClearCellContent(cell)
-            Next
+            Using LockWorkbookOperation()
+                For Each cell In range
+                    Me.ClearCellContent(cell)
+                Next
+            End Using
         End Sub
 
         ''' <summary>
@@ -1818,9 +1877,11 @@ Namespace ExcelOps
         ''' <param name="range">Target cell range.</param>
         ''' <param name="onlyIfUnlockedCell">Whether the operation is limited to unlocked cells.</param>
         Public Sub ClearCellContent(range As ExcelRange, onlyIfUnlockedCell As Boolean)
-            For Each cell In range
-                Me.ClearCellContent(cell, onlyIfUnlockedCell)
-            Next
+            Using LockWorkbookOperation()
+                For Each cell In range
+                    Me.ClearCellContent(cell, onlyIfUnlockedCell)
+                Next
+            End Using
         End Sub
 
         ''' <summary>
@@ -1978,6 +2039,20 @@ Namespace ExcelOps
         Private Function TransferSheetsAt(sheetNames As IEnumerable(Of String), targetWorkbook As ExcelDataOperationsBase,
                                           targetSheetIndex As Integer?, move As Boolean, formulaMode As CopyWorksheetFormulaMode) As IReadOnlyList(Of SheetTransferResult)
             If Not [Enum].IsDefined(GetType(CopyWorksheetFormulaMode), formulaMode) Then Throw New ArgumentOutOfRangeException(NameOf(formulaMode))
+            If Not SerializeWorkbookOperations Then
+                Return TransferSheetsAtCore(sheetNames, targetWorkbook, targetSheetIndex, move, formulaMode)
+            End If
+
+            WorkbookApplicationCallback.ThrowIfActive()
+            ValidateSheetTransferArguments(sheetNames, targetWorkbook)
+            Dim requested = sheetNames.ToArray()
+            Return ExecuteSheetTransferOperation(targetWorkbook, move,
+                Function() TransferSheetsAtCore(requested, targetWorkbook, targetSheetIndex, move, formulaMode))
+        End Function
+
+        Private Function TransferSheetsAtCore(sheetNames As IEnumerable(Of String), targetWorkbook As ExcelDataOperationsBase,
+                                              targetSheetIndex As Integer?, move As Boolean,
+                                              formulaMode As CopyWorksheetFormulaMode) As IReadOnlyList(Of SheetTransferResult)
             Dim ordered = ValidateSheetTransfer(sheetNames, targetWorkbook)
             Dim count = targetWorkbook.SheetNames().Count
             Dim index = targetSheetIndex.GetValueOrDefault(count)
@@ -1988,10 +2063,14 @@ Namespace ExcelOps
                 OrderBy(Function(result) result.TargetSheetIndex).ToArray()
         End Function
 
-        Private Function ValidateSheetTransfer(sheetNames As IEnumerable(Of String), targetWorkbook As ExcelDataOperationsBase) As String()
+        Private Sub ValidateSheetTransferArguments(sheetNames As IEnumerable(Of String), targetWorkbook As ExcelDataOperationsBase)
             If sheetNames Is Nothing Then Throw New ArgumentNullException(NameOf(sheetNames))
             If targetWorkbook Is Nothing Then Throw New ArgumentNullException(NameOf(targetWorkbook))
             If targetWorkbook Is Me Then Throw New ArgumentException("The destination must be another workbook.", NameOf(targetWorkbook))
+        End Sub
+
+        Private Function ValidateSheetTransfer(sheetNames As IEnumerable(Of String), targetWorkbook As ExcelDataOperationsBase) As String()
+            ValidateSheetTransferArguments(sheetNames, targetWorkbook)
             If IsClosed OrElse targetWorkbook.IsClosed Then Throw New InvalidOperationException("Both workbooks must be open.")
             Dim requested = sheetNames.ToArray()
             If requested.Length = 0 OrElse requested.Any(AddressOf String.IsNullOrEmpty) OrElse
@@ -2114,13 +2193,15 @@ Namespace ExcelOps
         ''' </summary>
         ''' <returns>List of cells containing formulas.</returns>
         Public Function AllFormulasOfWorkbook() As List(Of TextTableCell)
-            Dim Result As New List(Of TextTableCell)
-            Dim Sheets As List(Of String) = Me.SheetNames
-            For MyCounter As Integer = 0 To Sheets.Count - 1
-                Dim FoundFormulas As IEnumerable(Of TextTableCell) = Me.SheetContentMatrix(Sheets(MyCounter), ExcelDataOperationsBase.MatrixContent.Formulas).ToCellValuesList(Sheets(MyCounter))
-                Result.AddRange(FoundFormulas)
-            Next
-            Return Result
+            Using LockWorkbookOperation()
+                Dim Result As New List(Of TextTableCell)
+                Dim Sheets As List(Of String) = Me.SheetNames
+                For MyCounter As Integer = 0 To Sheets.Count - 1
+                    Dim FoundFormulas As IEnumerable(Of TextTableCell) = Me.SheetContentMatrix(Sheets(MyCounter), ExcelDataOperationsBase.MatrixContent.Formulas).ToCellValuesList(Sheets(MyCounter))
+                    Result.AddRange(FoundFormulas)
+                Next
+                Return Result
+            End Using
         End Function
 
         ''' <inheritdoc cref="SelectCell(ExcelCell)"/>
@@ -2143,29 +2224,33 @@ Namespace ExcelOps
         ''' <param name="sheetName">Name of the worksheet.</param>
         ''' <param name="specialCell">Special cell category to locate.</param>
         Public Sub SelectCell(sheetName As String, specialCell As ExcelDataOperationsBase.SpecialCells)
-            Select Case specialCell
-                Case ExcelDataOperationsBase.SpecialCells.FirstCell
-                    Me.SelectCell(New ExcelCell(sheetName, "A1", ExcelCell.ValueTypes.All))
-                Case ExcelDataOperationsBase.SpecialCells.LastContentCell
-                    Me.SelectCell(Me.LookupLastContentCell(sheetName))
-                Case ExcelDataOperationsBase.SpecialCells.LastCell
-                    Me.SelectCell(Me.LookupLastCell(sheetName))
-                Case ExcelDataOperationsBase.SpecialCells.FirstUnlockedCell
-                    Me.SelectCell(Me.LookupFirstUnlockedCell(sheetName))
-                Case SpecialCells.FirstUnlockedCellOrFirstCell
-                    Me.SelectCell(Me.LookupFirstUnlockedCellOrFirstCell(sheetName))
-                Case Else
-                    Throw New ArgumentOutOfRangeException(NameOf(specialCell))
-            End Select
+            Using LockWorkbookOperation()
+                Select Case specialCell
+                    Case ExcelDataOperationsBase.SpecialCells.FirstCell
+                        Me.SelectCell(New ExcelCell(sheetName, "A1", ExcelCell.ValueTypes.All))
+                    Case ExcelDataOperationsBase.SpecialCells.LastContentCell
+                        Me.SelectCell(Me.LookupLastContentCell(sheetName))
+                    Case ExcelDataOperationsBase.SpecialCells.LastCell
+                        Me.SelectCell(Me.LookupLastCell(sheetName))
+                    Case ExcelDataOperationsBase.SpecialCells.FirstUnlockedCell
+                        Me.SelectCell(Me.LookupFirstUnlockedCell(sheetName))
+                    Case SpecialCells.FirstUnlockedCellOrFirstCell
+                        Me.SelectCell(Me.LookupFirstUnlockedCellOrFirstCell(sheetName))
+                    Case Else
+                        Throw New ArgumentOutOfRangeException(NameOf(specialCell))
+                End Select
+            End Using
         End Sub
 
         ''' <summary>
         ''' In all sheets, set the active cell to the top position.
         ''' </summary>
         Public Sub SelectFirstUnlockedCellOrFirstCellInAllSheets()
-            For Each SheetName As String In Me.SheetNames
-                Me.SelectCell(SheetName, SpecialCells.FirstUnlockedCellOrFirstCell)
-            Next
+            Using LockWorkbookOperation()
+                For Each SheetName As String In Me.SheetNames
+                    Me.SelectCell(SheetName, SpecialCells.FirstUnlockedCellOrFirstCell)
+                Next
+            End Using
         End Sub
 
         ''' <summary>
@@ -2211,16 +2296,18 @@ Namespace ExcelOps
         ''' <param name="sheetName">Name of the worksheet to read.</param>
         ''' <returns>Text table containing the formatted worksheet text.</returns>
         Public Function ReadSheetToUITable(sheetName As String) As TextTable
-            Dim LastCell As ExcelCell = Me.LookupLastCell(sheetName)
-            Dim Result As New TextTable()
-            Result.AddColumns(LastCell.ColumnIndex + 1)
-            Result.AddRows(LastCell.RowIndex + 1)
-            For RowCounter As Integer = 0 To LastCell.RowIndex
-                For ColCounter As Integer = 0 To LastCell.ColumnIndex
-                    Result.Cell(RowCounter, ColCounter) = Me.LookupCellFormattedText(sheetName, RowCounter, ColCounter)
+            Using LockWorkbookOperation()
+                Dim LastCell As ExcelCell = Me.LookupLastCell(sheetName)
+                Dim Result As New TextTable()
+                Result.AddColumns(LastCell.ColumnIndex + 1)
+                Result.AddRows(LastCell.RowIndex + 1)
+                For RowCounter As Integer = 0 To LastCell.RowIndex
+                    For ColCounter As Integer = 0 To LastCell.ColumnIndex
+                        Result.Cell(RowCounter, ColCounter) = Me.LookupCellFormattedText(sheetName, RowCounter, ColCounter)
+                    Next
                 Next
-            Next
-            Return Result
+                Return Result
+            End Using
         End Function
 
         ''' <summary>
@@ -2387,12 +2474,14 @@ Namespace ExcelOps
         ''' #NUM! - This error occurs when a formula or function has an invalid numeric argument. To fix this error, check the formula and make sure that all arguments are valid.
         ''' </remarks>
         Public Function FindErrorCellsInWorkbook(ParamArray filterForErrorValues As String()) As List(Of ExcelCell)
-            Dim Result As New List(Of ExcelCell)
-            Dim AllSheets = Me.SheetNames
-            For Each SheetName As String In AllSheets
-                Result.AddRange(FindErrorCellsInSheet(SheetName, filterForErrorValues))
-            Next
-            Return Result
+            Using LockWorkbookOperation()
+                Dim Result As New List(Of ExcelCell)
+                Dim AllSheets = Me.SheetNames
+                For Each SheetName As String In AllSheets
+                    Result.AddRange(FindErrorCellsInSheet(SheetName, filterForErrorValues))
+                Next
+                Return Result
+            End Using
         End Function
 
         ''' <summary>
@@ -2409,25 +2498,27 @@ Namespace ExcelOps
         ''' #NUM! - This error occurs when a formula or function has an invalid numeric argument. To fix this error, check the formula and make sure that all arguments are valid.
         ''' </remarks>
         Public Function FindErrorCellsInSheet(sheetName As String, ParamArray filterForErrorValues As String()) As List(Of ExcelCell)
-            Dim Result As New List(Of ExcelCell)
-            Dim LastCell = Me.LookupLastCell(sheetName)
-            For RowCounter As Integer = 0 To LastCell.RowIndex
-                For ColCounter As Integer = 0 To LastCell.ColumnIndex
-                    Dim ErrorValue = Me.LookupCellErrorValue(sheetName, RowCounter, ColCounter)
-                    If ErrorValue <> Nothing Then
-                        If filterForErrorValues Is Nothing OrElse filterForErrorValues.Length = 0 Then
-                            'collect all error cells
-                            Result.Add(New ExcelCell(sheetName, RowCounter, ColCounter, ExcelCell.ValueTypes.All))
-                        ElseIf filterForErrorValues IsNot Nothing AndAlso filterForErrorValues.Length <> 0 Then
-                            'collect specified error values only
-                            If Tools.IsOneOf(Of String)(ErrorValue, filterForErrorValues) = True Then
+            Using LockWorkbookOperation()
+                Dim Result As New List(Of ExcelCell)
+                Dim LastCell = Me.LookupLastCell(sheetName)
+                For RowCounter As Integer = 0 To LastCell.RowIndex
+                    For ColCounter As Integer = 0 To LastCell.ColumnIndex
+                        Dim ErrorValue = Me.LookupCellErrorValue(sheetName, RowCounter, ColCounter)
+                        If ErrorValue <> Nothing Then
+                            If filterForErrorValues Is Nothing OrElse filterForErrorValues.Length = 0 Then
+                                'collect all error cells
                                 Result.Add(New ExcelCell(sheetName, RowCounter, ColCounter, ExcelCell.ValueTypes.All))
+                            ElseIf filterForErrorValues IsNot Nothing AndAlso filterForErrorValues.Length <> 0 Then
+                                'collect specified error values only
+                                If Tools.IsOneOf(Of String)(ErrorValue, filterForErrorValues) = True Then
+                                    Result.Add(New ExcelCell(sheetName, RowCounter, ColCounter, ExcelCell.ValueTypes.All))
+                                End If
                             End If
                         End If
-                    End If
+                    Next
                 Next
-            Next
-            Return Result
+                Return Result
+            End Using
         End Function
 
         ''' <summary>
@@ -2450,11 +2541,13 @@ Namespace ExcelOps
         ''' <param name="sheetName">Name of the sheet to inspect.</param>
         ''' <returns>Sheet type.</returns>
         Public Function SheetType(sheetName As String) As ExcelSheetTypes
-            If Me.ChartSheetNames.Contains(sheetName) Then
-                Return ExcelSheetTypes.ChartSheet
-            Else
-                Return ExcelSheetTypes.WorkSheet
-            End If
+            Using LockWorkbookOperation()
+                If Me.ChartSheetNames.Contains(sheetName) Then
+                    Return ExcelSheetTypes.ChartSheet
+                Else
+                    Return ExcelSheetTypes.WorkSheet
+                End If
+            End Using
         End Function
 
         ''' <summary>
@@ -2548,8 +2641,45 @@ Namespace ExcelOps
             If options Is Nothing Then Throw New ArgumentNullException(NameOf(options))
             ValidateHtmlChartOptions(options, chartFiles)
             Dim Result As New System.Text.StringBuilder(128 * 1024)
-            Result.AppendLine(options.EffectiveHtmlDocumentHeaderAndBody)
+            Dim exportSheetNames As List(Of String)
+            Dim activeSheetName As String = Nothing
+            Dim capturedContents As Action(Of StringBuilder)() = Nothing
+            If SerializeWorkbookOperations Then
+                Using LockWorkbookOperation()
+                    exportSheetNames = GetHtmlExportSheetNames(options)
+                    activeSheetName = GetHtmlActiveSheet(exportSheetNames)
+                    ValidateFormulaCalculationMode(options.FormulaCalculationMode)
+                    capturedContents = exportSheetNames.Select(Function(name) CaptureHtmlSheetContent(name, options, chartFiles)).ToArray()
+                End Using
+                Result.AppendLine(options.EffectiveHtmlDocumentHeaderAndBody)
+            Else
+                Result.AppendLine(options.EffectiveHtmlDocumentHeaderAndBody)
+                exportSheetNames = GetHtmlExportSheetNames(options)
+            End If
 
+            If options.SheetNavigationPosition = HtmlWorkbookExportOptions.SheetNavigationPositions.Top Then
+                options.GenerateWorkbookSubNavigation(Result, If(capturedContents Is Nothing, exportSheetNames, exportSheetNames.ToList()), options)
+            End If
+
+            Dim ExportAnchorNames = HtmlWorkbookExportOptions.CreateUniqueAnchorNames(ExportSheetNames)
+            If capturedContents Is Nothing Then activeSheetName = GetHtmlActiveSheet(exportSheetNames)
+            For SheetCounter As Integer = 0 To ExportSheetNames.Count - 1
+                Dim MySheetName As String = ExportSheetNames(SheetCounter)
+                Dim MyAnchorName As String = ExportAnchorNames(SheetCounter)
+                Dim IsSelected As Boolean = (MySheetName = ActiveSheetName)
+                AppendHtmlSheet(MySheetName, MyAnchorName, IsSelected, Result, options, HtmlDocumentExportParts.ContentOnly, chartFiles,
+                                If(capturedContents Is Nothing, Nothing, capturedContents(SheetCounter)))
+            Next
+
+            If options.SheetNavigationPosition = HtmlWorkbookExportOptions.SheetNavigationPositions.Bottom Then
+                options.GenerateWorkbookSubNavigation(Result, If(capturedContents Is Nothing, exportSheetNames, exportSheetNames.ToList()), options)
+            End If
+
+            Result.AppendLine().AppendLine(options.EffectiveHtmlDocumentEnd)
+            Return Result
+        End Function
+
+        Private Function GetHtmlExportSheetNames(options As HtmlWorkbookExportOptions) As List(Of String)
             Dim ExportSheetNames As New List(Of String)
             For Each MySheetName As String In SheetNames()
                 Dim DoExport = False
@@ -2566,29 +2696,21 @@ Namespace ExcelOps
                     ExportSheetNames.Add(MySheetName)
                 End If
             Next
+            Return ExportSheetNames
+        End Function
 
-            If options.SheetNavigationPosition = HtmlWorkbookExportOptions.SheetNavigationPositions.Top Then
-                options.GenerateWorkbookSubNavigation(Result, ExportSheetNames, options)
-            End If
-
-            Dim ExportAnchorNames = HtmlWorkbookExportOptions.CreateUniqueAnchorNames(ExportSheetNames)
+        Private Function GetHtmlActiveSheet(exportSheetNames As List(Of String)) As String
             Dim ActiveSheetName = Me.SelectedSheetName
             If ExportSheetNames.Contains(ActiveSheetName) = False Then
                 ActiveSheetName = ExportSheetNames.First
             End If
-            For SheetCounter As Integer = 0 To ExportSheetNames.Count - 1
-                Dim MySheetName As String = ExportSheetNames(SheetCounter)
-                Dim MyAnchorName As String = ExportAnchorNames(SheetCounter)
-                Dim IsSelected As Boolean = (MySheetName = ActiveSheetName)
-                AppendHtmlSheet(MySheetName, MyAnchorName, IsSelected, Result, options, HtmlDocumentExportParts.ContentOnly, chartFiles)
-            Next
+            Return ActiveSheetName
+        End Function
 
-            If options.SheetNavigationPosition = HtmlWorkbookExportOptions.SheetNavigationPositions.Bottom Then
-                options.GenerateWorkbookSubNavigation(Result, ExportSheetNames, options)
-            End If
-
-            Result.AppendLine().AppendLine(options.EffectiveHtmlDocumentEnd)
-            Return Result
+        Private Function CaptureHtmlSheetContent(worksheetName As String, options As HtmlSheetExportOptions,
+                                                 chartFiles As HtmlChartFiles) As Action(Of StringBuilder)
+            Return options.CaptureSheetContent(
+                Sub(captureOptions, content) AppendHtmlSheetContent(worksheetName, content, captureOptions, chartFiles))
         End Function
 
         ''' <summary>
@@ -2722,26 +2844,34 @@ Namespace ExcelOps
         End Sub
 
         Private Sub AppendHtmlSheet(worksheetName As String, anchorName As String, initiallyVisible As Boolean, sb As StringBuilder,
-                                    options As HtmlSheetExportOptions, exportedHtmlDocumentParts As HtmlDocumentExportParts, chartFiles As HtmlChartFiles)
+                                    options As HtmlSheetExportOptions, exportedHtmlDocumentParts As HtmlDocumentExportParts, chartFiles As HtmlChartFiles,
+                                    Optional capturedContent As Action(Of StringBuilder) = Nothing)
             If sb Is Nothing Then Throw New ArgumentNullException(NameOf(sb))
             If options Is Nothing Then Throw New ArgumentNullException(NameOf(options))
             ValidateHtmlChartOptions(options, chartFiles)
             ValidateFormulaCalculationMode(options.FormulaCalculationMode)
+            If SerializeWorkbookOperations AndAlso capturedContent Is Nothing AndAlso
+                [Enum].IsDefined(GetType(HtmlDocumentExportParts), exportedHtmlDocumentParts) Then
+                Using LockWorkbookOperation()
+                    capturedContent = CaptureHtmlSheetContent(worksheetName, options, chartFiles)
+                End Using
+            End If
+            Dim appendContent = If(capturedContent, Sub(output) AppendHtmlSheetContent(worksheetName, output, options, chartFiles))
             Select Case exportedHtmlDocumentParts
                 Case HtmlDocumentExportParts.FullHtmlDocument
                     sb.AppendLine(options.EffectiveHtmlDocumentHeaderAndBody)
                     options.GenerateBeginSheetSection(sb, anchorName, initiallyVisible)
                     options.GenerateSheetSectionTitle(sb, worksheetName)
-                    AppendHtmlSheetContent(worksheetName, sb, options, chartFiles)
+                    appendContent(sb)
                     options.GenerateEndSheetSection(sb)
                     sb.AppendLine().AppendLine(options.EffectiveHtmlDocumentEnd)
                 Case HtmlDocumentExportParts.ContentOnly
                     options.GenerateBeginSheetSection(sb, anchorName, initiallyVisible)
                     options.GenerateSheetSectionTitle(sb, worksheetName)
-                    AppendHtmlSheetContent(worksheetName, sb, options, chartFiles)
+                    appendContent(sb)
                     options.GenerateEndSheetSection(sb)
                 Case HtmlDocumentExportParts.TableOnly
-                    AppendHtmlSheetContent(worksheetName, sb, options, chartFiles)
+                    appendContent(sb)
                 Case Else
                     Throw New ArgumentOutOfRangeException(NameOf(exportedHtmlDocumentParts))
             End Select
@@ -2829,6 +2959,18 @@ Namespace ExcelOps
         Protected Shared Function ApplyTint(hex As String, tint As Double) As String
             If Double.IsNaN(tint) OrElse tint < -1 OrElse tint > 1 Then Throw New ArgumentOutOfRangeException(NameOf(tint))
             If tint = 0 Then Return hex
+            ' Truncating only the final sum changes several Excel colors by one RGB level.
+            Return TransformLuminance(hex, Function(luminance) If(tint < 0,
+                CInt(Math.Floor(luminance * (1 + tint))),
+                CInt(Math.Floor(luminance * (1 - tint))) + 240 - CInt(Math.Floor(240 * (1 - tint)))))
+        End Function
+
+        Friend Shared Function ApplyLuminance(hex As String, modulation As Double, offset As Double) As String
+            If modulation = 1 AndAlso offset = 0 Then Return hex
+            Return TransformLuminance(hex, Function(luminance) CInt(Math.Max(0, Math.Min(240, Math.Round(luminance * modulation + 240 * offset)))))
+        End Function
+
+        Private Shared Function TransformLuminance(hex As String, transform As Func(Of Integer, Integer)) As String
             Dim r = Convert.ToInt32(hex.Substring(1, 2), 16)
             Dim g = Convert.ToInt32(hex.Substring(3, 2), 16)
             Dim b = Convert.ToInt32(hex.Substring(5, 2), 16)
@@ -2848,12 +2990,7 @@ Namespace ExcelOps
                 hue = If(maximum = r, blueDelta - greenDelta,
                          If(maximum = g, 80 + redDelta - blueDelta, 160 + greenDelta - redDelta))
             End If
-            If tint < 0 Then
-                luminance = CInt(Math.Floor(luminance * (1 + tint)))
-            Else
-                ' Truncating only the final sum changes several Excel colors by one RGB level.
-                luminance = CInt(Math.Floor(luminance * (1 - tint))) + 240 - CInt(Math.Floor(240 * (1 - tint)))
-            End If
+            luminance = transform(luminance)
             Dim upper = If(luminance <= 120, (luminance * (240 + saturation) + 120) \ 240,
                            luminance + saturation - (luminance * saturation + 120) \ 240)
             Dim lower = 2 * luminance - upper

@@ -22,17 +22,22 @@ Namespace ExcelOps
         ''' <exception cref="InvalidOperationException">The workbook is closed or attached to another session.</exception>
         ''' <exception cref="ObjectDisposedException">The session is disposed.</exception>
         Public Sub Attach(workbook As OpenXmlExcelDataOperations)
+            WorkbookApplicationCallback.ThrowIfActive()
             If workbook Is Nothing Then Throw New ArgumentNullException(NameOf(workbook))
             SyncLock OpenXmlExcelDataOperations.WorkbookSessionLock
                 If _disposed Then Throw New ObjectDisposedException(NameOf(OpenXmlWorkbookSession))
-                If workbook.IsClosed Then Throw New InvalidOperationException("The workbook is closed.")
-                If workbook.WorkbookSession Is Me Then Return
-                If workbook.WorkbookSession IsNot Nothing Then
-                    Throw New InvalidOperationException("The workbook is already attached to another session.")
-                End If
-                _workbooks.Add(workbook)
-                RegisterTemporaryLink(workbook.TemporaryWorkbookName)
-                workbook.WorkbookSession = Me
+                OpenXmlExcelDataOperations.WithLockedWorkbooks({workbook},
+                    Function()
+                        If workbook.IsClosed Then Throw New InvalidOperationException("The workbook is closed.")
+                        If workbook.WorkbookSession Is Me Then Return False
+                        If workbook.WorkbookSession IsNot Nothing Then
+                            Throw New InvalidOperationException("The workbook is already attached to another session.")
+                        End If
+                        workbook.RegisterTemporaryWorkbookLink(Me)
+                        _workbooks.Add(workbook)
+                        workbook.WorkbookSession = Me
+                        Return True
+                    End Function)
             End SyncLock
         End Sub
 
@@ -40,21 +45,31 @@ Namespace ExcelOps
         ''' <param name="workbook">The workbook to detach.</param>
         ''' <returns>True if the workbook was attached to this session.</returns>
         Public Function Detach(workbook As OpenXmlExcelDataOperations) As Boolean
+            WorkbookApplicationCallback.ThrowIfActive()
             SyncLock OpenXmlExcelDataOperations.WorkbookSessionLock
-                If Not _workbooks.Remove(workbook) Then Return False
-                workbook.WorkbookSession = Nothing
-                Return True
+                If Not _workbooks.Contains(workbook) Then Return False
+                Return OpenXmlExcelDataOperations.WithLockedWorkbooks({workbook},
+                    Function()
+                        _workbooks.Remove(workbook)
+                        workbook.WorkbookSession = Nothing
+                        Return True
+                    End Function)
             End SyncLock
         End Function
 
         ''' <inheritdoc/>
         Public Sub Dispose() Implements IDisposable.Dispose
+            WorkbookApplicationCallback.ThrowIfActive()
             SyncLock OpenXmlExcelDataOperations.WorkbookSessionLock
-                For Each workbook In _workbooks
-                    workbook.WorkbookSession = Nothing
-                Next
-                _workbooks.Clear()
-                _disposed = True
+                OpenXmlExcelDataOperations.WithLockedWorkbooks(Snapshot(),
+                    Function()
+                        For Each workbook In _workbooks
+                            workbook.WorkbookSession = Nothing
+                        Next
+                        _workbooks.Clear()
+                        _disposed = True
+                        Return True
+                    End Function)
             End SyncLock
         End Sub
 
@@ -70,8 +85,16 @@ Namespace ExcelOps
             Return target
         End Function
 
-        Friend Sub RegisterTemporaryLink(name As String)
-            _temporaryLinks.TryAdd(name, New Uri(name, UriKind.Relative))
+        Friend Function SnapshotTemporaryLinks() As IReadOnlyDictionary(Of String, Uri)
+            Return _temporaryLinks.ToArray().ToDictionary(Function(entry) entry.Key, Function(entry) entry.Value, StringComparer.Ordinal)
+        End Function
+
+        Friend Sub RegisterTemporaryLink(name As String, Optional savedPath As String = Nothing)
+            If String.IsNullOrEmpty(savedPath) Then
+                _temporaryLinks.TryAdd(name, New Uri(name, UriKind.Relative))
+            Else
+                _temporaryLinks(name) = OpenXmlExcelDataOperations.WorkbookFileUri(savedPath)
+            End If
         End Sub
 
         Friend Sub BindTemporaryLink(name As String, destination As String)

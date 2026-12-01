@@ -18,7 +18,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="EPPlus" Version="8.4.0" />
+    <PackageReference Include="EPPlus" Version="8.7.3" />
     <None Include="README.md">
       <Pack>True</Pack>
       <PackagePath>\</PackagePath>

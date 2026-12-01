@@ -28,15 +28,19 @@ Namespace ExcelOps
             Friend ReadOnly Last As ReferenceEndpoint
             Friend ReadOnly TargetRow As Integer
             Friend ReadOnly TargetColumn As Integer
+            Friend ReadOnly FixedSize As Boolean
+            Friend ReadOnly DataTable As Boolean
             Friend Obstructed As Boolean
 
-            Friend Sub New(anchor As Cell, shift As StructuralShift)
+            Friend Sub New(anchor As Cell, shift As StructuralShift, Optional fixedSize As Boolean = False)
                 Dim area = ReadStructuralRange(anchor.CellFormula.Reference?.Value)
+                Me.FixedSize = fixedSize
+                DataTable = If(anchor.CellFormula.FormulaType?.Value, CellFormulaValues.Normal) = CellFormulaValues.DataTable
                 First = area.First
                 Last = area.Last
                 Dim cell = ReadSharedCellAddress(anchor)
                 If First.Row <> cell.Row OrElse First.Column <> cell.Column Then
-                    Throw New InvalidDataException("The dynamic array reference does not start at its anchor.")
+                    Throw New InvalidDataException("The array reference does not start at its anchor.")
                 End If
                 TargetRow = If(shift IsNot Nothing AndAlso shift.Vertical AndAlso shift.Includes(cell.Column), shift.MoveIndex(cell.Row), cell.Row)
                 TargetColumn = If(shift IsNot Nothing AndAlso Not shift.Vertical AndAlso shift.Includes(cell.Row), shift.MoveIndex(cell.Column), cell.Column)

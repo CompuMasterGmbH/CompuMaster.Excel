@@ -32,24 +32,45 @@ Namespace ExcelOps
                     requested.Add(fieldName, TextValue(item))
                 Next
 
+                Dim filterTable As PivotTablePart = Nothing
+                Dim filterBounds As ExcelRange = Nothing
                 For Each table In snapshot.Part.PivotTableParts
                     Dim definition = table.PivotTableDefinition
                     If String.IsNullOrEmpty(definition?.Location?.Reference?.Value) Then Continue For
                     Dim bounds As New ExcelRange(snapshot.Name, definition.Location.Reference.Value)
-                    If area.FirstRow > bounds.AddressEnd.RowIndex OrElse area.LastRow < bounds.AddressStart.RowIndex OrElse
-                       area.FirstColumn > bounds.AddressEnd.ColumnIndex OrElse area.LastColumn < bounds.AddressStart.ColumnIndex Then Continue For
-                    Return ReadPivotData(source, table, bounds, TextValue(measure), requested)
+                    Dim firstRow = bounds.AddressStart.RowIndex
+                    Dim firstColumn = bounds.AddressStart.ColumnIndex
+                    If IntersectsPivotBounds(area, firstRow, firstColumn, bounds.AddressEnd.RowIndex, bounds.AddressEnd.ColumnIndex) Then
+                        Return ReadPivotData(source, table, bounds, TextValue(measure), requested)
+                    End If
+                    Dim pageRows = CLng(If(definition.Location.RowPageCount?.Value, 0UI))
+                    If filterTable Is Nothing AndAlso pageRows > 0 AndAlso definition.PageFields?.HasChildren = True Then
+                        ' Excel also accepts references in the report-filter area and its separator row.
+                        Dim pageColumns = CLng(If(definition.Location.ColumnsPerPage?.Value, 1UI))
+                        Dim top = CInt(System.Math.Max(0, firstRow - pageRows - 1))
+                        Dim right = CInt(System.Math.Min(ColumnCount - 1, firstColumn + 2 * pageColumns - 1))
+                        If IntersectsPivotBounds(area, top, firstColumn, firstRow - 1, right) Then
+                            filterTable = table
+                            filterBounds = bounds
+                        End If
+                    End If
                 Next
+                If filterTable IsNot Nothing Then Return ReadPivotData(source, filterTable, filterBounds, TextValue(measure), requested)
                 Return New FormulaError("#REF!")
+            End Function
+
+            Private Shared Function IntersectsPivotBounds(area As FormulaArea, firstRow As Integer, firstColumn As Integer,
+                                                          lastRow As Integer, lastColumn As Integer) As Boolean
+                Return area.FirstRow <= lastRow AndAlso area.LastRow >= firstRow AndAlso
+                    area.FirstColumn <= lastColumn AndAlso area.LastColumn >= firstColumn
             End Function
 
             Private Function ReadPivotData(source As FormulaCalculation, table As PivotTablePart, bounds As ExcelRange,
                                            measure As String, requested As Dictionary(Of String, String)) As Object
                 Dim definition = table.PivotTableDefinition
                 Dim cache = table.PivotTableCacheDefinitionPart?.PivotCacheDefinition
-                If cache Is Nothing OrElse cache.CacheSource Is Nothing OrElse Not (cache.CacheSource.Type?.Value = SourceValues.Worksheet) OrElse
-                   definition.PageFields?.HasChildren = True Then
-                    Throw New NotSupportedException("GETPIVOTDATA requires a saved worksheet-based pivot table without report-filter fields.")
+                If cache Is Nothing OrElse cache.CacheSource Is Nothing OrElse Not (cache.CacheSource.Type?.Value = SourceValues.Worksheet) Then
+                    Throw New NotSupportedException("GETPIVOTDATA requires a saved worksheet-based pivot table.")
                 End If
                 If cache.CacheFields Is Nothing OrElse definition.PivotFields Is Nothing Then
                     Throw New IO.InvalidDataException("The pivot table is missing its field definitions.")
@@ -66,6 +87,8 @@ Namespace ExcelOps
                 Dim pivotFields = definition.PivotFields.Elements(Of PivotField)().ToArray()
                 Dim rowFields = PivotAxisFields(definition.RowFields)
                 Dim columnFields = PivotAxisFields(definition.ColumnFields)
+                Dim pageFields = If(definition.PageFields?.ChildElements.ToDictionary(Function(field) PivotAttributeIndex(field, "fld")),
+                                    New Dictionary(Of Integer, OpenXmlElement)())
                 Dim rowRequests As New Dictionary(Of Integer, String)
                 Dim columnRequests As New Dictionary(Of Integer, String)
                 For Each request In requested
@@ -74,11 +97,14 @@ Namespace ExcelOps
                         rowRequests.Add(index, request.Value)
                     ElseIf columnFields.Contains(index) AndAlso index >= 0 Then
                         columnRequests.Add(index, request.Value)
+                    ElseIf pageFields.ContainsKey(index) Then
+                        Dim selection = PivotAttribute(pageFields(index), "item")
+                        Dim selectedIndex As Integer
+                        If selection Is Nothing OrElse Not Integer.TryParse(selection, NumberStyles.None, CultureInfo.InvariantCulture, selectedIndex) OrElse
+                           Not String.Equals(PivotItemCaption(pivotFields.ElementAtOrDefault(index), cacheFields(index), selectedIndex),
+                                             request.Value, StringComparison.OrdinalIgnoreCase) Then Return New FormulaError("#REF!")
                     Else
                         Return New FormulaError("#REF!")
-                    End If
-                    If cacheFields(index).GetFirstChild(Of FieldGroup)() IsNot Nothing Then
-                        Throw New NotSupportedException("GETPIVOTDATA with grouped pivot fields is outside the supported calculation scope.")
                     End If
                 Next
 
@@ -86,15 +112,17 @@ Namespace ExcelOps
                 Dim columns = MatchPivotAxis(definition.ColumnItems, columnFields, columnRequests, measureIndex, pivotFields, cacheFields)
                 Dim firstRow = bounds.AddressStart.RowIndex + CInt(If(definition.Location.FirstDataRow?.Value, 0UI))
                 Dim firstColumn = bounds.AddressStart.ColumnIndex + CInt(If(definition.Location.FirstDataColumn?.Value, 0UI))
+                Dim visibleIntersection = False
                 For Each row In rows
                     For Each column In columns
                         If firstRow + row > bounds.AddressEnd.RowIndex OrElse firstColumn + column > bounds.AddressEnd.ColumnIndex Then Continue For
+                        visibleIntersection = True
                         Dim address As New ExcelCell(bounds.AddressStart.SheetName, firstRow + row, firstColumn + column, ExcelCell.ValueTypes.All)
                         Dim value = ReadMetadataCell(source, address)
                         If value IsNot Nothing Then Return value
                     Next
                 Next
-                Return New FormulaError("#REF!")
+                Return If(visibleIntersection, CObj(0.0), New FormulaError("#REF!"))
             End Function
 
             Private Shared Function PivotAxisFields(fields As OpenXmlElement) As Integer()
@@ -126,8 +154,8 @@ Namespace ExcelOps
                                 differs = True
                                 Exit For
                             End If
-                            Dim caption = PivotItemCaption(pivotFields.ElementAtOrDefault(field), cacheFields.ElementAtOrDefault(field), values(dimension))
-                            If Not String.Equals(caption, requestedValue, StringComparison.OrdinalIgnoreCase) Then
+                            If Not PivotAxisItemMatches(pivotFields.ElementAtOrDefault(field), cacheFields.ElementAtOrDefault(field),
+                                                        values(dimension), requestedValue) Then
                                 differs = True
                                 Exit For
                             End If
@@ -139,12 +167,29 @@ Namespace ExcelOps
                 Return found.ToArray()
             End Function
 
+            Private Shared Function PivotAxisItemMatches(field As PivotField, cacheField As CacheField, index As Integer, requested As String) As Boolean
+                Dim caption = PivotItemCaption(field, cacheField, index)
+                If String.Equals(caption, requested, StringComparison.OrdinalIgnoreCase) Then Return True
+                Dim group = cacheField?.GetFirstChild(Of FieldGroup)()
+                Dim range = group?.GetFirstChild(Of RangeProperties)()
+                Dim month As Integer
+                If range Is Nothing OrElse PivotAttribute(range, "groupBy") <> "months" OrElse
+                    If(group.GetFirstChild(Of GroupItems)()?.ChildElements.Count, 0) <> 14 OrElse
+                    Not Integer.TryParse(requested, NumberStyles.None, CultureInfo.InvariantCulture, month) OrElse
+                    month < 1 OrElse month > 12 Then Return False
+                ' The twelve months follow the below-range item in a saved month grouping.
+                Dim item = field?.GetFirstChild(Of Items)()?.ChildElements.ElementAtOrDefault(index)
+                Return item IsNot Nothing AndAlso PivotAttributeIndex(item, "x") = month
+            End Function
+
             Private Shared Function PivotItemCaption(field As PivotField, cacheField As CacheField, index As Integer) As String
                 Dim item = field?.GetFirstChild(Of Items)()?.ChildElements.ElementAtOrDefault(index)
                 If item Is Nothing Then Return Nothing
                 Dim label = PivotAttribute(item, "n")
                 If label IsNot Nothing Then Return label
-                Dim cacheItem = cacheField?.GetFirstChild(Of SharedItems)()?.ChildElements.ElementAtOrDefault(PivotAttributeIndex(item, "x"))
+                Dim items = If(cacheField?.GetFirstChild(Of FieldGroup)()?.GetFirstChild(Of GroupItems)(),
+                               DirectCast(cacheField?.GetFirstChild(Of SharedItems)(), OpenXmlCompositeElement))
+                Dim cacheItem = items?.ChildElements.ElementAtOrDefault(PivotAttributeIndex(item, "x"))
                 Return If(cacheItem Is Nothing, Nothing, If(PivotAttribute(cacheItem, "v"), String.Empty))
             End Function
 

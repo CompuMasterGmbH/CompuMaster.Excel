@@ -50,8 +50,10 @@
         ''' <exception cref="NotSupportedException">The engine does not support the requested calculation.</exception>
         ''' <exception cref="FormulaComplexityNotSupportedException">The requested scope cannot calculate this formula.</exception>
         Public Function LookupCellValueAsObject(sheetName As String, rowIndex As Integer, columnIndex As Integer, calculationMode As FormulaCalculationMode) As Object
-            RequireFormulaResult(sheetName, rowIndex, columnIndex, calculationMode)
-            Return ReadLegacyCellValueAsObject(sheetName, rowIndex, columnIndex)
+            Using LockWorkbookOperation()
+                RequireFormulaResult(sheetName, rowIndex, columnIndex, calculationMode)
+                Return ReadLegacyCellValueAsObject(sheetName, rowIndex, columnIndex)
+            End Using
         End Function
 
         ''' <summary>Reads and converts a cell value with an explicit formula calculation policy.</summary>
@@ -64,9 +66,11 @@
         ''' <exception cref="NotSupportedException">The engine does not support the requested calculation.</exception>
         ''' <exception cref="FormulaComplexityNotSupportedException">The requested scope cannot calculate this formula.</exception>
         Public Function LookupCellValue(Of T)(cell As ExcelCell, calculationMode As FormulaCalculationMode) As T
-            ValidateFormulaResultAddress(cell)
-            RequireFormulaResult(cell.SheetName, cell.RowIndex, cell.ColumnIndex, calculationMode)
-            Return ReadLegacyCellValue(Of T)(cell)
+            Using LockWorkbookOperation()
+                ValidateFormulaResultAddress(cell)
+                RequireFormulaResult(cell.SheetName, cell.RowIndex, cell.ColumnIndex, calculationMode)
+                Return ReadLegacyCellValue(Of T)(cell)
+            End Using
         End Function
 
         ''' <summary>Reads and converts a cell value with an explicit formula calculation policy.</summary>
@@ -81,16 +85,20 @@
         ''' <exception cref="NotSupportedException">The engine does not support the requested calculation.</exception>
         ''' <exception cref="FormulaComplexityNotSupportedException">The requested scope cannot calculate this formula.</exception>
         Public Function LookupCellValue(Of T)(sheetName As String, rowIndex As Integer, columnIndex As Integer, calculationMode As FormulaCalculationMode) As T
-            RequireFormulaResult(sheetName, rowIndex, columnIndex, calculationMode)
-            Return ReadLegacyCellValue(Of T)(sheetName, rowIndex, columnIndex)
+            Using LockWorkbookOperation()
+                RequireFormulaResult(sheetName, rowIndex, columnIndex, calculationMode)
+                Return ReadLegacyCellValue(Of T)(sheetName, rowIndex, columnIndex)
+            End Using
         End Function
 
         ''' <inheritdoc cref="LookupCellValueAsObject(String, Integer, Integer, FormulaCalculationMode)"/>
         ''' <param name="cell">The cell to read.</param>
         ''' <param name="calculationMode">The explicit formula calculation policy.</param>
         Public Function LookupCellValueAsObject(cell As ExcelCell, calculationMode As FormulaCalculationMode) As Object
-            ValidateFormulaResultAddress(cell)
-            Return LookupCellValueAsObject(cell.SheetName, cell.RowIndex, cell.ColumnIndex, calculationMode)
+            Using LockWorkbookOperation()
+                ValidateFormulaResultAddress(cell)
+                Return LookupCellValueAsObject(cell.SheetName, cell.RowIndex, cell.ColumnIndex, calculationMode)
+            End Using
         End Function
 
         ''' <summary>Reads the cells in a range with an explicit formula calculation policy.</summary>
@@ -99,13 +107,15 @@
         ''' <param name="calculationMode">The explicit formula calculation policy for each cell.</param>
         ''' <returns>The converted cell values in range order.</returns>
         Public Function LookupCellValue(Of T)(range As ExcelRange, calculationMode As FormulaCalculationMode) As List(Of T)
-            If range Is Nothing Then Throw New ArgumentNullException(NameOf(range))
-            If calculationMode <> FormulaCalculationMode.EngineDefault Then ValidateFormulaCalculationMode(calculationMode)
-            Dim result As New List(Of T)
-            For Each cell In range
-                result.Add(LookupCellValue(Of T)(cell, calculationMode))
-            Next
-            Return result
+            Using LockWorkbookOperation()
+                If range Is Nothing Then Throw New ArgumentNullException(NameOf(range))
+                If calculationMode <> FormulaCalculationMode.EngineDefault Then ValidateFormulaCalculationMode(calculationMode)
+                Dim result As New List(Of T)
+                For Each cell In range
+                    result.Add(LookupCellValue(Of T)(cell, calculationMode))
+                Next
+                Return result
+            End Using
         End Function
 
         ''' <summary>Reads a cell using the engine's original lookup implementation.</summary>

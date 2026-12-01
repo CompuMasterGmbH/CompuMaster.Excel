@@ -11,6 +11,99 @@ Public Class OpenXmlSpillFormulaTest
     Private Const SheetName As String = "Spills"
 
     <Test>
+    Public Sub SpillsTextAndCriteriaArraysWithExcelShapesAndErrors()
+        Dim options As New ExcelDataOperationsOptions(WriteProtectionMode.ReadOnly) With {.DisableCalculationEngine = False}
+        Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+            Const sheet As String = "Sheet1"
+            workbook.WriteCellValue(sheet, 0, 0, "ax")
+            workbook.WriteCellValue(sheet, 1, 0, "by")
+            workbook.WriteCellValue(sheet, 2, 0, "ax")
+            workbook.WriteCellFormula(sheet, 3, 0, "NA()", False)
+            workbook.WriteCellValue(sheet, 0, 1, "ax")
+            workbook.WriteCellValue(sheet, 1, 1, "yy")
+            workbook.WriteCellFormula(sheet, 2, 1, "NA()", False)
+            For row = 0 To 3
+                workbook.WriteCellValue(sheet, row, 2, (row + 1) * 10)
+            Next
+
+            Dim cases As (Formula As String, Output As Object(,))() = {
+                ("LEFT(A1:A4,1)", New Object(,) {{"a"}, {"b"}, {"a"}, {"#N/A"}}),
+                ("RIGHT(A1:A3,{1,2})", New Object(,) {{"x", "ax"}, {"y", "by"}, {"x", "ax"}}),
+                ("EXACT(A1:A4,""ax"")", New Object(,) {{True}, {False}, {True}, {"#N/A"}}),
+                ("REPT(A1:A3,{1,2})", New Object(,) {{"ax", "axax"}, {"by", "byby"}, {"ax", "axax"}}),
+                ("CONCATENATE(A1:A3,""!"")", New Object(,) {{"ax!"}, {"by!"}, {"ax!"}}),
+                ("COUNTIF(A1:A4,B1:B3)", New Object(,) {{2.0}, {0.0}, {1.0}}),
+                ("COUNTIFS(A1:A4,B1:B3,C1:C4,{"">0"","">15""})", New Object(,) {{2.0, 1.0}, {0.0, 0.0}, {1.0, 1.0}}),
+                ("SUMIF(A1:A4,B1:B3,C1:C4)", New Object(,) {{40.0}, {0.0}, {40.0}}),
+                ("INDEX(B1:B2,MATCH(0,COUNTIF(A1:A3,B1:B2),0))", New Object(,) {{"yy"}}),
+                ("COUNTIFS(A1:A4,{""ax"";""by"";""ax""},C1:C4,{"">0"";"">15""})", New Object(,) {{2.0}, {1.0}, {0.0}}),
+                ("ROW(A1:B3)", New Object(,) {{1.0}, {2.0}, {3.0}}),
+                ("COLUMN(A1:B3)", New Object(,) {{1.0, 2.0}}),
+                ("SUM(ROW(A1:A4))", New Object(,) {{10.0}})
+            }
+            For index = 0 To cases.Length - 1
+                workbook.WriteDynamicArrayFormula(sheet, 0, 4 + index * 3, cases(index).Formula, immediatelyCalculateCellValue:=False)
+            Next
+
+            workbook.WriteCellFormula(sheet, 7, 1, "SUM(ROW(A1:A4))", False)
+            workbook.WriteCellFormula(sheet, 7, 2, "SUMPRODUCT(ROW(A1:A4))", False)
+            workbook.RecalculateAll()
+            Assert.That(Number(workbook, sheet, "B8"), [Is].EqualTo(1.0))
+            Assert.That(Number(workbook, sheet, "C8"), [Is].EqualTo(10.0))
+            For index = 0 To cases.Length - 1
+                Dim expected = cases(index).Output
+                For row = 0 To expected.GetLength(0) - 1
+                    For column = 0 To expected.GetLength(1) - 1
+                        Dim address = ExcelCell.LocalCellAddress(row, 4 + index * 3 + column)
+                        Assert.That(Value(workbook, sheet, address), [Is].EqualTo(expected(row, column)), address)
+                    Next
+                Next
+            Next
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub EvaluatesNumericFunctionsForEachArrayPosition()
+        Dim options As New ExcelDataOperationsOptions(WriteProtectionMode.ReadOnly) With {.DisableCalculationEngine = False}
+        Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+            Const sheet As String = "Sheet1"
+            For index = 0 To 5
+                workbook.WriteCellValue(sheet, index, 0, (index + 1) * 10)
+            Next
+            workbook.WriteCellValue(sheet, 0, 1, -5.25)
+            workbook.WriteCellValue(sheet, 1, 1, 2)
+            workbook.WriteCellFormula(sheet, 2, 1, "NA()", False)
+
+            Dim cases As (Formula As String, Output As Object(,))() = {
+                ("SUM(IF(MOD(ROW(A1:A6),2)=0,A1:A6))", New Object(,) {{120.0}}),
+                ("MOD(B1:B3,{2,0})", New Object(,) {{0.75, "#DIV/0!"}, {0.0, "#DIV/0!"}, {"#N/A", "#N/A"}}),
+                ("ROUND(B1:B3,{0,1})", New Object(,) {{-5.0, -5.3}, {2.0, 2.0}, {"#N/A", "#N/A"}}),
+                ("SQRT(B1:B3)", New Object(,) {{"#NUM!"}, {Math.Sqrt(2)}, {"#N/A"}})
+            }
+            For index = 0 To cases.Length - 1
+                workbook.WriteDynamicArrayFormula(sheet, 0, 4 + index * 3, cases(index).Formula, immediatelyCalculateCellValue:=False)
+            Next
+            workbook.RecalculateAll()
+
+            For index = 0 To cases.Length - 1
+                Dim expected = cases(index).Output
+                For row = 0 To expected.GetLength(0) - 1
+                    For column = 0 To expected.GetLength(1) - 1
+                        Dim address = ExcelCell.LocalCellAddress(row, 4 + index * 3 + column)
+                        Dim wanted = expected(row, column)
+                        Dim actual = Value(workbook, sheet, address)
+                        If TypeOf wanted Is Double Then
+                            Assert.That(actual, [Is].EqualTo(wanted).Within(0.000000000001), address)
+                        Else
+                            Assert.That(actual, [Is].EqualTo(wanted), address)
+                        End If
+                    Next
+                Next
+            Next
+        End Using
+    End Sub
+
+    <Test>
     Public Sub WritesGroupingFormulasWithExcelAggregationTokens()
         Dim options As New ExcelDataOperationsOptions(WriteProtectionMode.ReadOnly) With {.DisableCalculationEngine = False}
         Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)

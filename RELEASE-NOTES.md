@@ -4,12 +4,18 @@
 
 ### Breaking Changes
 
+- BREAKING CHANGE: `CompuMaster.Excel.OpenXml` applies default workbook load limits to compressed input, ZIP entry count, ZIP expansion, compression ratio and XML parts. Set `ExcelDataOperationsOptions.OpenXmlPackageLoadLimits` to raise a limit for trusted input.
+
 - BREAKING CHANGE: `CompuMaster.Excel.ExcelOps` adds a strict default for known structural formula and reference update differences in `CompuMaster.Excel.EpplusFreeFixCalcsEdition`, `CompuMaster.Excel.EpplusPolyformEdition`, `CompuMaster.Excel.FreeSpireXls`, and `CompuMaster.Excel.SpireXls`, including whole-row and whole-column edits on worksheets with embedded charts. Affected edits now throw `StructuralReferenceCompatibilityException` before changing the workbook. To retain the previous behavior, set `ExcelDataOperationsOptions.AllowKnownStructuralReferenceDifferences = True` before constructing the engine.
 - BREAKING CHANGE: `CompuMaster.Excel.OpenXml` rejects column edits when retaining a chart's physical dimensions requires width metrics for an unverified Normal font. Set `AllowKnownStructuralReferenceDifferences = True` to permit the width estimate, or use a supported font.
 - BREAKING CHANGE: `CompuMaster.Excel.OpenXml` captures the opening thread's culture for formula evaluation when no workbook or formula session culture is supplied. Locale-sensitive formulas may return different results. Set `FormulaEvaluationCulture = CultureInfo.InvariantCulture` in the workbook options to retain the previous default.
 
 ### Changes
 
+- `CompuMaster.Excel.OpenXml` preserves supported cell styles, sheet geometry, print settings, conditional formatting, data validation, notes and hyperlinks when importing Excel 2002/2003 XML Spreadsheet. `CompuMaster.Excel.ExcelOps` exposes the legacy header/footer culture option.
+- `CompuMaster.Excel.OpenXml` opens historical Agile cipher variants and adds RSA certificate encryption. `CompuMaster.Excel.ExcelOps` exposes the opening certificate option and the Office extensible provider contract used by `CompuMaster.Excel.OpenXml`.
+- `CompuMaster.Excel.OpenXml` adds XLAM package support and imports Excel 2002/2003 XML Spreadsheet and Flat OPC into editable workbooks for saving as Open XML packages.
+- `CompuMaster.Excel.OpenXml` opens password-protected Office Agile and Standard workbooks, preserves encryption on save, and supports setting a password, changing it, and making explicit plaintext copies. `CompuMaster.Excel.ExcelOps` adds encryption metadata and password hashing limits to `OpenXmlPackageLoadLimits`.
 - `CompuMaster.Excel.OpenXml` reduces repeated worksheet range work during recalculation and matches the reference Excel build for near-zero cancellation and intermediate division rounding.
 - `CompuMaster.Excel.ExcelOps` adds `ExcelDataOperationsOptions.FormulaEvaluationCulture` for locale-sensitive formula evaluation in `CompuMaster.Excel.OpenXml`. The former `FormulaCulture` property remains available as an obsolete alias.
 - `CompuMaster.Excel.OpenXml` updates last-used-cell lookups immediately after editing sheet contents or structure and reuses the bounds per worksheet during a recalculation run.

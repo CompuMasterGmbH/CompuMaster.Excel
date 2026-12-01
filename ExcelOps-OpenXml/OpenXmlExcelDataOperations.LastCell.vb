@@ -12,7 +12,7 @@ Namespace ExcelOps
         ''' <remarks>Uses the current worksheet data and formatting. Changes are visible before saving.
         ''' During a workbook or worksheet recalculation, the bounds are reused per worksheet until the run ends.</remarks>
         Public Overrides Function LookupLastCell(sheetName As String) As ExcelCell
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                 Dim part = GetWorksheetPart(sheetName)
                 Dim bounds As (RowIndex As Integer, ColumnIndex As Integer)
                 If _recalculationLastCells Is Nothing OrElse Not _recalculationLastCells.TryGetValue(part, bounds) Then
@@ -20,7 +20,7 @@ Namespace ExcelOps
                     _recalculationLastCells?.Add(part, bounds)
                 End If
                 Return New ExcelCell(sheetName, bounds.RowIndex, bounds.ColumnIndex, ExcelCell.ValueTypes.All)
-            End SyncLock
+            End Using
         End Function
 
         Private Shared Function FindLastUsedCoordinates(part As WorksheetPart) As (RowIndex As Integer, ColumnIndex As Integer)

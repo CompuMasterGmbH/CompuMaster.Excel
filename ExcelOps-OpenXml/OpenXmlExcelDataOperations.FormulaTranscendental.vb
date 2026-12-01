@@ -11,6 +11,54 @@
             Private Const HalfPiLow As Double = 5.3903279409461824E-15
             Private Const SmallestNormalDouble As Double = 2.2250738585072014E-308
             Private Shared ReadOnly ExponentialLimit As Double = Math.Log(Double.MaxValue)
+            Private Shared ReadOnly DecimalBinaryDenominators As Decimal() = BuildDecimalBinaryDenominators()
+
+            Private Shared Function BuildDecimalBinaryDenominators() As Decimal()
+                Dim denominators(95) As Decimal
+                denominators(0) = 1D
+                For exponent = 1 To denominators.Length - 1
+                    denominators(exponent) = denominators(exponent - 1) * 2D
+                Next
+                Return denominators
+            End Function
+
+            Private Shared Function WorksheetExponential(value As Double) As Double
+                If value = 0.0 Then Return 1.0
+                Dim magnitude = Math.Abs(value)
+                If Not (magnitude <= 0.5) Then Return Math.Exp(value)
+                Dim bits = BitConverter.DoubleToInt64Bits(magnitude)
+                Dim binaryPlaces = 1075 - CInt(bits >> 52)
+                If binaryPlaces >= DecimalBinaryDenominators.Length Then Return Math.Exp(value)
+
+                ' Recover the binary argument exactly to decimal precision before summing the short series.
+                ' This avoids losing the final binary digit when exp is close to a midpoint.
+                Dim argument = Math.Sign(value) * BinarySignificandAsDecimal(bits)
+                Dim term = 1D
+                Dim sum = term
+                For exponent = 1 To 24
+                    term = term * argument / exponent
+                    sum += term
+                Next
+                ' Decimal.ToDouble can select either side of the final binary midpoint on different runtimes.
+                Dim approximate = Decimal.ToDouble(sum)
+                Dim approximateBits = BitConverter.DoubleToInt64Bits(approximate)
+                Dim approximateValue = BinarySignificandAsDecimal(approximateBits)
+                Dim adjacentBits = approximateBits + If(sum > approximateValue, 1, -1)
+                Dim adjacentValue = BinarySignificandAsDecimal(adjacentBits)
+                Dim distance = Math.Abs(sum - approximateValue)
+                Dim adjacentDistance = Math.Abs(sum - adjacentValue)
+                If adjacentDistance < distance OrElse (adjacentDistance = distance AndAlso (adjacentBits And 1L) = 0L) Then
+                    Return BitConverter.Int64BitsToDouble(adjacentBits)
+                End If
+                Return approximate
+            End Function
+
+            Private Shared Function BinarySignificandAsDecimal(bits As Long) As Decimal
+                Const fractionMask As Long = &HFFFFFFFFFFFFFL
+                Const hiddenBit As Long = &H10000000000000L
+                Dim binaryPlaces = 1075 - CInt(bits >> 52)
+                Return CDec((bits And fractionMask) Or hiddenBit) / DecimalBinaryDenominators(binaryPlaces)
+            End Function
 
             Private Function EvaluateTranscendental(name As String, arguments As IReadOnlyList(Of FormulaExpression),
                                                     formulaCell As ExcelCell) As Object
@@ -22,14 +70,14 @@
                 Dim maximum = If(name = "LOG", 2, minimum)
                 If arguments.Count < minimum OrElse arguments.Count > maximum Then Return New FormulaError("#VALUE!")
 
-                Dim first = AsMatrix(EvaluateExpression(arguments(0), formulaCell))
-                Dim second = AsMatrix(If(arguments.Count = 2, EvaluateExpression(arguments(1), formulaCell), 10.0))
+                Dim first = AsMatrix(EvaluateLiftableArgument(arguments(0), formulaCell))
+                Dim second = AsMatrix(If(arguments.Count = 2, EvaluateLiftableArgument(arguments(1), formulaCell), 10.0))
                 Dim rows = Math.Max(first.Rows, second.Rows)
                 Dim columns = Math.Max(first.Columns, second.Columns)
                 Dim values = AllocateMatrixValues(rows, columns)
                 For row = 0 To rows - 1
                     For column = 0 To columns - 1
-                        Dim x = NumberValue(first.BroadcastAt(row, column))
+                        Dim x = NumberValue(first.BroadcastAt(row, column), coerceDateText:=True)
                         Dim y = NumberValue(second.BroadcastAt(row, column))
                         Dim result As Object
                         If TypeOf x Is FormulaError Then
@@ -48,13 +96,13 @@
 
             Private Shared Function TranscendentalValue(name As String, x As Double, y As Double) As Object
                 Select Case name
-                    Case "EXP" : Return FiniteNumber(Math.Exp(x))
+                    Case "EXP" : Return FiniteNumber(WorksheetExponential(x))
                     Case "LN" : Return FiniteNumber(Math.Log(x))
                     Case "LOG10" : Return FiniteNumber(Math.Log10(x))
                     Case "LOG"
                         If x <= 0.0 OrElse y <= 0.0 Then Return New FormulaError("#NUM!")
                         If y = 1.0 Then Return New FormulaError("#DIV/0!")
-                        Return FiniteNumber(Math.Log(x) / Math.Log(y))
+                        Return FiniteNumber(Math.Log10(x) / Math.Log10(y))
                     Case "DEGREES" : Return FiniteNumber(x * (180.0 / Math.PI))
                     Case "RADIANS" : Return FiniteNumber(x * (Math.PI / 180.0))
                     Case "SIN", "COS", "TAN", "COT", "SEC", "CSC"

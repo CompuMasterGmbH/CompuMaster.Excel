@@ -40,7 +40,7 @@ Namespace ExcelOps
             Dim changesAlignment = formatting.HorizontalAlignment.HasValue OrElse formatting.VerticalAlignment.HasValue OrElse formatting.WrapText.HasValue
             Dim changesBorders = formatting.OutsideBorder IsNot Nothing OrElse formatting.InsideBorder IsNot Nothing
 
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                 Dim part = GetWorksheetPart(first.SheetName)
                 If Not (changesFont OrElse changesAlignment OrElse changesBorders OrElse
                         formatting.FillColor.HasValue OrElse formatting.NumberFormat IsNot Nothing) Then Return
@@ -86,14 +86,14 @@ Namespace ExcelOps
                 UpdateDimension(part.Worksheet, first.SheetName, last.RowIndex, last.ColumnIndex)
                 _editedStyles = styles
                 _changedSheets.Add(part)
-            End SyncLock
+            End Using
         End Sub
 
         ''' <inheritdoc/>
         Public Sub SetColumnWidth(sheetName As String, columnIndex As Integer, width As Double) Implements IExcelWorksheetFormatting.SetColumnWidth
             ValidateCoordinates(0, columnIndex)
             If Double.IsNaN(width) OrElse width < 0 OrElse width > 255 Then Throw New ArgumentOutOfRangeException(NameOf(width))
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                 Dim part = GetWorksheetPart(sheetName)
                 Dim columns = part.Worksheet.Elements(Of Columns)().ToArray()
                 If columns.Length > 1 Then Throw UnsupportedOperation("Setting widths in worksheets with multiple column layout groups")
@@ -111,20 +111,20 @@ Namespace ExcelOps
                     part.Worksheet.ReplaceChild(updated, original)
                 End If
                 _changedSheets.Add(part)
-            End SyncLock
+            End Using
         End Sub
 
         ''' <inheritdoc/>
         Public Sub SetRowHeight(sheetName As String, rowIndex As Integer, height As Double) Implements IExcelWorksheetFormatting.SetRowHeight
             ValidateCoordinates(rowIndex, 0)
             If Double.IsNaN(height) OrElse height < 0 OrElse height > 409 Then Throw New ArgumentOutOfRangeException(NameOf(height))
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                 Dim part = GetWorksheetPart(sheetName)
                 Dim row = FindRow(GetSheetData(part), rowIndex, True)
                 row.Height = height
                 row.CustomHeight = True
                 _changedSheets.Add(part)
-            End SyncLock
+            End Using
         End Sub
 
         Private Shared Sub ValidateCellFormatting(formatting As ExcelCellFormatting)

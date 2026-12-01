@@ -23,6 +23,8 @@
   <ItemGroup>
     <PackageReference Include="CompuMaster.Reflection" Version="1.0.2025.1229" />
     <PackageReference Include="FreeSpire.XLS" Version="12.7.0" />
+    <!-- Overrides the vulnerable XML cryptography dependency required by Spire on .NET 6. -->
+    <PackageReference Include="System.Security.Cryptography.Xml" Version="10.0.15" Condition="'$(TargetFramework)' == 'net6.0'" />
     <None Include="README.md">
       <Pack>True</Pack>
       <PackagePath>\</PackagePath>

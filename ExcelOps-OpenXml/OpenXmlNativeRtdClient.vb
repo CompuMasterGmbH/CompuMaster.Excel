@@ -20,6 +20,15 @@ Namespace ExcelOps
         Private ReadOnly _thread As Thread
         Private ReadOnly _activate As Func(Of String, Object)
         Private _disposed As Integer
+        Private _calculationPending As Integer
+
+        Friend Function TryQueueCalculation() As Boolean
+            Return Interlocked.Exchange(_calculationPending, 1) = 0
+        End Function
+
+        Friend Sub BeginQueuedCalculation()
+            Interlocked.Exchange(_calculationPending, 0)
+        End Sub
 
         Friend Sub New(updated As Action(Of OpenXmlNativeRtdClient), Optional activate As Func(Of String, Object) = Nothing)
             If Not RuntimeInformation.IsOSPlatform(OSPlatform.Windows) Then Throw New PlatformNotSupportedException("Native RTD requires Windows COM.")
@@ -67,7 +76,7 @@ Namespace ExcelOps
                         DispatchMessage(message)
                     End While
                     Dim request As Action = Nothing
-                    If _requests.TryTake(request, 25) Then request()
+                    If _requests.TryTake(request, 25) Then WorkbookApplicationCallback.Run(request)
                     If _requests.IsAddingCompleted Then Continue While
                     Dim changed = False
                     For Each current In _connections.Values
@@ -77,7 +86,7 @@ Namespace ExcelOps
                 End While
             Finally
                 For Each current In _connections.Values
-                    current.Dispose()
+                    WorkbookApplicationCallback.Run(AddressOf current.Dispose)
                 Next
                 _connections.Clear()
             End Try
@@ -162,12 +171,12 @@ Namespace ExcelOps
                     If _notifications.HasDisconnected() Then Return MarkDisconnected()
                     If _notifications.TakeUpdate() Then
                         _lastActivity.Restart()
-                        Return Refresh()
+                        Return WorkbookApplicationCallback.Invoke(Of Boolean)(AddressOf Refresh)
                     End If
                     Dim heartbeatInterval = _notifications.HeartbeatInterval
                     If heartbeatInterval >= 0 AndAlso _lastActivity.ElapsedMilliseconds >= Math.Max(15000, heartbeatInterval) Then
                         _lastActivity.Restart()
-                        If _server.Heartbeat() <= 0 Then Return MarkDisconnected()
+                        If WorkbookApplicationCallback.Invoke(Function() _server.Heartbeat()) <= 0 Then Return MarkDisconnected()
                     End If
                     Return False
                 Catch ex As Exception When IsServerFailure(ex)

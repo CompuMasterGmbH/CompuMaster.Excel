@@ -19,6 +19,8 @@ Namespace ExcelOps
     Partial Public Class EpplusFreeExcelDataOperations
         Inherits ExcelDataOperationsBase
 
+        Private _discardSavedChartCaches As Boolean
+
         ''' <inheritdoc/>
         Public Overrides Sub Close()
             If Me.IsClosed = False Then Me._WorkbookPackage.Dispose()
@@ -64,7 +66,9 @@ Namespace ExcelOps
         Protected Overrides Sub SaveAsInternal(fileName As String, cachedCalculationsOption As SaveOptionsForDisabledCalculationEngines)
             Dim FullPath As New System.IO.FileInfo(fileName)
             EnsureVisibleSheetForSave()
-            If Me.PasswordForOpening <> Nothing Then
+            If _discardSavedChartCaches Then
+                SaveWithoutCalculationCaches(FullPath)
+            ElseIf Me.PasswordForOpening <> Nothing Then
                 Me.WorkbookPackage.SaveAs(FullPath, Me.PasswordForOpening)
             Else
                 Me.WorkbookPackage.SaveAs(FullPath)
@@ -75,6 +79,46 @@ Namespace ExcelOps
                 Me.ReloadFromFile() 'WITHOUT THIS STEP , NEXT SAVE/SAVEAS MIGHT END UP IN EXCEPTION BECAUSE OF Epplus4 BUGS, THEREFORE SAVEAS IS USED INSTEAD OF SAVE
             End With
             Me._FilePath = FullPath.FullName
+            _discardSavedChartCaches = False
+        End Sub
+
+        Private Sub SaveWithoutCalculationCaches(destination As FileInfo)
+            Dim encryption = WorkbookPackage.Encryption
+            Dim password = If(Not String.IsNullOrEmpty(PasswordForOpening), PasswordForOpening, If(encryption.IsEncrypted, encryption.Password, Nothing))
+            Dim temporaryPath = Path.Combine(destination.DirectoryName, Path.GetRandomFileName())
+            Dim output As New FileStream(temporaryPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None)
+            Try
+                Using output
+                    If password Is Nothing Then
+                        WorkbookPackage.SaveAs(output)
+                        WorkbookChartCacheReset.ClearSerializedCalculationCaches(output)
+                    Else
+                        ' Keep the decrypted workbook in memory when the destination is encrypted.
+                        Using packageStream As New MemoryStream()
+                            Dim originalPassword = encryption.Password
+                            encryption.IsEncrypted = False
+                            Try
+                                WorkbookPackage.SaveAs(packageStream)
+                            Finally
+                                encryption.Password = originalPassword
+                            End Try
+                            WorkbookChartCacheReset.ClearSerializedCalculationCaches(packageStream)
+                            Using cleaned As New ExcelPackage(packageStream)
+                                cleaned.Encryption.Version = encryption.Version
+                                cleaned.Encryption.Algorithm = encryption.Algorithm
+                                cleaned.SaveAs(output, password)
+                            End Using
+                        End Using
+                    End If
+                End Using
+                If destination.Exists Then
+                    File.Replace(temporaryPath, destination.FullName, Nothing)
+                Else
+                    File.Move(temporaryPath, destination.FullName)
+                End If
+            Finally
+                File.Delete(temporaryPath)
+            End Try
         End Sub
 
         ''' <inheritdoc/>

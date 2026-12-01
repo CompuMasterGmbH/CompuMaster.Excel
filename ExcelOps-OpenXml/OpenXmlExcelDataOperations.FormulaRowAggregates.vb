@@ -1,4 +1,5 @@
 ﻿Imports System.Text.RegularExpressions
+Imports DocumentFormat.OpenXml.Spreadsheet
 
 Namespace ExcelOps
 
@@ -123,7 +124,13 @@ Namespace ExcelOps
             Private Shared Function IsNestedRowAggregate(sheet As WorksheetSnapshot, row As Integer, column As Integer) As Boolean
                 Dim cell As DocumentFormat.OpenXml.Spreadsheet.Cell = Nothing
                 If Not sheet.Cells.TryGetValue((row, column), cell) Then Return False
-                Dim formula = cell.CellFormula?.InnerText
+                Dim definition = cell.CellFormula
+                Dim formula = definition?.Text
+                If String.IsNullOrEmpty(formula) AndAlso definition IsNot Nothing AndAlso definition.SharedIndex IsNot Nothing AndAlso
+                    If(definition.FormulaType?.Value, CellFormulaValues.Normal) = CellFormulaValues.Shared Then
+                    Dim group As SharedFormulaGroup = Nothing
+                    If sheet.SharedFormulas.Value.TryGetValue(definition.SharedIndex.Value, group) Then formula = group.Formula
+                End If
                 Return Not String.IsNullOrEmpty(formula) AndAlso
                     NestedRowAggregate.Matches(formula).Cast(Of Match)().Any(Function(token) token.Groups("aggregate").Success)
             End Function

@@ -73,16 +73,21 @@ Namespace ExcelOps
         End Function
 
         Private Sub EditCell(sheetName As String, rowIndex As Integer, columnIndex As Integer, payload As Cell,
-                             Optional calculateOnEdit As Boolean = True, Optional replaceSpillAnchor As Boolean = False)
+                             Optional calculateOnEdit As Boolean = True, Optional replaceSpillAnchor As Boolean = False,
+                             Optional numberFormat As String = Nothing)
             ValidateCoordinates(rowIndex, columnIndex)
             Dim part = GetWorksheetPart(sheetName)
             Dim data = GetSheetData(part)
             Dim row = FindRow(data, rowIndex, False)
             Dim existing = FindCell(row, rowIndex, columnIndex, False)
             If existing Is Nothing AndAlso Not payload.HasChildren Then Return
-            If Not replaceSpillAnchor AndAlso IsGroupedFormulaCell(part, sheetName, rowIndex, columnIndex, existing?.CellFormula) Then
-                Throw UnsupportedOperation("Editing cells in shared, array or data-table formula ranges")
+            Dim singleArray = IsEditableSingleCellArray(existing, sheetName, rowIndex, columnIndex)
+            If Not replaceSpillAnchor AndAlso Not singleArray AndAlso
+                IsGroupedFormulaCell(part, sheetName, rowIndex, columnIndex, existing?.CellFormula, includeShared:=False) Then
+                Throw UnsupportedOperation("Editing cells in array or data-table formula ranges")
             End If
+            ExpandSharedFormulaForCellEdit(part, sheetName, existing?.CellFormula)
+            If singleArray Then InvalidateGroupedFormulaRanges(part)
             Dim target = existing
             If target Is Nothing Then
                 row = If(row, FindRow(data, rowIndex, True))
@@ -105,8 +110,22 @@ Namespace ExcelOps
             End If
             _changedSheets.Add(part)
             RecalculationRequired = True
+            If numberFormat IsNot Nothing Then
+                Dim address As New ExcelCell(sheetName, rowIndex, columnIndex, ExcelCell.ValueTypes.All)
+                ApplyCellFormatting(New ExcelRange(address, address), New ExcelCellFormatting With {.NumberFormat = numberFormat})
+            End If
             RecordCellEdit(sheetName, rowIndex, columnIndex, calculateOnEdit)
         End Sub
+
+        Private Shared Function IsEditableSingleCellArray(cell As Cell, sheetName As String, rowIndex As Integer, columnIndex As Integer) As Boolean
+            Dim formula = cell?.CellFormula
+            If If(formula?.FormulaType?.Value, CellFormulaValues.Normal) <> CellFormulaValues.Array OrElse
+                cell.CellMetaIndex IsNot Nothing OrElse cell.ValueMetaIndex IsNot Nothing OrElse
+                String.IsNullOrEmpty(formula.Reference?.Value) Then Return False
+            Dim range As New ExcelRange(sheetName, formula.Reference.Value)
+            Return range.AddressStart.RowIndex = rowIndex AndAlso range.AddressEnd.RowIndex = rowIndex AndAlso
+                range.AddressStart.ColumnIndex = columnIndex AndAlso range.AddressEnd.ColumnIndex = columnIndex
+        End Function
 
         Private Function IsGroupedFormulaCell(part As WorksheetPart, sheetName As String, rowIndex As Integer, columnIndex As Integer,
                                              formula As CellFormula, Optional includeShared As Boolean = True) As Boolean
@@ -117,7 +136,9 @@ Namespace ExcelOps
                 ranges = GetSheetData(part).Descendants(Of CellFormula)().
                     Where(Function(item) item.Reference IsNot Nothing AndAlso item.FormulaType IsNot Nothing AndAlso
                         item.FormulaType.Value <> CellFormulaValues.Normal AndAlso (includeShared OrElse item.FormulaType.Value <> CellFormulaValues.Shared)).
-                    Select(Function(item) New ExcelRange(sheetName, item.Reference.Value)).ToList()
+                    Select(Function(item) New ExcelRange(sheetName, item.Reference.Value)).
+                    Where(Function(range) range.AddressStart.RowIndex <> range.AddressEnd.RowIndex OrElse
+                        range.AddressStart.ColumnIndex <> range.AddressEnd.ColumnIndex).ToList()
                 _formulaRanges.Add((part, includeShared), ranges)
             End If
             For Each range In ranges
@@ -145,11 +166,15 @@ Namespace ExcelOps
 
         ''' <inheritdoc/>
         Public Overrides Function HasMissingCachedFormulaResult(sheetName As String, rowIndex As Integer, columnIndex As Integer) As Boolean
-            Dim cell = GetCell(sheetName, rowIndex, columnIndex)
-            If cell?.CellFormula IsNot Nothing Then Return IsMissingFormulaResult(cell)
-            If cell?.CellValue IsNot Nothing OrElse cell?.InlineString IsNot Nothing OrElse FormulaCellMetadata Is Nothing Then Return False
-            Dim cells = GetSheetData(GetWorksheetPart(sheetName)).Descendants(Of Cell)().Where(AddressOf IsMissingFormulaResult)
-            Return ReadDynamicSpills(FormulaCellMetadata, cells).Any(Function(spill) spill.Contains(rowIndex, columnIndex))
+            Using LockWorkbookOperation()
+                Dim cell = GetCell(sheetName, rowIndex, columnIndex)
+                If cell?.CellFormula IsNot Nothing Then Return IsMissingFormulaResult(cell)
+                If cell?.CellValue IsNot Nothing OrElse cell?.InlineString IsNot Nothing Then Return False
+                Dim part = GetWorksheetPart(sheetName)
+                If Not IsGroupedFormulaCell(part, sheetName, rowIndex, columnIndex, Nothing, includeShared:=False) Then Return False
+                Dim cells = GetSheetData(part).Descendants(Of Cell)()
+                Return ReadCalculatedArrayRanges(FormulaCellMetadata, cells).Any(Function(spill) spill.Contains(rowIndex, columnIndex))
+            End Using
         End Function
 
         Private Shared Function IsMissingFormulaResult(cell As Cell) As Boolean
@@ -166,28 +191,31 @@ Namespace ExcelOps
         End Function
 
         Private Function ReadApiCellValue(sheetName As String, rowIndex As Integer, columnIndex As Integer, targetType As Type) As Object
-            Dim value = ReadCellValue(sheetName, rowIndex, columnIndex, GetCell(sheetName, rowIndex, columnIndex))
-            If TypeOf value Is String Then
-                Dim text = DirectCast(value, String)
-                If text.Length > 0 AndAlso Trim(text) = Nothing Then Return Nothing
-            End If
-            If Not TypeOf value Is Double OrElse (targetType IsNot GetType(Object) AndAlso targetType IsNot GetType(DateTime)) Then Return value
+            Using LockWorkbookOperation()
+                Dim value = ReadCellValue(sheetName, rowIndex, columnIndex, GetCell(sheetName, rowIndex, columnIndex))
+                If TypeOf value Is String Then
+                    Dim text = DirectCast(value, String)
+                    If text.Length > 0 AndAlso Trim(text) = Nothing Then Return Nothing
+                End If
+                If Not TypeOf value Is Double OrElse (targetType IsNot GetType(Object) AndAlso targetType IsNot GetType(DateTime)) Then Return value
 
-            Dim format = LookupCellFormat(sheetName, rowIndex, columnIndex)
-            If Not New ExcelNumberFormat.NumberFormat(format).IsDateTimeFormat Then Return value
-            Dim tokens = Regex.Replace(format, """(?:[^""]|"""")*""|\\.|_.|\*.|\[[^\]]*\]|AM/PM|A/P", String.Empty, RegexOptions.IgnoreCase)
-            If Not Regex.IsMatch(tokens, "[yd]|m{3}", RegexOptions.IgnoreCase) AndAlso
-                (Not Regex.IsMatch(tokens, "m", RegexOptions.IgnoreCase) OrElse Regex.IsMatch(tokens, "[hs]", RegexOptions.IgnoreCase)) Then Return value
+                Dim format = LookupCellFormat(sheetName, rowIndex, columnIndex)
+                If Not New ExcelNumberFormat.NumberFormat(format).IsDateTimeFormat Then Return value
+                Dim tokens = Regex.Replace(format, """(?:[^""]|"""")*""|\\.|_.|\*.|\[[^\]]*\]|AM/PM|A/P", String.Empty, RegexOptions.IgnoreCase)
+                If Not Regex.IsMatch(tokens, "[yd]|m{3}", RegexOptions.IgnoreCase) AndAlso
+                    (Not Regex.IsMatch(tokens, "m", RegexOptions.IgnoreCase) OrElse Regex.IsMatch(tokens, "[hs]", RegexOptions.IgnoreCase)) Then Return value
 
-            ' Excel exposes dates as OLE Automation values. Time-only fractions keep the OLE epoch in either date system.
-            Dim serial = DirectCast(value, Double)
-            If System.Math.Abs(serial) >= 1 AndAlso If(WorkbookPart.Workbook.WorkbookProperties?.Date1904?.Value, False) Then serial += 1462
-            If serial > -657435.0 AndAlso serial < 2958466.0 Then Return DateTime.FromOADate(serial)
-            Return value
+                ' Excel exposes dates as OLE Automation values. Time-only fractions keep the OLE epoch in either date system.
+                Dim serial = DirectCast(value, Double)
+                If System.Math.Abs(serial) >= 1 AndAlso If(WorkbookPart.Workbook.WorkbookProperties?.Date1904?.Value, False) Then serial += 1462
+                If serial > -657435.0 AndAlso serial < 2958466.0 Then Return DateTime.FromOADate(serial)
+                Return value
+            End Using
         End Function
 
 
-        Private Function ReadCellValue(sheetName As String, rowIndex As Integer, columnIndex As Integer, cell As Cell) As Object
+        Private Function ReadCellValue(sheetName As String, rowIndex As Integer, columnIndex As Integer, cell As Cell,
+                                       Optional sharedStrings As SharedStringItem() = Nothing) As Object
             If cell Is Nothing Then Return Nothing
             Dim value = cell.CellValue?.Text
             Dim dataType = If(cell.DataType?.Value, CellValues.Number)
@@ -198,7 +226,9 @@ Namespace ExcelOps
             If value Is Nothing Then Return Nothing
             If dataType = CellValues.SharedString Then
                 Dim stringIndex = Integer.Parse(value, CultureInfo.InvariantCulture)
-                Dim item = WorkbookPart.SharedStringTablePart?.SharedStringTable?.Elements(Of SharedStringItem)().ElementAtOrDefault(stringIndex)
+                Dim item = If(sharedStrings Is Nothing,
+                    WorkbookPart.SharedStringTablePart?.SharedStringTable?.Elements(Of SharedStringItem)().ElementAtOrDefault(stringIndex),
+                    sharedStrings.ElementAtOrDefault(stringIndex))
                 If item Is Nothing Then Throw New FormatException("The cell refers to a missing shared string.")
                 Return DecodeText(item)
             End If
@@ -270,27 +300,35 @@ Namespace ExcelOps
 
         ''' <inheritdoc/>
         Public Overrides Function LookupCellFormula(cell As ExcelCell) As String
-            ValidateAddress(cell)
-            Return LookupCellFormula(cell.SheetName, cell.RowIndex, cell.ColumnIndex)
+            Using LockWorkbookOperation()
+                ValidateAddress(cell)
+                Return LookupCellFormula(cell.SheetName, cell.RowIndex, cell.ColumnIndex)
+            End Using
         End Function
 
         ''' <inheritdoc/>
         ''' <remarks>Returns the stored formula text. A shared-formula follower may have an empty formula element.</remarks>
         Public Overrides Function LookupCellFormula(sheetName As String, rowIndex As Integer, columnIndex As Integer) As String
-            Return GetCell(sheetName, rowIndex, columnIndex)?.CellFormula?.Text
+            Using LockWorkbookOperation()
+                Return GetCell(sheetName, rowIndex, columnIndex)?.CellFormula?.Text
+            End Using
         End Function
 
         ''' <inheritdoc/>
         Public Overrides Function LookupCellErrorValue(sheetName As String, rowIndex As Integer, columnIndex As Integer) As String
-            Dim cell = GetCell(sheetName, rowIndex, columnIndex)
-            If cell?.DataType?.Value = CellValues.Error Then Return cell.CellValue?.Text
-            Return Nothing
+            Using LockWorkbookOperation()
+                Dim cell = GetCell(sheetName, rowIndex, columnIndex)
+                If cell?.DataType?.Value = CellValues.Error Then Return cell.CellValue?.Text
+                Return Nothing
+            End Using
         End Function
 
         ''' <inheritdoc/>
         Public Overrides Function IsEmptyCell(sheetName As String, rowIndex As Integer, columnIndex As Integer) As Boolean
-            Dim cell = GetCell(sheetName, rowIndex, columnIndex)
-            Return cell Is Nothing OrElse (cell.CellFormula Is Nothing AndAlso cell.CellValue Is Nothing AndAlso cell.InlineString Is Nothing)
+            Using LockWorkbookOperation()
+                Dim cell = GetCell(sheetName, rowIndex, columnIndex)
+                Return cell Is Nothing OrElse (cell.CellFormula Is Nothing AndAlso cell.CellValue Is Nothing AndAlso cell.InlineString Is Nothing)
+            End Using
         End Function
 
         ''' <inheritdoc/>
@@ -300,40 +338,59 @@ Namespace ExcelOps
         End Sub
 
         ''' <inheritdoc/>
-        ''' <remarks>Supports strings, booleans, finite numbers and blank values. Existing cell formatting is retained.</remarks>
+        ''' <remarks>Supports strings, booleans, finite numbers, dates and blank values. Dates use the workbook's date system.
+        ''' A date written to a General cell acquires a date or time format. Other formats are retained.</remarks>
         Public Overrides Sub WriteCellValue(Of T)(sheetName As String, rowIndex As Integer, columnIndex As Integer, value As T)
-            SyncLock WorkbookSaveLock
-                    Dim boxed As Object = value
-                    Dim payload As New Cell()
-                    If TypeOf boxed Is String Then
-                        payload.DataType = CellValues.InlineString
-                        Dim encoded = EncodeText(DirectCast(boxed, String))
-                        payload.InlineString = New InlineString(New Text(encoded) With {.Space = SpaceProcessingModeValues.Preserve})
-                    ElseIf TypeOf boxed Is Boolean Then
-                        payload.DataType = CellValues.Boolean
-                        payload.CellValue = New CellValue(If(CBool(boxed), "1", "0"))
-                    ElseIf boxed IsNot Nothing Then
-                        Select Case Convert.GetTypeCode(boxed)
-                            Case TypeCode.Single, TypeCode.Double
-                                Dim number = Convert.ToDouble(boxed, CultureInfo.InvariantCulture)
-                                If Double.IsNaN(number) OrElse Double.IsInfinity(number) Then Throw New ArgumentOutOfRangeException(NameOf(value), "An XLSX number must be finite.")
-                                payload.CellValue = New CellValue(number.ToString("R", CultureInfo.InvariantCulture))
-                            Case TypeCode.SByte, TypeCode.Byte, TypeCode.Int16, TypeCode.UInt16, TypeCode.Int32, TypeCode.UInt32, TypeCode.Int64, TypeCode.UInt64, TypeCode.Decimal
-                                payload.CellValue = New CellValue(Convert.ToString(boxed, CultureInfo.InvariantCulture))
-                            Case Else
-                                Throw UnsupportedOperation("Writing values of type " & boxed.GetType().Name)
-                        End Select
-                        If boxed.GetType().IsEnum Then Throw UnsupportedOperation("Writing enum values")
-                        payload.DataType = CellValues.Number
+            WorkbookApplicationCallback.ThrowIfActive()
+            Using LockWorkbookOperation()
+                If TypeOf value Is DateTime Then
+                    Dim serial = CType(CType(value, Object), DateTime).ToOADate()
+                    If If(WorkbookPart.Workbook.WorkbookProperties?.Date1904?.Value, False) Then serial -= 1462
+                    Dim numberFormat As String = Nothing
+                    If String.Equals(LookupCellFormat(sheetName, rowIndex, columnIndex), "General", StringComparison.OrdinalIgnoreCase) Then
+                        If System.Math.Abs(serial) < 1 Then
+                            numberFormat = "h:mm:ss AM/PM"
+                        Else
+                            numberFormat = If(serial = System.Math.Truncate(serial), "m/d/yy", "m/d/yy h:mm")
+                        End If
                     End If
-                    EditCell(sheetName, rowIndex, columnIndex, payload)
-            End SyncLock
+                    EditCell(sheetName, rowIndex, columnIndex, CreateCellPayload(serial), numberFormat:=numberFormat)
+                Else
+                    EditCell(sheetName, rowIndex, columnIndex, CreateCellPayload(value))
+                End If
+            End Using
         End Sub
+
+        Private Function CreateCellPayload(value As Object) As Cell
+            Dim payload As New Cell()
+            If TypeOf value Is String Then
+                payload.DataType = CellValues.InlineString
+                Dim encoded = EncodeText(DirectCast(value, String))
+                payload.InlineString = New InlineString(New Text(encoded) With {.Space = SpaceProcessingModeValues.Preserve})
+            ElseIf TypeOf value Is Boolean Then
+                payload.DataType = CellValues.Boolean
+                payload.CellValue = New CellValue(If(CBool(value), "1", "0"))
+            ElseIf value IsNot Nothing Then
+                Select Case Convert.GetTypeCode(value)
+                    Case TypeCode.Single, TypeCode.Double
+                        Dim number = Convert.ToDouble(value, CultureInfo.InvariantCulture)
+                        If Double.IsNaN(number) OrElse Double.IsInfinity(number) Then Throw New ArgumentOutOfRangeException(NameOf(value), "An XLSX number must be finite.")
+                        payload.CellValue = New CellValue(number.ToString("R", CultureInfo.InvariantCulture))
+                    Case TypeCode.SByte, TypeCode.Byte, TypeCode.Int16, TypeCode.UInt16, TypeCode.Int32, TypeCode.UInt32, TypeCode.Int64, TypeCode.UInt64, TypeCode.Decimal
+                        payload.CellValue = New CellValue(Convert.ToString(value, CultureInfo.InvariantCulture))
+                    Case Else
+                        Throw UnsupportedOperation("Writing values of type " & value.GetType().Name)
+                End Select
+                If value.GetType().IsEnum Then Throw UnsupportedOperation("Writing enum values")
+                payload.DataType = CellValues.Number
+            End If
+            Return payload
+        End Function
 
         ''' <inheritdoc/>
         ''' <remarks>Evaluates the formula before editing the cell when immediate calculation is requested.</remarks>
         Public Overrides Sub WriteCellFormula(sheetName As String, rowIndex As Integer, columnIndex As Integer, formula As String, immediatelyCalculateCellValue As Boolean)
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                 If immediatelyCalculateCellValue Then EnsureCalculationEnabled()
                 If String.IsNullOrWhiteSpace(formula) Then Throw New ArgumentException("A formula is required.", NameOf(formula))
                 Dim expression = If(formula(0) = "="c, formula.Substring(1), formula)
@@ -345,15 +402,16 @@ Namespace ExcelOps
                 End If
 
                 Dim existing = GetCell(sheetName, rowIndex, columnIndex)
-                If IsGroupedFormulaCell(GetWorksheetPart(sheetName), sheetName, rowIndex, columnIndex, existing?.CellFormula) Then
-                    Throw UnsupportedOperation("Editing cells in shared, array or data-table formula ranges")
+                If Not IsEditableSingleCellArray(existing, sheetName, rowIndex, columnIndex) AndAlso
+                    IsGroupedFormulaCell(GetWorksheetPart(sheetName), sheetName, rowIndex, columnIndex, existing?.CellFormula, includeShared:=False) Then
+                    Throw UnsupportedOperation("Editing cells in array or data-table formula ranges")
                 End If
                 Dim calculation As New FormulaCalculation(Me)
                 Dim result = calculation.EvaluateReplacement(sheetName, rowIndex, columnIndex, replacement)
                 EditCell(sheetName, rowIndex, columnIndex, replacement, calculateOnEdit:=False)
                 calculation.Commit()
                 ThrowIfFormulaError(sheetName, rowIndex, columnIndex, result)
-            End SyncLock
+            End Using
         End Sub
 
         ''' <inheritdoc/>

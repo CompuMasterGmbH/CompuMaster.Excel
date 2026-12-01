@@ -9,7 +9,10 @@ Namespace ExcelOps
 
             Private Function ReadCircularValue(cell As Cell, address As ExcelCell, formula As String) As Object
                 Dim settings = _owner.WorkbookPart.Workbook.CalculationProperties
-                If Not If(settings?.Iterate?.Value, False) Then Throw New CircularReferenceException(address, formula)
+                If Not If(settings?.Iterate?.Value, False) Then
+                    If PreserveNonIterativeCircularResults Then Throw New PreserveCircularFormulas(cell)
+                    Throw New CircularReferenceException(address, formula)
+                End If
                 If _run.InOrderedIterationPass Then
                     Throw UnsupportedFormula(address.SheetName, address.RowIndex, address.ColumnIndex, formula,
                                              "The circular dependency changed during the iteration.")
@@ -20,6 +23,24 @@ Namespace ExcelOps
                 _run.CircularCells.Add(cell)
                 _run.HasMultipleCellCycle = _run.HasMultipleCellCycle OrElse _run.Active.Peek() IsNot cell
                 Return IterationSeed(cell, address, formula)
+            End Function
+
+            Private ReadOnly Property PreserveNonIterativeCircularResults As Boolean
+                Get
+                    Return _run.IterationWorkbook Is Nothing AndAlso
+                        If(_run.OfflineCache?.Compatibility.HasFlag(OpenXmlCalculationCompatibility.PreserveCircularResults), False)
+                End Get
+            End Property
+
+            Private Function PreserveCircularFormula(worksheet As WorksheetSnapshot, location As FormulaLocation, cell As Cell) As Object
+                Dim missing = IsMissingFormulaResult(cell)
+                Dim result = If(missing, String.Empty, ReadStoredCalculationValue(worksheet, location.Row, location.Column, cell))
+                _run.OfflineCache.Clear(location)
+                _run.OfflineCache.Add(location, If(missing, OpenXmlExternalFormulaCacheSource.CircularFormulaWithoutResult,
+                                                  OpenXmlExternalFormulaCacheSource.CircularFormulaResult), ReferencePath(_owner),
+                                      New ExcelCell(worksheet.Name, location.Row, location.Column, ExcelCell.ValueTypes.All).Address(True))
+                _results.Add(cell, (worksheet.Part, location, result))
+                Return result
             End Function
 
             Private Function IterationSeed(cell As Cell, address As ExcelCell, formula As String) As Object

@@ -23,7 +23,9 @@ Namespace ExcelOps
                     Return New FormulaError("#VALUE!")
                 End If
 
-                Dim ranges As New List(Of (Area As FormulaArea, Matches As Predicate(Of Object)))
+                Dim ranges As New List(Of (Area As FormulaArea, Matches As Predicate(Of Object)))(criterionCount)
+                Dim arrayCriteria = If(_run.ArrayEvaluation, New FormulaMatrix(criterionCount - 1) {}, Nothing)
+                Dim hasArrayCriteria = False
                 Dim firstArea As FormulaArea = Nothing
                 For index = 0 To criterionCount - 1
                     Dim argumentIndex = firstCriterion + index * 2
@@ -33,8 +35,16 @@ Namespace ExcelOps
                     If area Is Nothing Then Return New FormulaError("#VALUE!")
                     If firstArea Is Nothing Then firstArea = area
                     If Not SameSize(firstArea, area) Then Return New FormulaError("#VALUE!")
-                    Dim value = Scalar(EvaluateExpression(arguments(argumentIndex + 1), formulaCell))
-                    ranges.Add((area, MakeCriterion(value)))
+                    Dim value = EvaluateExpression(arguments(argumentIndex + 1), formulaCell)
+                    If arrayCriteria IsNot Nothing AndAlso IsMultiValue(value) Then
+                        arrayCriteria(index) = AsMatrix(value)
+                        ranges.Add((area, Nothing))
+                        hasArrayCriteria = True
+                    Else
+                        Dim scalarValue = Scalar(value)
+                        ranges.Add((area, MakeCriterion(scalarValue)))
+                        If arrayCriteria IsNot Nothing Then arrayCriteria(index) = AsMatrix(scalarValue)
+                    End If
                 Next
 
                 Dim amounts As FormulaArea = Nothing
@@ -57,6 +67,25 @@ Namespace ExcelOps
                     End If
                 End If
 
+                If hasArrayCriteria Then
+                    Return BroadcastMatrices(arrayCriteria,
+                        Function(values)
+                            Dim matching = ranges.Select(Function(range, index) (Area:=range.Area,
+                                Matches:=If(range.Matches, MakeCriterion(values(index))))).ToList()
+                            Return AggregateCriteria(name, matching, amounts)
+                        End Function, checkErrors:=False)
+                End If
+                Return AggregateCriteria(name, ranges, amounts)
+            End Function
+
+            Private Function AggregateCriteria(name As String, ranges As List(Of (Area As FormulaArea, Matches As Predicate(Of Object))),
+                                               amounts As FormulaArea) As Object
+                If _run.ExternalScope?.Mode = OpenXmlExternalReferenceMode.PreferOpenWorkbooks AndAlso
+                    (IsClosedExternalCriteriaRange(amounts) OrElse ranges.Any(Function(item) IsClosedExternalCriteriaRange(item.Area))) Then
+                    Return New FormulaError("#VALUE!")
+                End If
+                Dim firstArea = ranges(0).Area
+                Dim countOnly = amounts Is Nothing
                 Dim columns = firstArea.LastColumn - firstArea.FirstColumn + 1
                 Dim size = CLng(firstArea.LastRow - firstArea.FirstRow + 1) * columns
                 Dim count As Long
@@ -97,6 +126,10 @@ Namespace ExcelOps
                 Return If(count = 0, 0.0, FiniteNumber(result))
             End Function
 
+            Private Function IsClosedExternalCriteriaRange(area As FormulaArea) As Boolean
+                Return area IsNot Nothing AndAlso area.WorkbookIndex.HasValue AndAlso ResolveReference(area, allowOffline:=True) Is Nothing
+            End Function
+
             Private Iterator Function DenseCriteriaMatches(ranges As List(Of (Area As FormulaArea, Matches As Predicate(Of Object))),
                                                            amounts As FormulaArea) As IEnumerable(Of Object)
                 Dim dense = ranges.Select(Function(range) (Values:=ReadCriteriaValues(range.Area), Matches:=range.Matches)).ToArray()
@@ -117,7 +150,8 @@ Namespace ExcelOps
 
             Private Function ReadCriteriaValues(area As FormulaArea) As Object()
                 Dim size = CLng(area.LastRow - area.FirstRow + 1) * (area.LastColumn - area.FirstColumn + 1)
-                If _run.Session IsNot Nothing OrElse _usesIteration OrElse size < MinCachedCriteriaRangeSize Then Return MaterializeRange(area)
+                If _run.Session IsNot Nothing OrElse _usesIteration OrElse size < MinCachedCriteriaRangeSize OrElse
+                    (_run.OfflineCache IsNot Nothing AndAlso area.WorkbookIndex.HasValue) Then Return MaterializeRange(area)
                 Dim source = ResolveReference(area)
                 Dim sheet As WorksheetSnapshot = Nothing
                 If source._usesIteration OrElse Not source._worksheets.TryGetValue(area.Sheet, sheet) OrElse
@@ -174,8 +208,19 @@ Namespace ExcelOps
                 Next
             End Function
 
-            Private Function BindSparseRange(area As FormulaArea) As SparseRangeReader
-                Dim source = ResolveReference(area)
+            Private Function BindSparseRange(area As FormulaArea, Optional allowMissingCachedKeys As Boolean = False) As SparseRangeReader
+                Dim source = ResolveReference(area, allowOffline:=_run.ExternalScope IsNot Nothing)
+                If source Is Nothing Then
+                    Dim cache = GetOfflineLinkSheet(area)
+                    If Not cache.AllowsOmittedCells AndAlso Not allowMissingCachedKeys Then
+                        Throw New UnavailableExternalWorkbookException(area.WorkbookIndex.Value, "The external link has no usable worksheet cache for a sparse range.")
+                    End If
+                    Dim first = New ExcelCell(area.Sheet, area.FirstRow, area.FirstColumn, ExcelCell.ValueTypes.All)
+                    Dim last = ExcelCell.LocalCellAddress(area.LastRow, area.LastColumn)
+                    RecordExternalCacheUse(area.WorkbookIndex.Value, first.Address(True) & ":" & last,
+                                           OpenXmlExternalFormulaCacheSource.ExternalLinkRange)
+                    Return New SparseRangeReader(Me, Nothing, area, cache)
+                End If
                 Dim worksheet As WorksheetSnapshot = Nothing
                 If Not source._worksheets.TryGetValue(area.Sheet, worksheet) Then Throw New NotSupportedException("The referenced worksheet is unavailable.")
                 RecordPrecedent(New FormulaPrecedent(New FormulaLocation(source._owner, area.Sheet, area.FirstRow, area.FirstColumn), area.LastRow, area.LastColumn))
@@ -187,20 +232,43 @@ Namespace ExcelOps
                 Private ReadOnly _source As FormulaCalculation
                 Private ReadOnly _worksheet As WorksheetSnapshot
                 Private ReadOnly _area As FormulaArea
+                Private ReadOnly _externalCache As CachedExternalSheet
 
-                Friend Sub New(source As FormulaCalculation, worksheet As WorksheetSnapshot, area As FormulaArea)
+                Friend Sub New(source As FormulaCalculation, worksheet As WorksheetSnapshot, area As FormulaArea,
+                               Optional externalCache As CachedExternalSheet = Nothing)
                     _source = source
                     _worksheet = worksheet
                     _area = area
+                    _externalCache = externalCache
                 End Sub
 
+                Friend ReadOnly Property UsesExternalCache As Boolean
+                    Get
+                        Return _externalCache IsNot Nothing
+                    End Get
+                End Property
+
                 Friend Function Read(row As Integer, column As Integer) As Object
+                    If _externalCache IsNot Nothing Then
+                        Return _source.ReadOfflineLinkCell(_area, row + _area.FirstRow, column + _area.FirstColumn, traceUse:=False)
+                    End If
                     Return _source.ReadCell(_area.Sheet, row + _area.FirstRow, column + _area.FirstColumn, trackRead:=False)
                 End Function
 
-                Friend Sub AddStoredPositions(positions As HashSet(Of Long), columns As Integer)
+                Friend Sub AddStoredPositions(positions As HashSet(Of Long), columns As Integer,
+                                              Optional maximumPositions As Integer = Integer.MaxValue)
+                    If _externalCache IsNot Nothing Then
+                        For Each coordinate In _externalCache.Cells.Keys
+                            If coordinate.Row < _area.FirstRow OrElse coordinate.Row > _area.LastRow OrElse
+                                coordinate.Column < _area.FirstColumn OrElse coordinate.Column > _area.LastColumn Then Continue For
+                            positions.Add(CLng(coordinate.Row - _area.FirstRow) * columns + coordinate.Column - _area.FirstColumn)
+                            If positions.Count > maximumPositions Then Throw New NotSupportedException("The range exceeds the limit for populated array positions.")
+                        Next
+                        Return
+                    End If
                     For Each coordinate In _worksheet.AddressesInRange(_area)
                         positions.Add(CLng(coordinate.RowIndex - _area.FirstRow) * columns + coordinate.ColumnIndex - _area.FirstColumn)
+                        If positions.Count > maximumPositions Then Throw New NotSupportedException("The range exceeds the limit for populated array positions.")
                     Next
                 End Sub
             End Class
@@ -211,14 +279,17 @@ Namespace ExcelOps
                 If CLng(rows) * columns > MaxMaterializedReferenceCells Then
                     Throw New NotSupportedException("The range contains more cells than this function can materialize.")
                 End If
-                Dim source = ResolveReference(area)
-                If Not source._worksheets.ContainsKey(area.Sheet) Then Throw New NotSupportedException("The referenced worksheet is unavailable.")
-                RecordPrecedent(New FormulaPrecedent(New FormulaLocation(source._owner, area.Sheet, area.FirstRow, area.FirstColumn), area.LastRow, area.LastColumn))
+                Dim source = ResolveReference(area, allowOffline:=True)
+                If source IsNot Nothing Then
+                    If Not source._worksheets.ContainsKey(area.Sheet) Then Throw New NotSupportedException("The referenced worksheet is unavailable.")
+                    RecordPrecedent(New FormulaPrecedent(New FormulaLocation(source._owner, area.Sheet, area.FirstRow, area.FirstColumn), area.LastRow, area.LastColumn))
+                End If
                 Dim values(rows * columns - 1) As Object
                 Dim index = 0
                 For row = area.FirstRow To area.LastRow
                     For column = area.FirstColumn To area.LastColumn
-                        values(index) = source.ReadCell(area.Sheet, row, column, trackRead:=False)
+                        values(index) = If(source Is Nothing, ReadOfflineLinkCell(area, row, column),
+                                           source.ReadCell(area.Sheet, row, column, trackRead:=False))
                         index += 1
                     Next
                 Next
@@ -261,9 +332,14 @@ Namespace ExcelOps
                     If errorCode IsNot Nothing Then Return ErrorCriterion(errorCode, negate:=operation = "<>")
                 End If
                 Dim number As Double
-                If Double.TryParse(text, NumberStyles.Float, ConversionCulture, number) AndAlso Not Double.IsInfinity(number) AndAlso Not Double.IsNaN(number) Then
-                    Return NumericCriterion(operation, number)
+                Dim numberText = text.Trim()
+                Dim percent = numberText.EndsWith("%", StringComparison.Ordinal)
+                If percent Then numberText = numberText.Substring(0, numberText.Length - 1)
+                If Double.TryParse(numberText, NumberStyles.Float, ConversionCulture, number) AndAlso Not Double.IsInfinity(number) AndAlso Not Double.IsNaN(number) Then
+                    Return NumericCriterion(operation, If(percent, number / 100.0, number))
                 End If
+                Dim dateSerial = ReadDateTimeText(text.Trim())
+                If dateSerial.HasValue Then Return NumericCriterion(operation, dateSerial.Value)
                 If text.Length = 0 Then
                     If operation = "=" Then Return Function(actual) actual Is Nothing OrElse (TypeOf actual Is String AndAlso DirectCast(actual, String).Length = 0)
                     If operation = "<>" Then Return Function(actual) actual IsNot Nothing
@@ -309,8 +385,11 @@ Namespace ExcelOps
                            If TypeOf actual Is Double Then Return EvaluateComparison(operation, actual, number)
                            If operation = "<>" Then Return True
                            If operation <> "=" OrElse Not TypeOf actual Is String Then Return False
+                           Dim text = DirectCast(actual, String)
                            Dim parsed As Double
-                           Return Double.TryParse(DirectCast(actual, String), NumberStyles.Float, ConversionCulture, parsed) AndAlso parsed = number
+                           If Double.TryParse(text, NumberStyles.Float, ConversionCulture, parsed) Then Return parsed = number
+                           Dim dateSerial = ReadDateTimeText(text.Trim())
+                           Return dateSerial.HasValue AndAlso dateSerial.Value = number
                        End Function
             End Function
 

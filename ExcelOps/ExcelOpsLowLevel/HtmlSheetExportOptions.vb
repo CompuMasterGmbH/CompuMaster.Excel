@@ -15,6 +15,34 @@ Namespace ExcelOps
     ''' </remarks>
     Public Class HtmlSheetExportOptions
 
+        Private _emptySheetOffsets As List(Of Integer)
+
+        Friend Sub AppendEmptySheetHtml(output As StringBuilder)
+            If _emptySheetOffsets Is Nothing Then
+                output.AppendLine(EffectiveHtmlForEmptySheet())
+            Else
+                _emptySheetOffsets.Add(output.Length)
+            End If
+        End Sub
+
+        Friend Function CaptureSheetContent(render As Action(Of HtmlSheetExportOptions, StringBuilder)) As Action(Of StringBuilder)
+            Dim captureOptions = DirectCast(MemberwiseClone(), HtmlSheetExportOptions)
+            Dim emptySheetOffsets As New List(Of Integer)
+            captureOptions._emptySheetOffsets = emptySheetOffsets
+            Dim content As New StringBuilder
+            render(captureOptions, content)
+            Dim markup = content.ToString()
+            Return Sub(output)
+                       Dim copied = 0
+                       For Each offset In emptySheetOffsets
+                           output.Append(markup, copied, offset - copied)
+                           output.AppendLine(EffectiveHtmlForEmptySheet())
+                           copied = offset
+                       Next
+                       output.Append(markup, copied, markup.Length - copied)
+                   End Sub
+        End Function
+
         ''' <summary>
         ''' Creates a new HTML worksheet export options instance.
         ''' </summary>

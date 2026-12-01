@@ -273,6 +273,58 @@ Partial Public Class OpenXmlExcelOpsTest
     End Sub
 
 
+    <TestCase(False)>
+    <TestCase(True)>
+    Public Sub WorksheetTransfer_OpenXmlCopiesContentWithOnlyTheRequiredExternalLinks(includeExternalFormula As Boolean)
+        Dim sourcePath = Path.Combine(_directory, "copy-link-source.xlsx")
+        Dim targetPath = Path.Combine(_directory, "copy-link-target.xlsx")
+        Dim output = Path.Combine(_directory, "copy-link-result.xlsx")
+        Dim sourceLink = Path.Combine(_directory, "linked-input.xlsx")
+        Dim targetLink = Path.Combine(_directory, "linked-unrelated.xlsx")
+        Const externalFormula As String = "'[1]Input'!A1+[1]Input!A1-31"
+        Const localFormula As String = "2+3+N(""[1]Input!A1"")"
+        CreateStructuralWorkbook(sourcePath, {FormulaCell("A1", externalFormula)},
+            {FormulaCell("A1", If(includeExternalFormula, externalFormula, localFormula))})
+        CreateStructuralWorkbook(targetPath, {ValueCell("A1", 6)}, {ValueCell("A1", 9)})
+        Using doc = SpreadsheetDocument.Open(sourcePath, True)
+            Dim book = doc.WorkbookPart
+            book.Workbook.ExternalReferences = New ExternalReferences()
+            AddMoveTestLink(book, sourceLink, "Input")
+            Dim external = book.ExternalWorkbookParts.Single().ExternalLink.GetFirstChild(Of ExternalBook)()
+            external.Append(New SheetDataSet(New ExternalSheetData(New ExternalRow(
+                ExternalCacheCell("A1", CellValues.Number, "32")) With {.RowIndex = 1UI}) With {.SheetId = 0UI}))
+        End Using
+        Using doc = SpreadsheetDocument.Open(targetPath, True)
+            Dim book = doc.WorkbookPart
+            book.Workbook.ExternalReferences = New ExternalReferences()
+            AddMoveTestLink(book, targetLink, "Input")
+        End Using
+
+        Dim options As New ExcelDataOperationsOptions(WriteProtectionMode.ReadOnly) With {
+            .DisableCalculationEngine = False, .DisableInitialCalculation = True
+        }
+        Using source As New OpenXmlExcelDataOperations(sourcePath, OpenMode.OpenExistingFile, options),
+              target As New OpenXmlExcelDataOperations(targetPath, OpenMode.OpenExistingFile, options)
+            source.CopySheetContent("Check", target, "Check", CopySheetOption.TargetSheetMustExist)
+            If includeExternalFormula Then
+                Assert.That(target.LookupCellFormula("Check", 0, 0), Does.Contain("[2]Input"))
+            Else
+                Assert.That(target.LookupCellFormula("Check", 0, 0), [Is].EqualTo(localFormula))
+            End If
+            target.RecalculateAll(OpenXmlExternalReferenceMode.UseCachedLinkValues)
+            Dim value = target.LookupCellValue(Of Double)("Check", 0, 0, FormulaCalculationMode.UseCachedValueOnly)
+            Assert.That(value, [Is].EqualTo(If(includeExternalFormula, 33.0, 5.0)))
+            target.SaveCopyAs(output, recalculateWorkbook:=False, SaveOptionsForDisabledCalculationEngines.NoReset)
+        End Using
+        Using doc = SpreadsheetDocument.Open(output, False)
+            Dim book = doc.WorkbookPart
+            Dim paths = book.Workbook.ExternalReferences.Elements(Of ExternalReference)().
+                Select(Function(reference) DirectCast(book.GetPartById(reference.Id.Value), ExternalWorkbookPart).ExternalRelationships.Single().Uri.LocalPath).
+                ToArray()
+            Assert.That(paths, [Is].EqualTo(If(includeExternalFormula, {targetLink, sourceLink}, {targetLink})))
+        End Using
+    End Sub
+
     <Test>
     Public Sub WorksheetTransfer_OpenXmlPreservesThemeColorsAndWorksheetRelatedParts()
         Dim sourcePath = Path.Combine(_directory, "source-theme.xlsx")

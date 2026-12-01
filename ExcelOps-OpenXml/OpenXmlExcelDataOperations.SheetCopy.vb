@@ -11,16 +11,26 @@ Namespace ExcelOps
     Partial Public Class OpenXmlExcelDataOperations
 
         ''' <inheritdoc/>
-        Protected Overrides Function TransferSheetsCore(sheetNames As IReadOnlyList(Of String), targetWorkbook As ExcelDataOperationsBase,
-                                                        targetSheetIndex As Integer, move As Boolean,
-                                                        formulaMode As CopyWorksheetFormulaMode) As IReadOnlyList(Of String)
+        Protected Overrides Function ExecuteSheetTransferOperation(Of T)(targetWorkbook As ExcelDataOperationsBase,
+                                                                          move As Boolean, operation As Func(Of T)) As T
             Dim destination = TryCast(targetWorkbook, OpenXmlExcelDataOperations)
             If destination Is Nothing Then Throw UnsupportedOperation("Transferring sheets between different engines")
             SyncLock WorkbookSessionLock
-                Dim books = If(move AndAlso WorkbookSession IsNot Nothing AndAlso WorkbookSession Is destination.WorkbookSession,
-                               WorkbookSession.Snapshot(), {Me, destination})
-                Return WithLockedWorkbooks(books, Function() TransferSheetsCore(sheetNames, destination, targetSheetIndex, move, formulaMode, books))
+                Return WithLockedWorkbooks(WorkbooksForTransfer(destination, move), operation)
             End SyncLock
+        End Function
+
+        Private Function WorkbooksForTransfer(destination As OpenXmlExcelDataOperations, move As Boolean) As OpenXmlExcelDataOperations()
+            Return If(move AndAlso WorkbookSession IsNot Nothing AndAlso WorkbookSession Is destination.WorkbookSession,
+                      WorkbookSession.Snapshot(), {Me, destination})
+        End Function
+
+        ''' <inheritdoc/>
+        Protected Overrides Function TransferSheetsCore(sheetNames As IReadOnlyList(Of String), targetWorkbook As ExcelDataOperationsBase,
+                                                        targetSheetIndex As Integer, move As Boolean,
+                                                        formulaMode As CopyWorksheetFormulaMode) As IReadOnlyList(Of String)
+            Dim destination = DirectCast(targetWorkbook, OpenXmlExcelDataOperations)
+            Return TransferSheetsCore(sheetNames, destination, targetSheetIndex, move, formulaMode, WorkbooksForTransfer(destination, move))
         End Function
 
         Private Overloads Function TransferSheetsCore(sheetNames As IReadOnlyList(Of String), destination As OpenXmlExcelDataOperations,
@@ -215,12 +225,13 @@ Namespace ExcelOps
 
         Private Function PrepareWorksheetCopy(part As WorksheetPart, name As String, formulaMode As CopyWorksheetFormulaMode,
                                               resolveQualifier As Func(Of String, String, String), move As Boolean,
-                                              observeName As Action(Of String, String)) As Worksheet
-            ValidateCopySourceWorksheet(part)
+                                              observeName As Action(Of String, String),
+                                              Optional contentLinks As SheetTransferLinks = Nothing) As Worksheet
+            ValidateCopySourceWorksheet(part, copyConditionalFormatting:=contentLinks IsNot Nothing)
             Dim worksheet = DirectCast(part.Worksheet.CloneNode(True), Worksheet)
             Dim data = worksheet.GetFirstChild(Of SheetData)()
             If data.Descendants(Of CellFormula)().Any() Then
-                ValidateCopiedFormulaContext(move)
+                If contentLinks Is Nothing Then ValidateCopiedFormulaContext(move)
                 If formulaMode = CopyWorksheetFormulaMode.ExcelCompatible Then
                     Dim expanded = ExpandSharedFormulas(data, name, Nothing)
                     If expanded IsNot data Then
@@ -231,8 +242,17 @@ Namespace ExcelOps
                         formula.Text = RewriteFormula(formula.Text, name, name, Nothing, Nothing, False,
                                                       rewriteSheetQualifier:=resolveQualifier, observeName:=observeName)
                     Next
+                ElseIf contentLinks IsNot Nothing Then
+                    For Each formula In data.Descendants(Of CellFormula)()
+                        formula.Text = RemapCopiedContentLinks(formula.Text, contentLinks)
+                    Next
                 End If
                 ClearFormulaResults(data)
+            End If
+            If contentLinks IsNot Nothing Then
+                For Each formula In WorksheetConditionalFormulas(worksheet)
+                    formula.Text = RemapCopiedContentLinks(formula.Text, contentLinks)
+                Next
             End If
             ConvertCopiedSharedStrings(data)
             For Each view In worksheet.Descendants(Of SheetView)()
@@ -369,14 +389,15 @@ Namespace ExcelOps
             End If
         End Sub
 
-        Private Sub ValidateCopySourceWorksheet(part As WorksheetPart)
+        Private Sub ValidateCopySourceWorksheet(part As WorksheetPart, Optional copyConditionalFormatting As Boolean = False)
             If part.Parts.Any(Function(item) Not (TypeOf item.OpenXmlPart Is DrawingsPart OrElse
                 TypeOf item.OpenXmlPart Is SpreadsheetPrinterSettingsPart OrElse IsSupportedLegacyWorksheetPart(part, item))) OrElse
                part.ExternalRelationships.Any() OrElse part.HyperlinkRelationships.Any() OrElse
-               part.Worksheet.ChildElements.Any(Function(item) Not StandardWorksheetElements.Contains(item.LocalName)) Then
+               part.Worksheet.ChildElements.Any(Function(item) Not StandardWorksheetElements.Contains(item.LocalName) AndAlso
+                   Not (copyConditionalFormatting AndAlso IsConditionalFormattingContainer(item))) Then
                 Throw UnsupportedOperation("Copying a worksheet with related parts or unsupported worksheet elements")
             End If
-            ValidateWorksheetStructure(part, Nothing)
+            ValidateWorksheetStructure(part, Nothing, replaceConditionalFormatting:=copyConditionalFormatting)
             If GetSheetData(part).Descendants(Of CellFormula)().Any(Function(formula)
                 Dim kind = If(formula.FormulaType?.Value, CellFormulaValues.Normal)
                 Return kind <> CellFormulaValues.Normal AndAlso kind <> CellFormulaValues.Shared
@@ -413,12 +434,19 @@ Namespace ExcelOps
             Return candidate
         End Function
 
-        Private Shared Function AddTransferLink(target As WorkbookPart, source As Uri, sheets As IEnumerable(Of String)) As ExternalBook
+        Private Shared Function AddTransferLink(target As WorkbookPart, source As Uri, sheets As IEnumerable(Of String),
+                                                Optional template As ExternalBook = Nothing) As ExternalBook
             Dim part = target.AddNewPart(Of ExternalWorkbookPart)()
             Dim relationship = part.AddExternalRelationship(
                 "http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLinkPath", source)
-            Dim sheetNames As New SheetNames(sheets.Select(Function(name) New SheetName With {.Val = name}))
-            Dim book As New ExternalBook(sheetNames) With {.Id = relationship.Id}
+            Dim book = If(template Is Nothing, New ExternalBook(), DirectCast(template.CloneNode(True), ExternalBook))
+            book.Id = relationship.Id
+            If book.SheetNames Is Nothing Then book.SheetNames = New SheetNames()
+            Dim known As New HashSet(Of String)(book.SheetNames.Elements(Of SheetName)().Select(Function(sheet) sheet.Val.Value),
+                                                StringComparer.OrdinalIgnoreCase)
+            For Each name In sheets
+                If known.Add(name) Then book.SheetNames.Append(New SheetName With {.Val = name})
+            Next
             part.ExternalLink = New ExternalLink(book)
             part.ExternalLink.Save()
             If target.Workbook.ExternalReferences Is Nothing Then target.Workbook.ExternalReferences = New ExternalReferences()
@@ -426,9 +454,8 @@ Namespace ExcelOps
             Return book
         End Function
 
-        Private Sub InstallTransferSnapshot(snapshot As MemoryStream, document As SpreadsheetDocument)
-            _document.Dispose()
-            _source.Dispose()
+        Private Function InstallTransferSnapshot(snapshot As MemoryStream, document As SpreadsheetDocument) As (Source As MemoryStream, Document As SpreadsheetDocument)
+            Dim retired = (_source, _document)
             _source = snapshot
             _document = document
             _changedSheets.Clear()
@@ -443,7 +470,8 @@ Namespace ExcelOps
             _editedStyles = Nothing
             _calculationChainInvalid = False
             RecalculationRequired = True
-        End Sub
+            Return retired
+        End Function
 
     End Class
 

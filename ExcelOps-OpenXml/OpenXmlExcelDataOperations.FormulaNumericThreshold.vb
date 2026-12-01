@@ -49,7 +49,7 @@
             Private Function ThresholdInput(value As Object) As FormulaMatrix
                 Dim area = TryCast(value, FormulaArea)
                 If area Is Nothing Then Return AsMatrix(value)
-                Dim cellValue = ResolveReference(area).ReadCell(area.Sheet, area.FirstRow, area.FirstColumn)
+                Dim cellValue = ReadReferencedFormulaCell(area)
                 Return New FormulaMatrix(1, 1, {cellValue})
             End Function
 
