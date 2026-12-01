@@ -2403,8 +2403,8 @@ Namespace ExcelOpsTests.Engines
                     Dim actualHash = BitConverter.ToString(algorithm.ComputeHash(input)).Replace("-", "")
                     ClassicAssert.That(actualHash, [Is].EqualTo(references(0)("WorkbookSha256")), "The dynamic export header must not modify the XLSX template.")
                 End Using
-            Catch ex As NotImplementedException
-                ClassicAssert.Ignore("HTML export is not implemented for " & ExpectedEngineName)
+            Catch ex As NotSupportedException When ex.Message.EndsWith(" does not support ExcelOps HTML export.", StringComparison.Ordinal)
+                ClassicAssert.Ignore(ex.Message)
             Finally
                 If workbook IsNot Nothing Then workbook.Close()
                 If sourceStream IsNot Nothing Then sourceStream.Dispose()
