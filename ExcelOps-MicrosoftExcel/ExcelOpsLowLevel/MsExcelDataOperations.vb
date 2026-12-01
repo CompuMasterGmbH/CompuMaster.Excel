@@ -1748,8 +1748,15 @@ Namespace Global.CompuMaster.Excel.ExcelOps
         End Function
 
         ''' <inheritdoc/>
+        Protected Overrides ReadOnly Property SupportsHtmlExport As Boolean
+            Get
+                Return False
+            End Get
+        End Property
+
+        ''' <inheritdoc/>
         Protected Overrides Sub ExportSheetToHtmlInternal(worksheetName As String, sb As StringBuilder, options As HtmlSheetExportOptions)
-            Throw New NotImplementedException
+            Throw New NotSupportedException(EngineName & " does not support ExcelOps HTML export.")
         End Sub
 
     End Class
