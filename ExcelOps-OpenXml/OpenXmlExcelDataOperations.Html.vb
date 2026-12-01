@@ -197,7 +197,7 @@ Namespace ExcelOps
             If part Is Nothing Then Return ReadThemeColorPalette(Nothing)
             Dim xml As New XmlDocument With {.XmlResolver = Nothing}
             Using input = part.GetStream(IO.FileMode.Open, IO.FileAccess.Read),
-                  reader = XmlReader.Create(input, New XmlReaderSettings With {.DtdProcessing = DtdProcessing.Prohibit, .XmlResolver = Nothing})
+                  reader = XmlReader.Create(input, PackageXmlReaderSettings())
                 xml.Load(reader)
             End Using
             Return ReadThemeColorPalette(xml)

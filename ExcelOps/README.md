@@ -36,7 +36,7 @@ In following a simplified comparison without any warranties. Subjects might chan
 | Epplus 4 | + Speed | - no export of chart images<br/>- some (seldom-used) calculation functions not implemented<br/>- calculation issue when re-opening in MS Excel <sup>2)</sup>, but workaround AVAILABLE (in this project's fork)<br/>- limited VBA/macro support | * LGPL<br/>* "free license"<br/>* no manufacturer support (end of life) | www.github.com/JanKallman/EPPlus |
 | Spire.Xls | + Speed<br/>+ Charts export (windows platform only) | - calculation issue when re-opening in MS Excel <sup>2)</sup><br/>- limited VBA/macro support | * commercial licensing available | www.e-iceblue.com |
 | FreeSpire.Xls | + Speed<br/>+ Charts export (windows platform only) | - Limitations by manufacturer due to free edition<br/>- calculation issue when re-opening in MS Excel <sup>2)</sup><br/>- limited VBA/macro support | * "free license"<br/>* no official support by manufacturer | www.e-iceblue.com |
-| Open XML SDK | + Headless XLSX editing on Windows and Linux<br/>+ Preserves embedded images and untouched package parts<br/>+ Structural edits with reference updates | - Limited, opt-in formula evaluation<br/>- Unencrypted XLSX only | MIT license | [Open XML SDK](https://github.com/dotnet/Open-XML-SDK) |
+| Open XML SDK | + Headless XLSX editing on Windows and Linux<br/>+ Preserves embedded images and untouched package parts<br/>+ Structural edits with reference updates | - Limited, opt-in formula evaluation<br/>- Password encryption limited to Office Agile AES-CBC | MIT license | [Open XML SDK](https://github.com/dotnet/Open-XML-SDK) |
 
 PLEASE NOTE:
 

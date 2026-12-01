@@ -19,7 +19,9 @@ workbook.RequestRecalculationOnOpen();
 workbook.SaveCopyAs("filled.xlsx", SaveOptionsForDisabledCalculationEngines.NoReset);
 ```
 
-- Open an unencrypted XLSX, XLSM, XLTX or XLTM file from a path, byte array or stream, or create a file with one worksheet. The engine snapshots the input. The caller owns any supplied stream.
+- Open XLSX, XLSM, XLTX, XLTM or XLAM files from a path, byte array or stream, or create a file with one worksheet. The engine snapshots the input. The caller owns any supplied stream.
+- Open Strict XLSX and import Flat OPC or Excel XML Spreadsheet (Excel 2002/2003) into an editable Open XML workbook. See the [format and conversion guide](https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/ExcelOps-OpenXml/COMPATIBILITY.md#earlier-excel-xml-formats).
+- Open and save password-encrypted files using Office Agile or Standard Encryption. RSA certificate encryption and application-supplied Office extensible providers are supported. Historical Agile ciphers use the MIT-licensed Bouncy Castle cryptography library. Use the [file encryption guide](https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/ExcelOps-OpenXml/COMPATIBILITY.md#password-encrypted-workbooks) for password changes, protected copies and plaintext exports.
 - Read and write strings, booleans, finite numbers and blanks with zero-based cell coordinates. Numeric reads return the stored number and do not interpret number formats as dates or currency. Writing a value replaces the cell's formula or old value and retains its formatting. Ordinary formulas can also be stored for later calculation.
 - `LookupLastCell`, `LookupLastRowIndex` and `LookupLastColumnIndex` read the live used range, including formatting and merged areas. Clearing the last unformatted contents or deleting the last used cells can shrink the range immediately. During `RecalculateAll` or `RecalculateSheet`, repeated lookups reuse that worksheet's bounds until the run ends.
 - Select a visible worksheet by name or zero-based worksheet index with `SelectSheet`. Saving a copy retains the selected tab and the existing worksheet view settings.
@@ -36,6 +38,10 @@ workbook.SaveCopyAs("filled.xlsx", SaveOptionsForDisabledCalculationEngines.NoRe
 - The cell value API exposes date-formatted numeric values as `DateTime` for object and date lookups. Numeric requests continue to read the underlying serial. Nonempty text consisting only of spaces returns the Microsoft Excel defaults. Empty string results remain distinguishable from missing formula results.
 - Saved worksheet changes include the default SpreadsheetML namespace for compatibility with EPPlus 4 editing.
 - Direct writes can update shared-formula cells and single-cell legacy arrays. Clear an entire multi-cell legacy array or data-table output range before replacing its contents.
+
+## Opening workbooks from external sources
+
+Open XML checks a private snapshot of the supplied file, byte array or stream before the SDK opens it. The limits cover compressed input, ZIP entries, per-entry and total expansion, compression ratio, and large XML parts. See the [default limits and configuration example](https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/ExcelOps-OpenXml/COMPATIBILITY.md#workbook-load-limits).
 
 ## Formula calculation
 

@@ -37,6 +37,132 @@ Treat all EPPlus 4 variants as non-thread-safe. Applications using those engines
 synchronize access to the underlying workbook, including when calling shared methods
 on `ExcelDataOperationsBase`.
 
+## Workbook load limits
+
+The Open XML engine checks the compressed input and ZIP expansion before opening a workbook. It reads each entry through a fixed-size buffer to confirm its uncompressed size, and applies character limits to the SDK and the engine's package XML readers. File paths, byte arrays and streams use the same limits. [Open XML SDK OpenSettings](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.packaging.opensettings) / [EPPlus4 load-limit design](https://github.com/CompuMasterGmbH/CompuMaster.Excel/pull/22)
+
+| Limit | Default |
+| --- | ---: |
+| Compressed or encrypted input | 128 MiB |
+| ZIP entries | 20,000 |
+| Uncompressed size per entry | 512 MiB |
+| Total uncompressed size | 1 GiB |
+| Uncompressed size per `.xml`, `.rels` or `.vml` entry | 128 MiB |
+| Decoded characters per XML part in the SDK and engine XML readers | 134,217,728 |
+| Uncompressed to compressed size ratio per entry | 200:1 |
+| Office encryption metadata | 1 MiB |
+| Office password hash iterations during opening | 1,000,000 |
+
+When a package exceeds a limit during opening, the engine raises `FileCorruptedOrInvalidFileFormatException`. For a limit enforced before parsing, the inner `InvalidDataException` identifies the limit that was exceeded. An XML reader can raise an `XmlException` when reading a part on demand. Set a limit explicitly for a trusted workbook that needs it.
+
+```csharp
+using CompuMaster.Excel.ExcelOps;
+using static CompuMaster.Excel.ExcelOps.ExcelDataOperationsBase;
+
+var options = new ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly)
+{
+    OpenXmlPackageLoadLimits = new OpenXmlPackageLoadLimits(maxInputBytes: 192L * 1024 * 1024)
+};
+using var workbook = new OpenXmlExcelDataOperations("trusted-report.xlsx", OpenMode.OpenExistingFile, options);
+```
+
+The limits bound package reading. For processing files supplied by unknown parties, also set application-level time and memory limits, and keep formula recalculation disabled unless the workflow requires it.
+
+## Earlier Excel XML formats
+
+| Input | Open XML engine behavior |
+| --- | --- |
+| Transitional XLSX, XLSM, XLTX, XLTM and XLAM | Opens and saves the corresponding package type. Add-in packages retain supported parts. |
+| Strict XLSX | Opens and reads the Strict workbook through the SDK. Saving an edited workbook can convert parts to Transitional. The engine does not offer a Strict output mode. |
+| Flat OPC XML (Excel workbook package) | Imports the serialized package for editing. Use the proper package extension such as `.xlsx` or `.xlsm` when saving a copy. |
+| Excel XML Spreadsheet (Excel 2002/2003) | Imports editable cells, cached formula results, standard R1C1 references, sheet and print layout, and supported styles and cell rules. Save the converted workbook as `.xlsx`. |
+
+The Excel 2002/2003 importer carries over cell, row and column styles, named styles and their inheritance, fonts, fills, borders, alignments, and supported number formats. It imports rich text, note text and authors, hyperlinks and tips, cell validation, and common conditional styles. It also preserves row heights, column widths, hidden rows and columns, selected and hidden sheets, zoom, gridlines, frozen panes, defined names, margins, page orientation, manual page breaks, print ranges, repeating titles and header/footer text.
+
+Paragraph and shape layout outside that mapping can differ. Column widths use a seven-pixel digit width for the Normal font. The original stored RGB colors are retained even where Excel applies its legacy palette when reading XML. Legacy notes are recreated as Excel notes using default dimensions and a position derived from the cell. If the XML has localized German header/footer codes, set `OpenXmlLegacyHeaderFooterCulture` to a German culture. Invariant/English codes are the default, and other localized token sets require prior conversion. Array formulas, pivot tables, XML mappings, multiple or offset tables, and legacy rule formats outside the documented mapping remain conversion cases for Excel. Content the XML format itself dropped, such as embedded charts and pictures, requires the source workbook. [Features Excel retains in XML Spreadsheet 2003](https://support.microsoft.com/en-gb/excel/what-s-lost-when-i-save-my-workbook-as-an-xml-spreadsheet-2003-file)
+
+```csharp
+using CompuMaster.Excel.ExcelOps;
+using static CompuMaster.Excel.ExcelOps.ExcelDataOperationsBase;
+
+var options = new ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly)
+{
+    OpenXmlLegacyHeaderFooterCulture = System.Globalization.CultureInfo.GetCultureInfo("de-DE")
+};
+using var workbook = new OpenXmlExcelDataOperations("excel-2003.xml", OpenMode.OpenExistingFile, options);
+workbook.SaveCopyAs("migrated.xlsx", false, SaveOptionsForDisabledCalculationEngines.NoReset);
+```
+
+## Password-encrypted workbooks
+
+Open an Office Agile or Standard AES workbook by setting `ExcelDataOperationsOptions.PasswordForOpening` before opening it from a path, byte array or stream. A missing or incorrect password raises `FilePasswordProtectedMismatchException`. The opening password applies only to encrypted input. The engine verifies Agile integrity before opening the decrypted ZIP package. Standard verifies the password and the package structure and has no equivalent authenticated integrity tag. The load limits cover the encrypted input, password work and the decrypted package. [Microsoft Office encryption specification](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-offcrypto/2995dc93-0564-468c-891a-d950464479fb)
+
+`Save`, `SaveAs` and `SaveCopyAs` preserve encryption and the opening password by default. An existing Standard-encrypted workbook retains its Standard AES key size. New encrypted output defaults to Agile with AES-256, SHA-512 and 100,000 password hash iterations. The engine constructs the plaintext package in memory and writes only encrypted data to the temporary output file.
+
+```csharp
+using CompuMaster.Excel.ExcelOps;
+using static CompuMaster.Excel.ExcelOps.ExcelDataOperationsBase;
+
+var options = new ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
+{
+    PasswordForOpening = existingPassword
+};
+using var workbook = new OpenXmlExcelDataOperations("protected.xlsx", OpenMode.OpenExistingFile, options);
+workbook.WriteCellValue("Inputs", 0, 0, "Updated");
+workbook.Save(false, SaveOptionsForDisabledCalculationEngines.NoReset);
+workbook.SaveCopyAs("protected-copy.xlsx", false, SaveOptionsForDisabledCalculationEngines.NoReset,
+    fileEncryptionPassword: copyPassword);
+workbook.SaveCopyAs("plain-copy.xlsx", false, SaveOptionsForDisabledCalculationEngines.NoReset,
+    fileEncryptionPassword: null);
+```
+
+Use `SetFileEncryptionPassword` on a new or open workbook to set the password for subsequent saves. Call `RemoveFileEncryption` before saving to persist a plaintext version. The password argument on `SaveCopyAs` controls only the separate copy. Excel's **Encrypt with Password** command produces an opening password. Worksheet and workbook structure protection use separate APIs. [Excel file protection](https://support.microsoft.com/en-us/excel/protection-and-security-in-excel)
+
+Use the encryption method overload only when an older reader requires Standard Encryption. Standard uses AES in ECB mode with SHA-1 and 50,000 password hash iterations. The encryption method can be selected for the current workbook or for a single copy.
+
+```csharp
+workbook.SetFileEncryptionPassword(existingPassword, OpenXmlFileEncryptionMethod.StandardAes128);
+workbook.SaveCopyAs("office-2007-copy.xlsx", false, SaveOptionsForDisabledCalculationEngines.NoReset,
+    copyPassword, OpenXmlFileEncryptionMethod.StandardAes128);
+```
+
+### Historical Agile algorithms
+
+Existing Agile packages can use AES, RC2, DES, DESX, 3DES or 3DES_112 with CBC or 8-bit CFB, within the supported key sizes. The reader supports SHA-1, SHA-2, MD2, MD4, MD5, RIPEMD-128, RIPEMD-160 and Whirlpool as applicable. Newly saved Agile workbooks use AES-256-CBC and SHA-512. Use this reader to migrate files that rely on older algorithms. Vendor-defined Agile algorithms require their original implementation. [MS-OFFCRYPTO specification](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-offcrypto/2995dc93-0564-468c-891a-d950464479fb)
+
+### RSA certificate encryption
+
+Supply a matching X.509 certificate with an RSA private key to open a protected workbook. Set a public recipient certificate to encrypt subsequent saves. The engine stores only the public portion for writing and uses RSA PKCS#1 key wrapping for the Agile package key. Ordinary saves retain the recipient for a single-recipient input. For a file with multiple recipients, explicitly choose new output protection before saving so the recipient set cannot change silently.
+
+```csharp
+using CompuMaster.Excel.ExcelOps;
+using static CompuMaster.Excel.ExcelOps.ExcelDataOperationsBase;
+
+var options = new ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly)
+{
+    OpenXmlCertificateForOpening = certificateWithPrivateKey
+};
+using var workbook = new OpenXmlExcelDataOperations("certificate.xlsx", OpenMode.OpenExistingFile, options);
+workbook.SetFileEncryptionCertificate(recipientPublicCertificate);
+workbook.SaveCopyAs("new-recipient.xlsx", false, SaveOptionsForDisabledCalculationEngines.NoReset);
+```
+
+### Office extensible encryption providers
+
+Implement `IOpenXmlExtensibleEncryptionProvider` around a trusted vendor implementation. The engine matches its configured GUID to the Office compound container and verifies the declared provider identifier. The adapter authenticates and decrypts the container, or encrypts a package and writes a complete Office extensible encryption container. The engine applies its package limits to the decrypted ZIP and checks the provider's output before replacing a destination file. Provider URLs in input serve as metadata. [Microsoft extensible encryption header](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-offcrypto/a922e41e-63f2-4701-8521-7f5d221a7ce0)
+
+```csharp
+var options = new ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly)
+{
+    OpenXmlExtensibleEncryptionProvider = trustedProvider
+};
+using var workbook = new OpenXmlExcelDataOperations("provider.xlsx", OpenMode.OpenExistingFile, options);
+workbook.SaveCopyAs("provider-copy.xlsx", false, SaveOptionsForDisabledCalculationEngines.NoReset);
+// To migrate to a different provider, call workbook.SetFileEncryptionProvider(otherTrustedProvider).
+```
+
+Information Rights Management and sensitivity-label encryption require the corresponding Microsoft service and credentials. Binary `.xls` password protection uses separate XOR and RC4 procedures. [Microsoft file encryption overview](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-offcrypto/806f2b53-1915-4fd5-9e28-385ad2ab5513)
+
 ## Formula syntax and calculation
 
 - **Missing and existing results.** Suppose `A1` contains `B1+1`, its saved result is 11, and the application writes 20 to `B1`. In manual mode, `CalculateIfMissing` still reads 11. Use `RecalculateCell("Sheet1", 0, 0)` before reading `A1` to get 21. To calculate after value edits, enable the evaluator and set `CalculateOnCellEdit = True` when opening the workbook in automatic mode.

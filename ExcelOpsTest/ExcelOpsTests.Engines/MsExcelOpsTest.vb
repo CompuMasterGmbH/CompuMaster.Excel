@@ -114,6 +114,40 @@ Namespace ExcelOpsTests.Engines
         End Sub
 
         <Test>
+        Public Sub PasswordEncryptionRoundTripsBetweenExcelAndOpenXml()
+            Dim directory = IO.Path.Combine(IO.Path.GetTempPath(), "ExcelOps-Encryption-" & Guid.NewGuid().ToString("N"))
+            IO.Directory.CreateDirectory(directory)
+            Dim source = IO.Path.Combine(directory, "Excel.xlsx")
+            Dim edited = IO.Path.Combine(directory, "OpenXml.xlsx")
+            Const noReset = ExcelDataOperationsBase.SaveOptionsForDisabledCalculationEngines.NoReset
+            Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite) With {
+                .PasswordForOpening = "test-in-68",
+                .DisableInitialCalculation = True
+            }
+            Dim excel As MsExcelDataOperations = Nothing
+            Try
+                excel = CreateInstance(Nothing, ExcelDataOperationsBase.OpenMode.CreateFile, options)
+                Dim sheetName = excel.WorkSheetNames().Single()
+                excel.WriteCellValue(sheetName, 0, 0, 42)
+                excel.SaveAs(source, noReset)
+                excel.Close()
+                Using workbook As New OpenXmlExcelDataOperations(source, ExcelDataOperationsBase.OpenMode.OpenExistingFile, options)
+                    Assert.That(workbook.FileEncryptionEnabled, [Is].True)
+                    Assert.That(workbook.LookupCellValue(Of Integer)(sheetName, 0, 0, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(42))
+                    workbook.WriteCellValue(sheetName, 0, 0, 57)
+                    workbook.SetFileEncryptionPassword("test-out-68")
+                    workbook.SaveAs(edited, noReset)
+                End Using
+                options.PasswordForOpening = "test-out-68"
+                excel = CreateInstance(edited, ExcelDataOperationsBase.OpenMode.OpenExistingFile, options)
+                Assert.That(excel.LookupCellValue(Of Integer)(sheetName, 0, 0, FormulaCalculationMode.EngineDefault), [Is].EqualTo(57))
+            Finally
+                If excel IsNot Nothing AndAlso Not excel.IsClosed Then excel.Close()
+                IO.Directory.Delete(directory, recursive:=True)
+            End Try
+        End Sub
+
+        <Test>
         Public Sub WorkbookReferences_ExcelReopensAndCalculatesOpenXmlOutput()
             Dim directory = IO.Path.Combine(IO.Path.GetTempPath(), "ExcelOps-WorkbookLinks-" & Guid.NewGuid().ToString("N"))
             IO.Directory.CreateDirectory(directory)
