@@ -81,7 +81,7 @@ Namespace ExcelOps
                     If TypeOf part Is WorksheetPart Then
                         Dim worksheet As PdfWorksheet = Nothing
                         If Not sheets.TryGetValue(name, worksheet) Then
-                            worksheet = New PdfWorksheet(Me, DirectCast(part, WorksheetPart), name, PlanWorksheetPrinting(name, settings.IgnorePrintAreas), settings)
+                            worksheet = New PdfWorksheet(Me, DirectCast(part, WorksheetPart), name, PlanWorksheetPrinting(name, settings.IgnorePrintAreas, AddressOf settings.Report), settings)
                             sheets.Add(name, worksheet)
                         End If
                         pages.AddRange(worksheet.Pages())

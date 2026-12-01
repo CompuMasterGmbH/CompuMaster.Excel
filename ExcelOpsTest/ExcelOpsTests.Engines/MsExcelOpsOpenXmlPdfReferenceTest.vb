@@ -30,6 +30,11 @@ Namespace ExcelOpsTests.Engines
                 workbook = CreateChartWorkbook()
                 Dim sheet = DirectCast(workbook.Workbook.Worksheets.Item(ChartDataSheet), NativeExcel.Worksheet)
                 TestContext.Progress.WriteLine($"Microsoft Excel {sheet.Application.Version}, build {sheet.Application.Build}.")
+                Dim normal = workbook.Workbook.Styles.Item("Normal")
+                normal.Font.Name = "Arial"
+                normal.Font.Size = 11
+                Dim culture = DirectCast(CultureInfo.GetCultureInfo("en-US").Clone(), CultureInfo)
+                culture.NumberFormat.NumberDecimalSeparator = CStr(sheet.Application.International(NativeExcel.XlApplicationInternational.xlDecimalSeparator))
                 Dim body = sheet.Range("A1:F36")
                 body.Font.Name = "Arial"
                 body.Font.Size = 11
@@ -72,6 +77,7 @@ Namespace ExcelOpsTests.Engines
                 Dim chartSheet = AddReferenceChartSheet(workbook.Workbook, sheet)
                 ConfigureReferenceChart(chartSheet, NativeExcel.XlChartType.xlColumnClustered)
                 chartSheet.ChartTitle.Text = "StandaloneChart"
+                UsePdfReferenceChartFonts(chartSheet)
 
                 Dim setup = sheet.PageSetup
                 setup.PaperSize = NativeExcel.XlPaperSize.xlPaperA4
@@ -97,7 +103,7 @@ Namespace ExcelOpsTests.Engines
                 Using openXml As New OpenXmlExcelDataOperations(source, ExcelDataOperationsBase.OpenMode.OpenExistingFile, options)
                     Using output = File.Create(openXmlPdf)
                         openXml.ExportSheetToPdfStream(ChartDataSheet, output, New ExcelPdfExportOptions With {
-                            .Culture = CultureInfo.GetCultureInfo("en-US"), .ReportDiagnostic = AddressOf messages.Add})
+                            .Culture = culture, .ReportDiagnostic = AddressOf messages.Add})
                     End Using
                     Using output As New MemoryStream()
                         openXml.ExportSheetToPdfStream(ChartViewSheet, output)
@@ -131,7 +137,7 @@ Namespace ExcelOpsTests.Engines
                         Dim text = ContentOrderTextExtractor.GetText(rendered)
                         Assert.That(text, Does.Not.Contain("HiddenMarker").And.Not.Contain(If(number = 1, "PageTwoMarker", "PageOneMarker")))
                         If number = 1 Then
-                            Assert.That(text, Does.Contain("FirstChart").And.Contain("12.5%"))
+                            Assert.That(text, Does.Contain("FirstChart").And.Contain("12" & culture.NumberFormat.NumberDecimalSeparator & "5%"))
                             Assert.That(rendered.GetImages().Any(), [Is].True)
                         End If
                     Next
@@ -148,6 +154,15 @@ Namespace ExcelOpsTests.Engines
             chartObject.Placement = NativeExcel.XlPlacement.xlMoveAndSize
             ConfigureReferenceChart(chartObject.Chart, type)
             chartObject.Chart.ChartTitle.Text = title
+            UsePdfReferenceChartFonts(chartObject.Chart)
+        End Sub
+
+        Private Shared Sub UsePdfReferenceChartFonts(chart As NativeExcel.Chart)
+            chart.ChartArea.Font.Name = "Arial"
+            chart.ChartTitle.Font.Name = "Arial"
+            If chart.HasLegend Then chart.Legend.Font.Name = "Arial"
+            DirectCast(chart.Axes(NativeExcel.XlAxisType.xlCategory), NativeExcel.Axis).TickLabels.Font.Name = "Arial"
+            DirectCast(chart.Axes(NativeExcel.XlAxisType.xlValue), NativeExcel.Axis).TickLabels.Font.Name = "Arial"
         End Sub
 
         Private Shared Sub WriteSyntheticPdfPicture(path As String)

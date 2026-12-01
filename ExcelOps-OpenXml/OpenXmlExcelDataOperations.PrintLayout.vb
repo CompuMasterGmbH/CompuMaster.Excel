@@ -43,13 +43,14 @@ Namespace ExcelOps
             End Function
         End Class
 
-        Friend Function PlanWorksheetPrinting(sheetName As String, Optional ignorePrintAreas As Boolean = False) As WorksheetPrintLayout
+        Friend Function PlanWorksheetPrinting(sheetName As String, Optional ignorePrintAreas As Boolean = False,
+                                             Optional reportDiagnostic As Action(Of String) = Nothing) As WorksheetPrintLayout
             SyncLock WorkbookSaveLock
                 Dim worksheet = GetWorksheetPart(sheetName)
                 Dim sheet = worksheet.Worksheet
                 Dim sheetIndex = WorkbookSheets().FindIndex(Function(entry) String.Equals(entry.Name?.Value, sheetName, StringComparison.OrdinalIgnoreCase))
                 Dim areaName = If(ignorePrintAreas, Nothing, LookupPrintName(sheetIndex, "_xlnm.Print_Area"))
-                Dim digitWidth = ReadPrintDigitWidth()
+                Dim digitWidth = ReadPrintDigitWidth(sheetName, reportDiagnostic)
                 Dim areas As ExcelRange()
                 If String.IsNullOrWhiteSpace(areaName) Then
                     Dim last = ReadPrintLastCell(sheetName, worksheet, digitWidth)
@@ -203,7 +204,7 @@ Namespace ExcelOps
             Return sizes
         End Function
 
-        Private Function ReadPrintDigitWidth() As Integer
+        Private Function ReadPrintDigitWidth(sheetName As String, reportDiagnostic As Action(Of String)) As Integer
             Dim styles = CurrentStyles
             Dim normal = styles?.CellStyles?.Elements(Of CellStyle)().FirstOrDefault(Function(style) If(style.BuiltinId?.Value, UInteger.MaxValue) = 0UI)
             Dim normalFormat = styles?.CellStyleFormats?.Elements(Of CellFormat)().ElementAtOrDefault(CInt(If(normal?.FormatId?.Value, 0UI)))
@@ -211,7 +212,10 @@ Namespace ExcelOps
             Dim family = font?.FontName?.Val?.Value
             If String.IsNullOrEmpty(family) Then Return 7
             Using face = SKFontManager.Default.MatchFamily(family, SKFontStyle.Normal)
-                If face Is Nothing OrElse Not String.Equals(face.FamilyName, family, StringComparison.OrdinalIgnoreCase) Then Return 7
+                If face Is Nothing OrElse Not String.Equals(face.FamilyName, family, StringComparison.OrdinalIgnoreCase) Then
+                    reportDiagnostic?.Invoke($"Sheet '{sheetName}' uses the fallback column-width metric because Normal font '{family}' is unavailable.")
+                    Return 7
+                End If
                 Using digitFont As New SKFont(face, CSng(Math.Max(1, Math.Min(409, If(font?.FontSize?.Val?.Value, 11.0))) / 0.75))
                     Return Math.Max(1, CInt(Math.Round("0123456789".Max(Function(digit) digitFont.MeasureText(digit.ToString())), MidpointRounding.AwayFromZero)))
                 End Using
