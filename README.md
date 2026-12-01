@@ -23,7 +23,7 @@ A bunch of libraries to access and edit Excel files with common interface for se
     * Use FreeSpire.Xls for solutions targetting .NET Framework 4.8 or .NET 6 or higher
 
   * **CompuMaster.Excel.OpenXml**
-    * Use the Open XML SDK to edit and save copies of XLSX templates on Windows and Linux. See the [engine guide](ExcelOps-OpenXml/README.md) and the [Excel compatibility guide](ExcelOps-OpenXml/COMPATIBILITY.md) for supported operations, differences and examples.
+    * Automate Excel workbooks on Windows, Linux and macOS without installing Microsoft Excel. Edit templates, recalculate formulas, update references and export worksheets and charts. See the [engine guide](ExcelOps-OpenXml/README.md) and the [Excel compatibility guide](ExcelOps-OpenXml/COMPATIBILITY.md) for supported operations, differences and examples.
 
 ### Quick & dirty engine comparison / why you shouldn't use MS Excel for all situations
 
@@ -37,7 +37,7 @@ In following a simplified comparison without any warranties. Subjects might chan
 | CompuMaster.EPPlus4 / Free FixCalcs | + Speed<br/>+ calculation-cache workaround <sup>2)</sup> | - inherits many EPPlus 4 feature and platform limitations | * LGPL; maintained fork of an end-of-life codebase<br/>* Configurable ZIP, XML, and encrypted-input limits mitigate resource-exhaustion but do not make arbitrary hostile XLSX files safe to parse. Prefer a supported reader or isolate processing of externally supplied files; see the [FixCalcs security guidance](CM.Data.EpplusFixCalcsEdition/README.md#security-and-untrusted-workbooks). | www.github.com/CompuMasterGmbH/CompuMaster.Excel |
 | Spire.Xls | + Speed<br/>+ Charts export (windows platform only) | - calculation issue when re-opening in MS Excel <sup>2)</sup><br/>- limited VBA/macro support | * commercial licensing available | www.e-iceblue.com |
 | FreeSpire.Xls | + Speed<br/>+ Charts export (windows platform only) | - Limitations by manufacturer due to free edition<br/>- calculation issue when re-opening in MS Excel <sup>2)</sup><br/>- limited VBA/macro support | * "free license"<br/>* no official support by manufacturer | www.e-iceblue.com |
-| Open XML SDK | + Headless XLSX editing on Windows and Linux<br/>+ Preserves embedded images and untouched package parts<br/>+ Structural edits with reference updates | - Limited, opt-in formula evaluation<br/>- Unencrypted Open XML formats only | MIT license | [Open XML SDK](https://github.com/dotnet/Open-XML-SDK) |
+| CompuMaster.Excel.OpenXml | + Headless Excel workbook automation on Windows, Linux and macOS<br/>+ Broad Excel formula and workbook compatibility<br/>+ Preserves embedded images and updates supported references | - Formula calculation is opt-in<br/>- Unencrypted Open XML formats only<br/>- Some integrations require Windows | MIT license | [Excel compatibility guide](ExcelOps-OpenXml/COMPATIBILITY.md) |
 
 PLEASE NOTE:
 

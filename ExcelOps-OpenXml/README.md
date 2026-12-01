@@ -1,8 +1,10 @@
 ﻿# CompuMaster.Excel.OpenXml
 
-Edit Open XML workbooks and templates with the [Open XML SDK](https://github.com/dotnet/Open-XML-SDK) through the ExcelOps API. The engine runs on .NET Framework 4.8 on Windows and modern .NET on Windows and Linux. It copies the input package and edits the affected worksheet and workbook XML. Embedded images and drawing relationships are preserved without using Excel or a graphics library.
+**Automate Excel workbooks on Windows, Linux, and macOS without installing Microsoft Excel.** Use the ExcelOps API to fill templates, recalculate worksheet formulas, update cell and chart references during supported structural edits, and export worksheets as HTML or charts as SVG. The engine preserves embedded images and workbook formatting while editing files with the [Open XML SDK](https://github.com/dotnet/Open-XML-SDK).
 
-See the [Excel compatibility guide](https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/ExcelOps-OpenXml/COMPATIBILITY.md) for official formula references, documented differences, and Open XML extensions with examples. See the [chart export guide](https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/ExcelOps-OpenXml/chart-export.md) for SVG and HTML options.
+The core engine runs on modern .NET on all three platforms. A .NET Framework 4.8 build is available for Windows. Native COM RTD and the legacy chart methods that return `System.Drawing.Image` require Windows. The [chart export guide](https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/ExcelOps-OpenXml/chart-export.md) describes SVG and encoded image options.
+
+See the [Excel compatibility guide](https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/ExcelOps-OpenXml/COMPATIBILITY.md) for official formula references, documented differences, and Open XML extensions with examples.
 
 ```csharp
 using CompuMaster.Excel.ExcelOps;
@@ -33,7 +35,7 @@ workbook.SaveCopyAs("filled.xlsx", SaveOptionsForDisabledCalculationEngines.NoRe
 - Clear cells or whole supported sheets, merge and unmerge ranges, and estimate column widths from formatted content. A partial clear cannot split a merged range or a formula group. A partial clear resets inherited formatting within the rectangle while retaining row and column styles outside it. Clearing cells on protected sheets or inside a table is unsupported.
 - The cell value API exposes date-formatted numeric values as `DateTime` for object and date lookups. Numeric requests continue to read the underlying serial. Nonempty text consisting only of spaces returns the Microsoft Excel defaults. Empty string results remain distinguishable from missing formula results.
 - Saved worksheet changes include the default SpreadsheetML namespace for compatibility with EPPlus 4 editing.
-- Direct cell writes inside shared, array or data-table formula ranges and chart rendering raise `NotSupportedException`.
+- Direct writes can update shared-formula cells and single-cell legacy arrays. Clear an entire multi-cell legacy array or data-table output range before replacing its contents.
 
 ## Formula calculation
 
