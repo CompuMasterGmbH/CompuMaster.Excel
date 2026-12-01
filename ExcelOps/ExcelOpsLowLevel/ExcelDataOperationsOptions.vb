@@ -168,6 +168,12 @@ Namespace ExcelOps
         ''' </remarks>
         Public Property AllowKnownStructuralReferenceDifferences As Boolean
 
+        ''' <summary>Gets or sets the PNG encoder for the Open XML engine's image-returning chart exports.</summary>
+        ''' <value>An encoder that supports PNG, or <see langword="Nothing"/> to leave the legacy image export unavailable for charts.</value>
+        ''' <remarks>Set this option before opening or creating the workbook. The image-returning methods support Windows.
+        ''' The encoded chart export methods accept their encoder through <see cref="ChartExportOptions.RasterEncoder"/>.</remarks>
+        Public Property LegacyChartRasterEncoder As IChartRasterEncoder
+
         ''' <summary>
         ''' Creates a clone of this options instance.
         ''' </summary>
@@ -181,7 +187,8 @@ Namespace ExcelOps
                 .FormulaSession = Me.FormulaSession,
                 .AllowedNativeRtdProgIds = Me.AllowedNativeRtdProgIds?.ToArray(),
                 .FormulaWorkbookName = Me.FormulaWorkbookName,
-                .AllowKnownStructuralReferenceDifferences = Me.AllowKnownStructuralReferenceDifferences
+                .AllowKnownStructuralReferenceDifferences = Me.AllowKnownStructuralReferenceDifferences,
+                .LegacyChartRasterEncoder = Me.LegacyChartRasterEncoder
             }
         End Function
 

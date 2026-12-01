@@ -57,7 +57,8 @@ Namespace ExcelOps
         End Function
 
         Private Function RenderOpenXmlCharts(drawing As DrawingsPart, grid As ChartGrid, sheetName As String,
-                                             options As ChartExportOptions, Optional viewport As ChartRectangle? = Nothing) As List(Of (Image As RenderedChart, Anchor As ChartRectangle))
+                                             options As ChartExportOptions, Optional viewport As ChartRectangle? = Nothing,
+                                             Optional validateOnFirstChart As Boolean = False) As List(Of (Image As RenderedChart, Anchor As ChartRectangle))
             Dim result As New List(Of (Image As RenderedChart, Anchor As ChartRectangle))
             If drawing Is Nothing Then Return result
             ' Use the live drawing tree so structural changes are visible before the workbook is saved.
@@ -84,6 +85,10 @@ Namespace ExcelOps
                         If viewport.HasValue AndAlso Not rectangle.Intersects(viewport.Value) Then Continue For
                         Dim frameProperties = frame.Frame.Descendants(DrawingNamespace + "cNvPr").FirstOrDefault()
                         name = If(CStr(frameProperties?.Attribute("name")), If(grid Is Nothing, sheetName, $"Chart {result.Count + 1}"))
+                        If validateOnFirstChart Then
+                            ValidateOpenXmlChartExport(options)
+                            validateOnFirstChart = False
+                        End If
                         Dim charts = frame.Frame.Descendants().Where(AddressOf IsChartLink).ToArray()
                         Dim extendedLinks = charts.Where(Function(item) item.Name.Namespace = OpenXmlExtendedChart.ChartExNamespace).ToArray()
                         Dim selected = If(extendedLinks.Length > 0, extendedLinks, charts)

@@ -22,7 +22,44 @@ var chartSheet = workbook.ExportChartSheet("Trend", rendering);
 File.WriteAllBytes("trend." + chartSheet.FileExtension, chartSheet.ToArray());
 ```
 
-`ExportWorksheetCharts` returns charts in drawing order. The collection is empty when there are no charts to render, including worksheets where every chart anchor has collapsed to zero area. The existing `ExportChartImage` and `ExportChartSheetImage` methods retain their `System.Drawing.Image` signatures and behaviors.
+`ExportWorksheetCharts` returns charts in drawing order. The collection is empty when there are no charts to render, including worksheets where every chart anchor has collapsed to zero area.
+
+## Image-returning methods on Windows
+
+For applications using `System.Drawing.Image`, Open XML supports `ExportChartImage` for worksheet charts and `ExportChartSheetImage` for a standalone chart sheet. Configure a PNG-capable `IChartRasterEncoder` before opening the workbook. The optional `CompuMaster.Excel.OpenXml.Raster` package provides a Skia encoder.
+
+```csharp
+using CompuMaster.Excel.ExcelOps;
+
+var options = new ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly)
+{
+    LegacyChartRasterEncoder = new SkiaChartRasterEncoder()
+};
+
+using var workbook = new OpenXmlExcelDataOperations(
+    "Report.xlsx", ExcelDataOperationsBase.OpenMode.OpenExistingFile, options);
+
+var images = workbook.ExportChartImage("Results");
+try
+{
+    for (var index = 0; index < images.Length; index++)
+    {
+        images[index].Save($"chart-{index + 1}.png", System.Drawing.Imaging.ImageFormat.Png);
+    }
+
+    using var chartSheet = workbook.ExportChartSheetImage("Trend");
+    chartSheet.Save("trend.png", System.Drawing.Imaging.ImageFormat.Png);
+}
+finally
+{
+    foreach (var image in images)
+    {
+        image.Dispose();
+    }
+}
+```
+
+The worksheet images follow drawing order. A worksheet with no renderable charts returns an empty array even when no encoder is configured. Each image stays usable after the workbook is closed. Dispose every image when finished. On Linux and macOS, use `ExportWorksheetCharts` and `ExportChartSheet` for SVG or encoded raster bytes.
 
 ## Backend and format
 
