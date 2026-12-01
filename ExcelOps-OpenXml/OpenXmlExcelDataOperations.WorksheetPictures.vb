@@ -29,7 +29,8 @@ Namespace ExcelOps
         End Function
 
         Private Shared Iterator Function ReadWorksheetPictures(drawing As DrawingsPart, grid As ChartGrid,
-                                                                sheetName As String, viewport As ChartRectangle) As IEnumerable(Of WorksheetPicture)
+                                                                sheetName As String, viewport As ChartRectangle,
+                                                                Optional onUnsupported As Action(Of String, Exception) = Nothing) As IEnumerable(Of WorksheetPicture)
             If drawing Is Nothing Then Return
             Dim order = 0
             For Each anchor In ReadWorksheetDrawing(drawing).Elements()
@@ -81,7 +82,10 @@ Namespace ExcelOps
                         .FlipY = If(CType(transform?.Attribute("flipV"), Boolean?), False)
                     }
                 Catch ex As NotSupportedException
-                    Throw New NotSupportedException($"Unable to read picture '{name}' on sheet '{sheetName}': {ex.Message}", ex)
+                    Dim message = $"Unable to read picture '{name}' on sheet '{sheetName}': {ex.Message}"
+                    If onUnsupported Is Nothing Then Throw New NotSupportedException(message, ex)
+                    onUnsupported(message, ex)
+                    Continue For
                 End Try
                 Yield result
             Next
