@@ -75,14 +75,12 @@ Namespace ExcelOps
         ''' <param name="formulaEvaluationCulture">The workbook's evaluation culture, or <see langword="Nothing"/> to resolve it as described in <see cref="ExcelDataOperationsOptions.FormulaEvaluationCulture"/>.</param>
         Public Sub New(data As Stream, options As ExcelDataOperationsOptions, formulaEvaluationCulture As CultureInfo)
             Me.New(options, formulaEvaluationCulture)
-            If data Is Nothing Then Throw New ArgumentNullException(NameOf(data))
-            Dim snapshot As New MemoryStream()
+            ' Reading a caller-supplied stream can invoke application code.
+            Dim snapshot = CopyPackageInput(data)
             Try
-                ' Reading a caller-supplied stream can invoke application code.
-                data.CopyTo(snapshot)
                 InitializeWorkbook(
                     Sub()
-                        OpenSnapshot(snapshot)
+                        OpenInputSnapshot(snapshot)
                         PostLoadOrCreateWorkbook(LoadOptions)
                     End Sub)
             Catch
@@ -162,11 +160,27 @@ Namespace ExcelOps
 
         ''' <inheritdoc/>
         Protected Overrides Sub LoadWorkbook(data As Stream)
+            OpenInputSnapshot(CopyPackageInput(data))
+        End Sub
+
+        Private Function CopyPackageInput(data As Stream) As MemoryStream
             If data Is Nothing Then Throw New ArgumentNullException(NameOf(data))
             ValidateLoadOptions(LoadOptions)
             Dim snapshot As New MemoryStream()
             Try
                 CopyBoundedPackageInput(data, snapshot)
+                Return snapshot
+            Catch ex As InvalidDataException
+                snapshot.Dispose()
+                Throw New FileCorruptedOrInvalidFileFormatException(FilePath, ex)
+            Catch
+                snapshot.Dispose()
+                Throw
+            End Try
+        End Function
+
+        Private Sub OpenInputSnapshot(snapshot As MemoryStream)
+            Try
                 Dim encryption As OfficeFileEncryption = Nothing
                 Dim encrypted = OfficePackageEncryption.IsCompoundFile(snapshot)
                 If encrypted Then
