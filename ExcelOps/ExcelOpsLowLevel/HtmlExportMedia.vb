@@ -61,7 +61,7 @@ Namespace ExcelOps
             Dim h = Math.Ceiling(height)
             If Math.Max(w, h) > _limits.MaxImageDimension Then
                 Throw New HtmlExportLimitExceededException(NameOf(_limits.MaxImageDimension), _limits.MaxImageDimension,
-                    CLng(Math.Min(Math.Max(w, h), CDbl(Integer.MaxValue))))
+                    If(Math.Max(w, h) >= CDbl(Long.MaxValue), Long.MaxValue, CLng(Math.Max(w, h))))
             End If
             CheckLimit(NameOf(_limits.MaxImagePixels), _limits.MaxImagePixels, CLng(w) * CLng(h))
         End Sub

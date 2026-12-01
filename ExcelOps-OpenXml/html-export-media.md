@@ -14,6 +14,7 @@ The shared ExcelOps HTML API uses the same media options for a worksheet and for
 | Spire.XLS | Shared HTML export raises `NotSupportedException`. | Unavailable through shared HTML. | Unavailable through shared HTML. | Separate Windows `SaveToHtml` and `SaveWorksheetToHtml` methods and vendor-backed legacy chart-image export. |
 
 The standalone Spire methods use the vendor's output rules, including the adapter's inline-image setting for `SaveWorksheetToHtml`. The output modes and budgets on ExcelOps HTML options apply to the shared API.
+In a Windows probe with three synthetic worksheet charts and one PNG picture, FreeSpire.XLS wrote four linked assets from `SaveToHtml`. Its `SaveWorksheetToHtml` embedded three BMP chart images and the PNG picture. The Spire.XLS evaluation build produced the same results. Licensed Spire.XLS behavior was unavailable for verification.
 
 ## Media modes
 

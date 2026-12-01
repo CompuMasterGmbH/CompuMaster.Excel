@@ -140,6 +140,17 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
+    <TestCase("oneCellAnchor")>
+    <TestCase("twoCellAnchor")>
+    <TestCase("absoluteAnchor")>
+    Public Sub OpenXmlHtmlMedia_PictureAnchorKindsUseTheSameWorksheetViewport(anchorKind As String)
+        Using workbook = CreateHtmlMediaWorkbook(Nothing, pictureSize:=4, anchorKind:=anchorKind)
+            Dim options As New HtmlSheetExportOptions With {.PictureOutputMode = HtmlPictureOutputMode.Embed, .FirstRowIndex = 1}
+            Dim markup = workbook.ExportSheetToHtml("Data", options, HtmlDocumentExportParts.TableOnly).ToString()
+            Assert.That(markup, Does.Contain("alt=""Behind the chart"" style=""position:absolute;left:48px;top:10px;width:4px;height:4px"""))
+        End Using
+    End Sub
+
     <Test>
     Public Sub OpenXmlHtmlMedia_ChecksDecodedDimensionsBeforeWritingAnAsset()
         Using workbook = CreateHtmlMediaWorkbook(Nothing, pictureSize:=2)
@@ -154,14 +165,16 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
-    <Test>
-    Public Sub OpenXmlHtmlMedia_RasterizerUsesTheSameLimitsAndFileAllowlist()
+    <TestCase("png", "png")>
+    <TestCase("jpeg", "jpeg")>
+    <TestCase("webp", "webp")>
+    Public Sub OpenXmlHtmlMedia_RasterizerUsesTheSameLimitsAndFileAllowlist(format As String, mimeSubtype As String)
         Using workbook = CreateHtmlMediaWorkbook("pie")
             Dim options As New HtmlSheetExportOptions With {
                 .ChartOutputMode = HtmlChartOutputMode.Embed,
-                .ChartRendering = New ChartExportOptions With {.Format = "png", .RasterEncoder = New SkiaChartRasterEncoder()},
+                .ChartRendering = New ChartExportOptions With {.Format = format, .RasterEncoder = New SkiaChartRasterEncoder()},
                 .ResourceLimits = New HtmlExportResourceLimits(maxImageDimension:=192, maxImagePixels:=192 * 96)}
-            Assert.That(AssetUrls(workbook.ExportSheetToHtml("Data", options).ToString()).Single(), Does.StartWith("data:image/png;base64,"))
+            Assert.That(AssetUrls(workbook.ExportSheetToHtml("Data", options).ToString()).Single(), Does.StartWith("data:image/" & mimeSubtype & ";base64,"))
             AssertLimit(workbook, options, New HtmlExportResourceLimits(maxImagePixels:=192 * 96 - 1),
                         NameOf(HtmlExportResourceLimits.MaxImagePixels), 192 * 96)
         End Using
@@ -247,7 +260,7 @@ Partial Public Class OpenXmlExcelOpsTest
 
     Private Shared Function CreateHtmlMediaWorkbook(group As String, Optional pictureSize As Integer = 0,
                                                     Optional externalPicture As Boolean = False, Optional svgPicture As Boolean = False,
-                                                    Optional useFormula As Boolean = False) As OpenXmlExcelDataOperations
+                                                    Optional useFormula As Boolean = False, Optional anchorKind As String = "absoluteAnchor") As OpenXmlExcelDataOperations
         Using buffer As New MemoryStream()
             Using doc = SpreadsheetDocument.Create(buffer, SpreadsheetDocumentType.Workbook)
                 Dim book = doc.AddWorkbookPart()
@@ -277,7 +290,7 @@ Partial Public Class OpenXmlExcelOpsTest
                     AddChartFixturePart(areaDrawing, group, "1828800", "914400", useFormula, "absoluteAnchor")
                     AddChartFixturePart(tabDrawing, group, "5486400", "3657600", useFormula, "absoluteAnchor")
                 End If
-                AddHtmlPicture(areaDrawing, "Back", "Behind the chart", 11, 48, 30, If(pictureSize = 0, 100, pictureSize), first:=True)
+                AddHtmlPicture(areaDrawing, "Back", "Behind the chart", 11, 48, 30, If(pictureSize = 0, 100, pictureSize), first:=True, anchorKind:=anchorKind)
                 AddHtmlPicture(areaDrawing, "Front", "Front <image> & text", 12, 125, 62, If(pictureSize = 0, 50, pictureSize),
                                decorated:=pictureSize = 0, external:=externalPicture, svg:=svgPicture)
                 AddHtmlPicture(hiddenDrawing, "Hidden", "Hidden picture", 13, 0, 0, 4)
@@ -289,7 +302,7 @@ Partial Public Class OpenXmlExcelOpsTest
 
     Private Shared Sub AddHtmlPicture(drawing As DrawingsPart, name As String, alternativeText As String, id As Integer,
                                       x As Integer, y As Integer, size As Integer, Optional first As Boolean = False,
-                                      Optional decorated As Boolean = False, Optional external As Boolean = False, Optional svg As Boolean = False)
+                                      Optional decorated As Boolean = False, Optional external As Boolean = False, Optional svg As Boolean = False, Optional anchorKind As String = "absoluteAnchor")
         Dim relationship As XAttribute
         If external Then
             Dim link = drawing.AddExternalRelationship(
@@ -306,9 +319,21 @@ Partial Public Class OpenXmlExcelOpsTest
         Dim d = HtmlDrawingNs
         Dim crop = If(decorated, New XElement(a + "srcRect", New XAttribute("l", 20000), New XAttribute("b", 10000)), Nothing)
         Dim rotation = If(decorated, New XElement(a + "xfrm", New XAttribute("rot", 900000)), Nothing)
-        Dim picture As New XElement(d + "absoluteAnchor",
-            New XElement(d + "pos", New XAttribute("x", x * 9525L), New XAttribute("y", y * 9525L)),
-            New XElement(d + "ext", New XAttribute("cx", size * 9525L), New XAttribute("cy", size * 9525L)),
+        Dim extent As New XElement(d + "ext", New XAttribute("cx", size * 9525L), New XAttribute("cy", size * 9525L))
+        Dim start As XElement
+        Dim finish As XElement
+        Select Case anchorKind
+            Case "twoCellAnchor"
+                start = HtmlMarker("from", x, y)
+                finish = HtmlMarker("to", x + size, y + size)
+            Case "oneCellAnchor"
+                start = HtmlMarker("from", x, y)
+                finish = extent
+            Case Else
+                start = New XElement(d + "pos", New XAttribute("x", x * 9525L), New XAttribute("y", y * 9525L))
+                finish = extent
+        End Select
+        Dim picture As New XElement(d + anchorKind, start, finish,
             New XElement(d + "pic",
                 New XElement(d + "nvPicPr", New XElement(d + "cNvPr", New XAttribute("id", id),
                     New XAttribute("name", name), New XAttribute("descr", alternativeText)), New XElement(d + "cNvPicPr")),
@@ -324,4 +349,10 @@ Partial Public Class OpenXmlExcelOpsTest
         End If
         drawing.WorksheetDrawing = New Xdr.WorksheetDrawing(root.ToString(SaveOptions.DisableFormatting))
     End Sub
+    Private Shared Function HtmlMarker(tag As String, x As Integer, y As Integer) As XElement
+        Dim d = HtmlDrawingNs
+        Return New XElement(d + tag, New XElement(d + "col", x \ 64), New XElement(d + "colOff", (x Mod 64) * 9525),
+                            New XElement(d + "row", y \ 20), New XElement(d + "rowOff", (y Mod 20) * 9525))
+    End Function
+
 End Class
