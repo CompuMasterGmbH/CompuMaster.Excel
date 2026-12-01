@@ -1009,6 +1009,61 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
+    <Test>
+    <Platform("Win")>
+    Public Sub OpenXmlChartExport_LegacyImagesPreserveOrderAndOutliveTheWorkbook()
+        Dim worksheetImages As System.Drawing.Image() = Array.Empty(Of System.Drawing.Image)()
+        Dim chartSheetImage As System.Drawing.Image = Nothing
+        Try
+            Using workbook = ChartExportWorkbook("clustered", groupedDrawing:=True, legacyRasterEncoder:=New SkiaChartRasterEncoder())
+                worksheetImages = workbook.ExportChartImage("Data")
+                chartSheetImage = workbook.ExportChartSheetImage("Chart tab")
+            End Using
+
+            ' Raster encoders round each extent up to a whole pixel.
+            Assert.That(worksheetImages.Select(Function(image) image.Width).ToArray(), [Is].EqualTo({120, 240}).Within(1))
+            Assert.That(worksheetImages.Select(Function(image) image.Height).ToArray(), [Is].EqualTo({80, 160}).Within(1))
+            Assert.That(chartSheetImage.Width, [Is].EqualTo(576))
+            Assert.That(chartSheetImage.Height, [Is].EqualTo(384))
+
+            For Each image In worksheetImages.Append(chartSheetImage)
+                Using buffer As New MemoryStream()
+                    image.Save(buffer, System.Drawing.Imaging.ImageFormat.Png)
+                    Assert.That(buffer.Length, [Is].GreaterThan(100))
+                End Using
+            Next
+        Finally
+            For Each image In worksheetImages
+                image.Dispose()
+            Next
+            chartSheetImage?.Dispose()
+        End Try
+    End Sub
+
+    <Test>
+    <Platform("Win")>
+    Public Sub OpenXmlChartExport_LegacyImagesReturnEmptyWithoutAnEncoderWhenThereAreNoCharts()
+        Using workbook = ChartExportWorkbook("clustered")
+            workbook.AddSheet("Empty")
+            Assert.That(workbook.ExportChartImage("Empty"), [Is].Empty)
+            Assert.That(Assert.Throws(Of NotSupportedException)(Sub() workbook.ExportChartImage("Data")).Message, Does.Contain("png"))
+            Assert.That(Assert.Throws(Of NotSupportedException)(Sub() workbook.ExportChartSheetImage("Chart tab")).Message, Does.Contain("png"))
+        End Using
+    End Sub
+
+    <Test>
+    <Platform(Exclude:="Win")>
+    Public Sub OpenXmlChartExport_LegacyImagesRequireWindowsAndEncodedExportRemainsAvailable()
+        Using workbook = ChartExportWorkbook("clustered", legacyRasterEncoder:=New SkiaChartRasterEncoder())
+            Assert.That(Assert.Throws(Of PlatformNotSupportedException)(Sub() workbook.ExportChartImage("Data")).Message,
+                        Does.Contain("ExportWorksheetCharts"))
+            Assert.That(Assert.Throws(Of PlatformNotSupportedException)(Sub() workbook.ExportChartSheetImage("Chart tab")).Message,
+                        Does.Contain("ExportChartSheet"))
+            Assert.That(workbook.ExportWorksheetCharts("Data"), Has.Count.EqualTo(1))
+            Assert.That(workbook.ExportChartSheet("Chart tab").MediaType, [Is].EqualTo("image/svg+xml"))
+        End Using
+    End Sub
+
     Private Shared Function ChartExportWorkbook(group As String, Optional withoutCache As Boolean = False,
                                                 Optional anchorKind As String = "absoluteAnchor", Optional widthPixels As Integer = 480,
                                                 Optional heightPixels As Integer = 320,
@@ -1016,7 +1071,8 @@ Partial Public Class OpenXmlExcelOpsTest
                                                 Optional defaultRowsHidden As Boolean = False,
                                                 Optional groupedDrawing As Boolean = False,
                                                 Optional linkedCache As Boolean = False,
-                                                Optional groupTransform As String = Nothing) As OpenXmlExcelDataOperations
+                                                Optional groupTransform As String = Nothing,
+                                                Optional legacyRasterEncoder As IChartRasterEncoder = Nothing) As OpenXmlExcelDataOperations
         Using output As New MemoryStream()
             Using document = SpreadsheetDocument.Create(output, SpreadsheetDocumentType.Workbook)
                 Dim book = document.AddWorkbookPart()
@@ -1059,7 +1115,8 @@ Partial Public Class OpenXmlExcelOpsTest
                 AddChartFixturePart(tabDrawing, group, "5486400", "3657600", withoutCache, "absoluteAnchor", linkedCache:=linkedCache)
             End Using
             Return New OpenXmlExcelDataOperations(output.ToArray(), New ExcelDataOperationsOptions(WriteProtectionMode.ReadOnly) With {
-                                                  .DisableInitialCalculation = True, .DisableCalculationEngine = Not linkedCache})
+                                                  .DisableInitialCalculation = True, .DisableCalculationEngine = Not linkedCache,
+                                                  .LegacyChartRasterEncoder = legacyRasterEncoder})
         End Using
     End Function
 

@@ -17,6 +17,8 @@ foreach (var chart in workbook.ExportWorksheetCharts("Results", rendering))
 }
 ```
 
+On Windows, set `ExcelDataOperationsOptions.LegacyChartRasterEncoder` to a `SkiaChartRasterEncoder` before opening an Open XML workbook to use `ExportChartImage` and `ExportChartSheetImage`. Dispose the returned images after use.
+
 Use the same options in `HtmlSheetExportOptions.ChartRendering` for embedded or linked HTML images. To read recently edited values, recalculate the workbook and set `UseCurrentWorksheetValues` for supported worksheet references.
 
 The encoder uses SkiaSharp at runtime. Install the native dependencies and fonts required by your deployment. The available fonts can affect the rendered layout.

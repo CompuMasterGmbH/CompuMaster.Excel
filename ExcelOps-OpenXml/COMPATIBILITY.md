@@ -409,4 +409,6 @@ Select the Open XML SVG backend to export supported worksheet charts and chart s
 
 Automatic axes and plot layouts are approximated. For example, the same column chart can use a different major tick unit or rotate category labels differently. A saved major unit or explicit label rotation overrides the corresponding automatic choice. Open XML renders supported ChartEx layouts from cached levels or local worksheet references. For example, a histogram with automatic binning can choose different boundaries than Excel. Save an explicit bin width or bin count to pin that setting. Filled maps require a local `IChartMapRegionSource`. For example, supply local polygon rings to render country or state labels from the workbook.
 
+On Windows, `ExportChartImage` and `ExportChartSheetImage` return caller-owned `System.Drawing.Image` objects when a PNG encoder is supplied through `ExcelDataOperationsOptions.LegacyChartRasterEncoder`. For example, configure `SkiaChartRasterEncoder` before opening the workbook. Use the encoded methods for chart exports on Linux or macOS. [Image-returning chart methods](chart-export.md#image-returning-methods-on-windows)
+
 The chart export guide contains the full coverage table, backend and format choices, and HTML examples. [Chart export](chart-export.md)
