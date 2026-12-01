@@ -291,7 +291,13 @@ Partial Public Class OpenXmlExcelOpsTest
         SaveEncryptedFixture(original)
         Using workbook As New OpenXmlExcelDataOperations(original, OpenMode.OpenExistingFile, EncryptionOptions(ExamplePassword))
             workbook.SetFileEncryptionPassword(SecondPassword)
+            workbook.ReloadFromFile()
+            Assert.That(workbook.PasswordForOpening, [Is].EqualTo(ExamplePassword))
+            workbook.SetFileEncryptionPassword(SecondPassword)
             workbook.SaveAs(changed, recalculateWorkbook:=False, SaveOptionsForDisabledCalculationEngines.NoReset)
+            workbook.ReloadFromFile()
+            Assert.That(workbook.FileEncryptionEnabled, [Is].True)
+            Assert.That(workbook.PasswordForOpening, [Is].EqualTo(SecondPassword))
         End Using
         AssertInvalidEncryptionPassword(changed, ExamplePassword)
         Using workbook As New OpenXmlExcelDataOperations(changed, OpenMode.OpenExistingFile, EncryptionOptions(SecondPassword))

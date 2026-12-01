@@ -408,6 +408,8 @@ Namespace ExcelOps
         ''' <inheritdoc/>
         Protected Overrides Sub SaveAsInternal(fileName As String, cachedCalculationsOption As SaveOptionsForDisabledCalculationEngines)
             SaveFileAsInternal(fileName, cachedCalculationsOption, _fileEncryption)
+            LoadOptions.PasswordForOpening = _fileEncryption?.Password
+            If _fileEncryption?.Provider IsNot Nothing Then LoadOptions.OpenXmlExtensibleEncryptionProvider = _fileEncryption.Provider
         End Sub
 
         Private Sub SaveFileAsInternal(fileName As String, cachedCalculationsOption As SaveOptionsForDisabledCalculationEngines, encryption As OfficeFileEncryption)

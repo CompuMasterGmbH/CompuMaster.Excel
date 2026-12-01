@@ -9,9 +9,9 @@ Namespace ExcelOps
         ''' <summary>Gets whether subsequent saves use file encryption.</summary>
         Public ReadOnly Property FileEncryptionEnabled As Boolean
             Get
-                SyncLock WorkbookSaveLock
+                Using LockWorkbookOperation()
                     Return _fileEncryption IsNot Nothing
-                End SyncLock
+                End Using
             End Get
         End Property
 
@@ -30,19 +30,19 @@ Namespace ExcelOps
         Public Overloads Sub SetFileEncryptionPassword(password As String, method As OpenXmlFileEncryptionMethod)
             ValidateFileEncryptionMethod(method)
             If String.IsNullOrEmpty(password) Then Throw New ArgumentException("A file encryption password is required.", NameOf(password))
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                 If IsClosed Then Throw New InvalidOperationException("No workbook is open.")
                 _fileEncryption = New OfficeFileEncryption(password:=password, method:=method)
-            End SyncLock
+            End Using
         End Sub
 
         ''' <summary>Disables file encryption for subsequent saves.</summary>
         ''' <exception cref="InvalidOperationException">The workbook is closed.</exception>
         Public Sub RemoveFileEncryption()
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                 If IsClosed Then Throw New InvalidOperationException("No workbook is open.")
                 _fileEncryption = Nothing
-            End SyncLock
+            End Using
         End Sub
 
         ''' <inheritdoc cref="ExcelDataOperationsBase.SaveCopyAs(String, Boolean?, SaveOptionsForDisabledCalculationEngines)"/>
@@ -64,10 +64,10 @@ Namespace ExcelOps
             If fileEncryptionPassword IsNot Nothing AndAlso fileEncryptionPassword.Length = 0 Then
                 Throw New ArgumentException("Use a nonempty password or Nothing for an unencrypted copy.", NameOf(fileEncryptionPassword))
             End If
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                 Dim encryption = If(fileEncryptionPassword Is Nothing, Nothing, New OfficeFileEncryption(password:=fileEncryptionPassword, method:=method))
                 SaveCopyWithEncryption(filePath, recalculateWorkbook, cachedCalculationsOption, encryption, requireSeparatePath:=True)
-            End SyncLock
+            End Using
         End Sub
 
         ''' <summary>Uses the recipient certificate for subsequent Agile-encrypted saves.</summary>
@@ -81,10 +81,10 @@ Namespace ExcelOps
             Using rsa = recipient.GetRSAPublicKey()
                 If rsa Is Nothing OrElse rsa.KeySize < 2048 Then Throw New ArgumentException("An RSA recipient certificate of at least 2048 bits is required.", NameOf(recipient))
             End Using
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                 If IsClosed Then Throw New InvalidOperationException("No workbook is open.")
                 _fileEncryption = New OfficeFileEncryption(certificate:=recipient.RawData)
-            End SyncLock
+            End Using
         End Sub
 
         ''' <summary>Uses an application-supplied Office extensible encryption provider for subsequent saves.</summary>
@@ -95,10 +95,10 @@ Namespace ExcelOps
         Public Sub SetFileEncryptionProvider(provider As IOpenXmlExtensibleEncryptionProvider)
             If provider Is Nothing Then Throw New ArgumentNullException(NameOf(provider))
             If provider.ProviderId = Guid.Empty Then Throw New ArgumentException("An Office encryption provider identifier is required.", NameOf(provider))
-            SyncLock WorkbookSaveLock
+            Using LockWorkbookOperation()
                 If IsClosed Then Throw New InvalidOperationException("No workbook is open.")
                 _fileEncryption = New OfficeFileEncryption(provider:=provider)
-            End SyncLock
+            End Using
         End Sub
 
         Private Shared Sub ValidateFileEncryptionMethod(method As OpenXmlFileEncryptionMethod)
