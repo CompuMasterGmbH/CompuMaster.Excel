@@ -450,9 +450,12 @@ Namespace ExcelOps
         End Sub
 
         Private Sub ValidateWorksheetStructure(part As WorksheetPart, shift As StructuralShift, Optional allowSpills As Boolean = False,
-                                               Optional allowConditionalFormatting As Boolean = False)
+                                               Optional allowConditionalFormatting As Boolean = False,
+                                               Optional replaceConditionalFormatting As Boolean = False,
+                                               Optional clearFormulaGroups As Boolean = False)
             Dim worksheet = part.Worksheet
             For Each child In worksheet.ChildElements
+                If replaceConditionalFormatting AndAlso IsConditionalFormattingContainer(child) Then Continue For
                 If allowConditionalFormatting AndAlso IsSupportedWorksheetConditionalFormatting(child) Then Continue For
                 If TypeOf child Is OpenXmlUnknownElement OrElse
                    Not (StandardWorksheetElements.Contains(child.LocalName) OrElse
@@ -486,6 +489,9 @@ Namespace ExcelOps
                     Dim formulaType = If(formula?.FormulaType?.Value, CellFormulaValues.Normal)
                     If allowSpills AndAlso If(cell.CellMetaIndex?.Value, 0UI) = 1UI AndAlso cell.ValueMetaIndex Is Nothing AndAlso
                        formulaType = CellFormulaValues.Array AndAlso Not String.IsNullOrEmpty(formula.Reference?.Value) Then Continue For
+                    If clearFormulaGroups AndAlso cell.CellMetaIndex Is Nothing AndAlso cell.ValueMetaIndex Is Nothing AndAlso
+                       (formulaType = CellFormulaValues.Array OrElse formulaType = CellFormulaValues.DataTable) AndAlso
+                       Not String.IsNullOrEmpty(formula.Reference?.Value) Then Continue For
                     If cell.CellMetaIndex IsNot Nothing OrElse cell.ValueMetaIndex IsNot Nothing OrElse
                        (formulaType <> CellFormulaValues.Shared AndAlso
                         (formulaType <> CellFormulaValues.Normal OrElse formula?.Reference IsNot Nothing)) Then

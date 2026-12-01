@@ -73,16 +73,21 @@ Namespace ExcelOps
         End Function
 
         Private Sub EditCell(sheetName As String, rowIndex As Integer, columnIndex As Integer, payload As Cell,
-                             Optional calculateOnEdit As Boolean = True, Optional replaceSpillAnchor As Boolean = False)
+                             Optional calculateOnEdit As Boolean = True, Optional replaceSpillAnchor As Boolean = False,
+                             Optional numberFormat As String = Nothing)
             ValidateCoordinates(rowIndex, columnIndex)
             Dim part = GetWorksheetPart(sheetName)
             Dim data = GetSheetData(part)
             Dim row = FindRow(data, rowIndex, False)
             Dim existing = FindCell(row, rowIndex, columnIndex, False)
             If existing Is Nothing AndAlso Not payload.HasChildren Then Return
-            If Not replaceSpillAnchor AndAlso IsGroupedFormulaCell(part, sheetName, rowIndex, columnIndex, existing?.CellFormula) Then
-                Throw UnsupportedOperation("Editing cells in shared, array or data-table formula ranges")
+            Dim singleArray = IsEditableSingleCellArray(existing, sheetName, rowIndex, columnIndex)
+            If Not replaceSpillAnchor AndAlso Not singleArray AndAlso
+                IsGroupedFormulaCell(part, sheetName, rowIndex, columnIndex, existing?.CellFormula, includeShared:=False) Then
+                Throw UnsupportedOperation("Editing cells in array or data-table formula ranges")
             End If
+            ExpandSharedFormulaForCellEdit(part, sheetName, existing?.CellFormula)
+            If singleArray Then InvalidateGroupedFormulaRanges(part)
             Dim target = existing
             If target Is Nothing Then
                 row = If(row, FindRow(data, rowIndex, True))
@@ -105,8 +110,22 @@ Namespace ExcelOps
             End If
             _changedSheets.Add(part)
             RecalculationRequired = True
+            If numberFormat IsNot Nothing Then
+                Dim address As New ExcelCell(sheetName, rowIndex, columnIndex, ExcelCell.ValueTypes.All)
+                ApplyCellFormatting(New ExcelRange(address, address), New ExcelCellFormatting With {.NumberFormat = numberFormat})
+            End If
             RecordCellEdit(sheetName, rowIndex, columnIndex, calculateOnEdit)
         End Sub
+
+        Private Shared Function IsEditableSingleCellArray(cell As Cell, sheetName As String, rowIndex As Integer, columnIndex As Integer) As Boolean
+            Dim formula = cell?.CellFormula
+            If If(formula?.FormulaType?.Value, CellFormulaValues.Normal) <> CellFormulaValues.Array OrElse
+                cell.CellMetaIndex IsNot Nothing OrElse cell.ValueMetaIndex IsNot Nothing OrElse
+                String.IsNullOrEmpty(formula.Reference?.Value) Then Return False
+            Dim range As New ExcelRange(sheetName, formula.Reference.Value)
+            Return range.AddressStart.RowIndex = rowIndex AndAlso range.AddressEnd.RowIndex = rowIndex AndAlso
+                range.AddressStart.ColumnIndex = columnIndex AndAlso range.AddressEnd.ColumnIndex = columnIndex
+        End Function
 
         Private Function IsGroupedFormulaCell(part As WorksheetPart, sheetName As String, rowIndex As Integer, columnIndex As Integer,
                                              formula As CellFormula, Optional includeShared As Boolean = True) As Boolean
@@ -117,7 +136,9 @@ Namespace ExcelOps
                 ranges = GetSheetData(part).Descendants(Of CellFormula)().
                     Where(Function(item) item.Reference IsNot Nothing AndAlso item.FormulaType IsNot Nothing AndAlso
                         item.FormulaType.Value <> CellFormulaValues.Normal AndAlso (includeShared OrElse item.FormulaType.Value <> CellFormulaValues.Shared)).
-                    Select(Function(item) New ExcelRange(sheetName, item.Reference.Value)).ToList()
+                    Select(Function(item) New ExcelRange(sheetName, item.Reference.Value)).
+                    Where(Function(range) range.AddressStart.RowIndex <> range.AddressEnd.RowIndex OrElse
+                        range.AddressStart.ColumnIndex <> range.AddressEnd.ColumnIndex).ToList()
                 _formulaRanges.Add((part, includeShared), ranges)
             End If
             For Each range In ranges
@@ -317,12 +338,26 @@ Namespace ExcelOps
         End Sub
 
         ''' <inheritdoc/>
-        ''' <remarks>Supports strings, booleans, finite numbers and blank values. Existing cell formatting is retained.</remarks>
+        ''' <remarks>Supports strings, booleans, finite numbers, dates and blank values. Dates use the workbook's date system.
+        ''' A date written to a General cell acquires a date or time format. Other formats are retained.</remarks>
         Public Overrides Sub WriteCellValue(Of T)(sheetName As String, rowIndex As Integer, columnIndex As Integer, value As T)
             WorkbookApplicationCallback.ThrowIfActive()
-            Dim payload = CreateCellPayload(value)
             Using LockWorkbookOperation()
-                EditCell(sheetName, rowIndex, columnIndex, payload)
+                If TypeOf value Is DateTime Then
+                    Dim serial = CType(CType(value, Object), DateTime).ToOADate()
+                    If If(WorkbookPart.Workbook.WorkbookProperties?.Date1904?.Value, False) Then serial -= 1462
+                    Dim numberFormat As String = Nothing
+                    If String.Equals(LookupCellFormat(sheetName, rowIndex, columnIndex), "General", StringComparison.OrdinalIgnoreCase) Then
+                        If System.Math.Abs(serial) < 1 Then
+                            numberFormat = "h:mm:ss AM/PM"
+                        Else
+                            numberFormat = If(serial = System.Math.Truncate(serial), "m/d/yy", "m/d/yy h:mm")
+                        End If
+                    End If
+                    EditCell(sheetName, rowIndex, columnIndex, CreateCellPayload(serial), numberFormat:=numberFormat)
+                Else
+                    EditCell(sheetName, rowIndex, columnIndex, CreateCellPayload(value))
+                End If
             End Using
         End Sub
 
@@ -367,8 +402,9 @@ Namespace ExcelOps
                 End If
 
                 Dim existing = GetCell(sheetName, rowIndex, columnIndex)
-                If IsGroupedFormulaCell(GetWorksheetPart(sheetName), sheetName, rowIndex, columnIndex, existing?.CellFormula) Then
-                    Throw UnsupportedOperation("Editing cells in shared, array or data-table formula ranges")
+                If Not IsEditableSingleCellArray(existing, sheetName, rowIndex, columnIndex) AndAlso
+                    IsGroupedFormulaCell(GetWorksheetPart(sheetName), sheetName, rowIndex, columnIndex, existing?.CellFormula, includeShared:=False) Then
+                    Throw UnsupportedOperation("Editing cells in array or data-table formula ranges")
                 End If
                 Dim calculation As New FormulaCalculation(Me)
                 Dim result = calculation.EvaluateReplacement(sheetName, rowIndex, columnIndex, replacement)

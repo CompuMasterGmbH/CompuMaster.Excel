@@ -203,6 +203,29 @@ Partial Public Class OpenXmlExcelOpsTest
         Assert.That(ex.InnerException, [Is].Not.Null)
     End Sub
 
+    <Test>
+    Public Sub SelectsWorksheetWhenTheSavedViewUsesNegativeTabIndexes()
+        Dim input = Path.Combine(_directory, "negative-view.xlsx")
+        Dim output = Path.Combine(_directory, "normalized-view.xlsx")
+        CreateTemplate(input)
+        Using package = SpreadsheetDocument.Open(input, True)
+            Dim view = package.WorkbookPart.Workbook.BookViews.Elements(Of WorkbookView)().First()
+            view.ActiveTab.InnerText = "-1"
+            view.FirstSheet = New DocumentFormat.OpenXml.UInt32Value With {.InnerText = "-1"}
+        End Using
+        Dim options As New ExcelDataOperationsOptions(WriteProtectionMode.ReadOnly)
+        Using workbook As New OpenXmlExcelDataOperations(input, OpenMode.OpenExistingFile, options)
+            Assert.That(workbook.SelectedSheetName(), [Is].EqualTo("Inputs"))
+            workbook.SelectSheet("Notes")
+            workbook.SaveCopyAs(output, SaveOptionsForDisabledCalculationEngines.NoReset)
+        End Using
+        Using package = SpreadsheetDocument.Open(output, False)
+            Dim view = package.WorkbookPart.Workbook.BookViews.Elements(Of WorkbookView)().First()
+            Assert.That(view.ActiveTab.Value, [Is].EqualTo(1UI))
+            Assert.That(view.FirstSheet.Value, [Is].EqualTo(1UI))
+        End Using
+    End Sub
+
     <TestCase(True)>
     <TestCase(False)>
     Public Sub SelectsVisibleWorksheetInSavedCopy(byName As Boolean)

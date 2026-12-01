@@ -29,6 +29,35 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
+    <Test>
+    Public Sub SharedFormula_ClearingTheAnchorKeepsTheOtherFormulas()
+        Using workbook = OpenSharedAnchorFixture("interior")
+            workbook.RecalculateAll()
+            workbook.WriteCellValue(Of Object)("Inputs", 2, 2, Nothing)
+            Assert.That(workbook.IsEmptyCell("Inputs", 2, 2), [Is].True)
+            Assert.That(workbook.LookupCellFormula("Inputs", 1, 1), [Is].EqualTo("D2+$F$1"))
+            Assert.That(workbook.LookupCellFormula("Inputs", 1, 2), [Is].EqualTo("E2+$F$1"))
+            Assert.That(workbook.LookupCellFormula("Inputs", 2, 1), [Is].EqualTo("D3+$F$1"))
+            workbook.WriteCellValue("Inputs", 0, 5, 50)
+            workbook.RecalculateAll()
+            Assert.That(workbook.LookupCellValue(Of Double)("Inputs", 1, 1, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(54.0))
+            Assert.That(workbook.LookupCellValue(Of Double)("Inputs", 1, 2, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(58.0))
+            Assert.That(workbook.LookupCellValue(Of Double)("Inputs", 2, 1, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(65.0))
+        End Using
+    End Sub
+
+    <TestCase(False)>
+    <TestCase(True)>
+    Public Sub SharedFormula_ReplacingAMemberKeepsTheAnchorAndOtherFormulas(calculateImmediately As Boolean)
+        Using workbook = OpenSharedAnchorFixture("interior")
+            workbook.WriteCellFormula("Inputs", 1, 2, "B2+100", calculateImmediately)
+            workbook.RecalculateAll()
+            Assert.That(workbook.LookupCellFormula("Inputs", 2, 2), [Is].EqualTo("E3+$F$1"))
+            Assert.That(workbook.LookupCellValue(Of Double)("Inputs", 1, 2, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(146.0))
+            Assert.That(workbook.LookupCellValue(Of Double)("Inputs", 2, 2, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(58.0))
+        End Using
+    End Sub
+
     Friend Shared Function OpenSharedAnchorFixture(mode As String) As OpenXmlExcelDataOperations
         Using output As New MemoryStream()
             Using doc = SpreadsheetDocument.Create(output, SpreadsheetDocumentType.Workbook)
