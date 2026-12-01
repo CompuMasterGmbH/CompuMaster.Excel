@@ -24,9 +24,18 @@ File.WriteAllBytes("trend." + chartSheet.FileExtension, chartSheet.ToArray());
 
 `ExportWorksheetCharts` returns charts in drawing order. The collection is empty when there are no charts to render, including worksheets where every chart anchor has collapsed to zero area.
 
+## Install the SkiaSharp encoder
+
+Install the Open XML engine and its optional raster package. Use the same version for both packages. The raster package provides `SkiaChartRasterEncoder` and includes SkiaSharp and Svg.Skia as dependencies.
+
+```bash
+dotnet add package CompuMaster.Excel.OpenXml
+dotnet add package CompuMaster.Excel.OpenXml.Raster
+```
+
 ## Image-returning methods on Windows
 
-For applications using `System.Drawing.Image`, Open XML supports `ExportChartImage` for worksheet charts and `ExportChartSheetImage` for a standalone chart sheet. Configure a PNG-capable `IChartRasterEncoder` before opening the workbook. The optional `CompuMaster.Excel.OpenXml.Raster` package provides a Skia encoder.
+For applications using `System.Drawing.Image`, Open XML supports `ExportChartImage` for worksheet charts and `ExportChartSheetImage` for a standalone chart sheet. Set `ExcelDataOperationsOptions.LegacyChartRasterEncoder` to a PNG-capable encoder before opening the workbook. The engine requests PNG internally for both methods.
 
 ```csharp
 using CompuMaster.Excel.ExcelOps;
@@ -70,23 +79,95 @@ The worksheet images follow drawing order. A worksheet with no renderable charts
 | Microsoft Excel | `EngineDefault` or `NativeExcel` | PNG by default, JPEG (`jpg` or `jpeg`) and GIF. | Windows with Excel and the selected graphics filter installed. |
 | Other ExcelOps engines | Encoded API base implementation | Unsupported unless an engine implements it. | The existing image APIs remain engine-specific. |
 
-An incompatible backend, chart type or format raises `NotSupportedException`. Format selection is independent of the HTML output mode. The SVG path uses the existing Open XML dependencies. To request a raster format, reference the optional `CompuMaster.Excel.OpenXml.Raster` project or package and supply its encoder.
+An incompatible backend, chart type or format raises `NotSupportedException`. Format selection is independent of the HTML output mode. The SVG path uses the existing Open XML dependencies.
+
+### Export raster bytes with SkiaSharp
+
+Pass `SkiaChartRasterEncoder` in `ChartExportOptions` on each export. This works for worksheet charts and chart sheets on Windows, Linux and macOS with the appropriate native Skia assets.
 
 ```csharp
-var image = workbook.ExportChartSheet("Trend", new ChartExportOptions
+using System.IO;
+using CompuMaster.Excel.ExcelOps;
+
+using var workbook = new OpenXmlExcelDataOperations(
+    "Report.xlsx", ExcelDataOperationsBase.OpenMode.OpenExistingFile,
+    new ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly));
+
+var rendering = new ChartExportOptions
 {
     Backend = ChartRenderBackend.OpenXmlSvg,
-    Format = "png",
+    Format = "png", // "png" for PNG, "webp" for WebP, "jpg" or "jpeg" for JPEG.
     RasterEncoder = new SkiaChartRasterEncoder()
-});
-File.WriteAllBytes("trend." + image.FileExtension, image.ToArray());
+};
+
+var charts = workbook.ExportWorksheetCharts("Results", rendering);
+for (var index = 0; index < charts.Count; index++)
+{
+    var chart = charts[index];
+    File.WriteAllBytes($"chart-{index + 1}.{chart.FileExtension}", chart.ToArray());
+}
+
+var chartSheet = workbook.ExportChartSheet("Trend", rendering);
+File.WriteAllBytes($"trend.{chartSheet.FileExtension}", chartSheet.ToArray());
 ```
+
+`FileExtension` follows the encoded format. Both `"jpg"` and `"jpeg"` produce the `jpg` extension.
+
+Use `ToSkiaBitmap()` from the raster package to get a caller-owned `SKBitmap` from any raster chart. Each call decodes the image to a new bitmap. Dispose it when finished. The bitmap remains usable after the workbook is closed.
+
+```csharp
+using var bitmap = workbook.ExportChartSheet("Trend", rendering).ToSkiaBitmap();
+```
+
+You can also call `chart.ToSkiaBitmap()` for an item returned by `ExportWorksheetCharts`. Set `Format = "png"` when you want a lossless bitmap. SVG output must first be exported in a raster format.
 
 To build the optional encoder package from a checkout, run `dotnet pack ExcelOps-OpenXml-Raster/ExcelOps-OpenXml-Raster.csproj -o artifacts/chart-raster-pack`. Add the resulting directory as a local NuGet source or reference the project directly.
 
 Microsoft Excel provides the native reference through `Chart.Export`. Its encoded API returns the installed filter's output bytes directly. Select this backend on a Microsoft Excel workbook instance. Native chart sheets support embedded or linked HTML images in a chart-sheet-only export. Worksheet HTML export is unavailable in that engine. [Microsoft documentation](https://learn.microsoft.com/en-us/office/vba/api/excel.chart.export)
 
 The optional encoder uses Svg.Skia and SkiaSharp. It needs the native asset for the deployment platform and may require system font configuration. Avalonia also uses platform-specific graphics dependencies. The static renderer and encoder use no UI services. [SkiaSharp packages](https://github.com/mono/SkiaSharp/blob/main/documentation/dev/packages.md) · [Avalonia supported platforms](https://docs.avaloniaui.net/docs/supported-platforms)
+
+## Display chart images in GUI frameworks
+
+Use the PNG `chartSheet` from the [SkiaSharp raster export example](#export-raster-bytes-with-skiasharp). A worksheet chart exported with the same options works too. Each GUI framework loads the stream into its own image type. In the examples below, `chartImage` is an existing image control.
+
+### Avalonia
+
+```csharp
+using var stream = chartSheet.OpenRead();
+var bitmap = new Avalonia.Media.Imaging.Bitmap(stream);
+chartImage.Source = bitmap;
+```
+
+Dispose the bitmap after clearing or replacing it in the control. [Avalonia image guide](https://docs.avaloniaui.net/docs/how-to/image-how-to)
+
+### WPF
+
+```csharp
+using var stream = chartSheet.OpenRead();
+var bitmap = new System.Windows.Media.Imaging.BitmapImage();
+bitmap.BeginInit();
+bitmap.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+bitmap.StreamSource = stream;
+bitmap.EndInit();
+chartImage.Source = bitmap;
+```
+
+`OnLoad` loads the pixels during initialization, so the stream can be closed after `EndInit()`. [WPF BitmapImage.StreamSource](https://learn.microsoft.com/en-us/dotnet/api/system.windows.media.imaging.bitmapimage.streamsource)
+
+### .NET MAUI
+
+```csharp
+chartImage.Source = Microsoft.Maui.Controls.ImageSource.FromStream(chartSheet.OpenRead);
+```
+
+Pass `OpenRead` as a method so MAUI receives a fresh stream each time it loads the image. [MAUI ImageSource.FromStream](https://learn.microsoft.com/en-us/dotnet/api/microsoft.maui.controls.imagesource.fromstream)
+
+### Windows Forms
+
+With the [Windows image-returning methods](#image-returning-methods-on-windows) configured, assign `workbook.ExportChartSheetImage("Trend")` to `PictureBox.Image`. Dispose the returned image after clearing or replacing it in the control.
+
+Use [`ToSkiaBitmap()`](#export-raster-bytes-with-skiasharp) when drawing the chart on a SkiaSharp canvas.
 
 ## HTML
 

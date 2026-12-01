@@ -917,21 +917,32 @@ Partial Public Class OpenXmlExcelOpsTest
     <TestCase("jpeg", "image/jpeg", "jpg")>
     <TestCase("WEBP", "image/webp", "webp")>
     Public Sub OpenXmlChartExport_OptionalRasterEncoderPreservesDimensions(format As String, mime As String, extension As String)
+        Dim image As RenderedChart
         Using workbook = ChartExportWorkbook("clustered")
             Dim rendering As New ChartExportOptions With {.Backend = ChartRenderBackend.OpenXmlSvg, .Format = format,
                                                            .RasterEncoder = New SkiaChartRasterEncoder()}
-            Dim image = workbook.ExportWorksheetCharts("Data", rendering).Single()
+            image = workbook.ExportWorksheetCharts("Data", rendering).Single()
             Assert.That(image.MediaType, [Is].EqualTo(mime))
             Assert.That(image.FileExtension, [Is].EqualTo(extension))
-            Using memory = image.OpenRead(), decoded = SkiaSharp.SKBitmap.Decode(memory)
-                Assert.That(decoded, [Is].Not.Null)
-                Assert.That(decoded.Width, [Is].EqualTo(480))
-                Assert.That(decoded.Height, [Is].EqualTo(320))
-                Assert.That(decoded.GetPixel(0, 0).Alpha, [Is].GreaterThan(0))
-            End Using
             Dim html As New HtmlSheetExportOptions With {.ChartOutputMode = HtmlChartOutputMode.Embed, .ChartRendering = rendering}
             Assert.That(workbook.ExportSheetToHtml("Data", html).ToString(), Does.Contain("data:" & mime & ";base64,"))
         End Using
+
+        Using decoded = image.ToSkiaBitmap()
+            Assert.That(decoded.Width, [Is].EqualTo(480))
+            Assert.That(decoded.Height, [Is].EqualTo(320))
+            Assert.That(decoded.GetPixel(0, 0).Alpha, [Is].GreaterThan(0))
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub OpenXmlChartExport_ToSkiaBitmapReportsVectorAndInvalidInput()
+        Using workbook = ChartExportWorkbook("clustered")
+            Dim svg = workbook.ExportChartSheet("Chart tab")
+            Assert.That(Assert.Throws(Of NotSupportedException)(Sub() svg.ToSkiaBitmap()).Message, Does.Contain("raster format"))
+        End Using
+        Dim invalid = New RenderedChart(New Byte() {1, 2, 3}, "image/png", "png", "Invalid")
+        Assert.Throws(Of InvalidDataException)(Sub() invalid.ToSkiaBitmap())
     End Sub
 
     <Test>
