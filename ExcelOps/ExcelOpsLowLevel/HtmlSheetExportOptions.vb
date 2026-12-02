@@ -198,6 +198,10 @@ Namespace ExcelOps
         ''' <remarks>Use <see cref="FormulaCalculationMode.UseCachedValueOnly"/> or <see cref="FormulaCalculationMode.CalculateIfMissing"/>.</remarks>
         Public Property FormulaCalculationMode As FormulaCalculationMode = FormulaCalculationMode.UseCachedValueOnly
 
+        ''' <summary>Gets or sets whether the Open XML HTML renderer applies supported conditional styles.</summary>
+        ''' <remarks>Defaults to false. Use CalculateIfMissing to evaluate rule formulas and their precedents when needed.</remarks>
+        Public Property RenderConditionalFormatting As Boolean
+
         ''' <summary>Gets or sets the text displayed for a formula without a result.</summary>
         ''' <value>The replacement text. An empty string displays a blank cell. Nothing raises <see cref="MissingCalculatedCellValueException"/>.</value>
         ''' <remarks>The renderer HTML-encodes this text. Calculation exceptions are propagated.</remarks>

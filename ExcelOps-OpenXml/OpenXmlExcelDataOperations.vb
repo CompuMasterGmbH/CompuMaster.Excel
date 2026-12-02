@@ -367,6 +367,7 @@ Namespace ExcelOps
                 _formulaRanges.Clear()
                 _authoredDynamicMetadata = Nothing
                 _editedStyles = Nothing
+                _editedTheme = Nothing
                 _workbookChanged = False
                 _calculationChainInvalid = False
                 _recalculateOnOpen = False
@@ -437,19 +438,7 @@ Namespace ExcelOps
             Dim temporaryFile As New FileStream(temporaryPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None)
             Try
                 Using output = temporaryFile
-                    Dim removeVba = _vbaProjectRemoved OrElse IsMacroFree(documentType)
-                    If encryption Is Nothing Then
-                        WritePackage(output, clearCache, documentType, removeVba)
-                    Else
-                        Using plaintext As New MemoryStream()
-                            Try
-                                WritePackage(plaintext, clearCache, documentType, removeVba)
-                                OfficePackageEncryption.WritePackage(plaintext, output, encryption)
-                            Finally
-                                Array.Clear(plaintext.GetBuffer(), 0, CInt(plaintext.Length))
-                            End Try
-                        End Using
-                    End If
+                    WriteWorkbookOutput(output, clearCache, documentType, encryption)
                 End Using
                 If File.Exists(destination) Then
                     File.Replace(temporaryPath, destination, Nothing)
@@ -459,6 +448,22 @@ Namespace ExcelOps
             Finally
                 File.Delete(temporaryPath)
             End Try
+        End Sub
+
+        Private Sub WriteWorkbookOutput(output As Stream, clearCache As Boolean, documentType As SpreadsheetDocumentType, encryption As OfficeFileEncryption)
+            Dim removeVba = _vbaProjectRemoved OrElse IsMacroFree(documentType)
+            If encryption Is Nothing Then
+                WritePackage(output, clearCache, documentType, removeVba)
+            Else
+                Using plaintext As New MemoryStream()
+                    Try
+                        WritePackage(plaintext, clearCache, documentType, removeVba)
+                        OfficePackageEncryption.WritePackage(plaintext, output, encryption)
+                    Finally
+                        Array.Clear(plaintext.GetBuffer(), 0, CInt(plaintext.Length))
+                    End Try
+                End Using
+            End If
         End Sub
 
         ''' <inheritdoc/>
@@ -477,22 +482,26 @@ Namespace ExcelOps
             End If
 
             Using copy = Clone()
-                If _formulaSession Is Nothing Then
-                    copy.RecalculateAll()
-                Else
-                    Dim session = _formulaSession.Snapshot()
-                    Dim workbooks = session.Workbooks.ToDictionary(Function(item) item.Key,
-                        Function(item) If(item.Value Is Me, copy, item.Value), StringComparer.OrdinalIgnoreCase)
-                    Dim copySession As New ExcelFormulaSessionSnapshot(workbooks, session.Functions, session.RtdProviders, session.ActiveWorkbook,
-                        session.ActiveCell, session.Revision)
-                    Dim calculation As New FormulaCalculation(copy, copySession, Me.FilePath)
-                    calculation.RecalculateWorkbook()
-                    calculation.Commit()
-                    copy.RecalculationRequired = False
-                End If
+                RecalculateWorkbookCopy(copy)
                 copy._fileEncryption = encryption
                 copy.SaveAs(destination, recalculateWorkbook:=False, cachedCalculationsOption)
             End Using
+        End Sub
+
+        Private Sub RecalculateWorkbookCopy(copy As OpenXmlExcelDataOperations)
+            If _formulaSession Is Nothing Then
+                copy.RecalculateAll()
+            Else
+                Dim session = _formulaSession.Snapshot()
+                Dim workbooks = session.Workbooks.ToDictionary(Function(item) item.Key,
+                    Function(item) If(item.Value Is Me, copy, item.Value), StringComparer.OrdinalIgnoreCase)
+                Dim copySession As New ExcelFormulaSessionSnapshot(workbooks, session.Functions, session.RtdProviders, session.ActiveWorkbook,
+                    session.ActiveCell, session.Revision)
+                Dim calculation As New FormulaCalculation(copy, copySession, Me.FilePath)
+                calculation.RecalculateWorkbook()
+                calculation.Commit()
+                copy.RecalculationRequired = False
+            End If
         End Sub
 
         ''' <inheritdoc/>
@@ -571,7 +580,7 @@ Namespace ExcelOps
             Dim sourceWorkbook = WorkbookPart
             Dim linkedPaths = ResolvedSessionLinks(sourceWorkbook)
             _source.WriteTo(output)
-            If Not (_workbookChanged OrElse _editedStyles IsNot Nothing OrElse _changedSheets.Count > 0 OrElse _changedChartSheets.Count > 0 OrElse _calculationChainInvalid OrElse
+            If Not (_workbookChanged OrElse _editedStyles IsNot Nothing OrElse _editedTheme IsNot Nothing OrElse _changedTables.Count > 0 OrElse _changedSheets.Count > 0 OrElse _changedChartSheets.Count > 0 OrElse _calculationChainInvalid OrElse
                     _automaticCalculation.HasValue OrElse _recalculateOnOpen OrElse clearCache OrElse _discardSavedChartCaches OrElse
                     linkedPaths.Count > 0 OrElse
                     (removeVba AndAlso sourceWorkbook.VbaProjectPart IsNot Nothing) OrElse
@@ -610,6 +619,12 @@ Namespace ExcelOps
                 Dim stylePart = If(target.WorkbookStylesPart, target.AddNewPart(Of WorkbookStylesPart)())
                 Using output = stylePart.GetStream(FileMode.Create, FileAccess.Write)
                     _editedStyles.Save(output)
+                End Using
+            End If
+            If _editedTheme IsNot Nothing Then
+                Dim themePart = If(target.ThemePart, target.AddNewPart(Of ThemePart)())
+                Using output = themePart.GetStream(FileMode.Create, FileAccess.Write)
+                    _editedTheme.Save(output)
                 End Using
             End If
             If _authoredDynamicMetadata IsNot Nothing Then

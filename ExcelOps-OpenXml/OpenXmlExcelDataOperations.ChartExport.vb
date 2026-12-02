@@ -73,7 +73,7 @@ Namespace ExcelOps
             Dim root = ReadWorksheetDrawing(drawing)
             Dim format = ChartFormat(options)
             Dim palette As String() = Nothing
-            Dim scheme = WorkbookPart.ThemePart?.Theme?.ThemeElements?.FontScheme
+            Dim scheme = CurrentTheme?.ThemeElements?.FontScheme
             Dim font = scheme?.MinorFont?.LatinFont?.Typeface?.Value
             Dim majorFont = scheme?.MajorFont?.LatinFont?.Typeface?.Value
             Dim date1904 = If(WorkbookPart.Workbook.WorkbookProperties?.Date1904?.Value, False)

@@ -510,6 +510,114 @@ formatting.SetRowHeight("Sheet1", 0, 24);
 
 The formatting applies to the XLSX output. The HTML exporter displays the style properties listed in the [engine guide](README.md).
 
+### Read, copy, and customize styles
+
+Read a stored style with `GetCellFormatting`. The returned properties include inherited row and column styles. Read `FontStyleColor`, `FillStyleColor`, or a border's `StyleColor` to distinguish RGB, indexed and design colors and retain Excel's tint value. `CopyCellFormatting` transfers all stored formatting, including properties outside the typed patch. It also maps style records into a destination workbook.
+
+```csharp
+var source = new ExcelCell("Report", "B2", ExcelCell.ValueTypes.All);
+var header = new ExcelRange("Summary", "B1:F1");
+template.CopyCellFormatting(source, result, header, preserveThemeReferences: true);
+var before = result.GetThemeColors()[ExcelThemeColorSlot.Accent1];
+result.SetThemeColors(new Dictionary<ExcelThemeColorSlot, Color>
+{
+    [ExcelThemeColorSlot.Accent1] = Color.ForestGreen
+});
+result.ApplyCellFormatting(header, new ExcelCellFormatting
+{
+    BottomBorder = ExcelCellBorder.FromStyleColor(
+        ExcelBorderLineStyle.Medium, new ExcelStyleColor(ExcelThemeColorSlot.Accent1, -0.15)),
+    Underline = ExcelFontUnderline.Single
+});
+```
+
+By default, copying between different designs resolves the source colors to keep their appearance. Pass `preserveThemeReferences: true` to use the destination palette. `SetThemeColors` changes the specified slots and preserves existing palette references. Fixed RGB colors keep their values. Use `CopyWorkbookThemeFrom` to apply the palette, fonts and effects of another workbook. Theme definitions that depend on separate parts require an already prepared template. [Excel design colors and fonts](https://support.microsoft.com/en-us/office/foundations-experiences/change-a-theme-and-make-it-the-default-in-word-or-excel)
+
+Use `AddNamedCellStyle` to derive a named style from a cell, `ApplyNamedCellStyle` to assign it to a range, and `GetCellStyleName` to inspect the association. Rename or remove custom style names with `RenameNamedCellStyle` and `RemoveNamedCellStyle`. The style records used by existing cells remain available after removing a custom name.
+
+### Edit sheet views and print settings
+
+Use `SetWorksheetTabColor` with an `ExcelStyleColor` to give a tab a fixed RGB or design color. `CopySheet` and `MoveSheet` preserve the tab color settings. An RGB tab keeps its color. A theme-based tab keeps its palette slot and tint, so its appearance follows the destination workbook's effective palette. Replacing the content of an existing sheet with `CopySheetContent` keeps that sheet's tab color. Use `SetFrozenPanes("Summary", 2, 1)` to freeze two rows and the leftmost column. The zoom, gridlines, row and column dimensions, and outline methods operate on stored worksheet settings. The view methods target the first workbook view.
+
+```csharp
+result.SetWorksheetPrintSettings("Summary", new ExcelWorksheetPrintSettings
+{
+    PrintArea = "Summary!$A$1:$H$40",
+    PrintTitles = "Summary!$1:$2,Summary!$A:$A",
+    Landscape = true,
+    FitToPage = true,
+    FitToWidth = 1,
+    FitToHeight = 0,
+    Header = "&CQuarterly Report",
+    Footer = "&RPage &P",
+    RowBreaks = new[] { 20 }
+});
+```
+
+Print areas and titles use stored Excel formula syntax. Headers and footers in this API target ordinary pages. An existing first-page or even-page definition stays in the workbook. [Excel print areas](https://support.microsoft.com/en-us/excel/set-or-clear-a-print-area-on-a-worksheet)
+
+### Edit rules and tables and exchange data
+
+Use `SetDataValidation` for the validation metadata of a rectangle. Excel applies the validation when users edit that range. Pass null to remove a classic rule whose range matches exactly. `GetDataValidations` reports classic rules, including multiple stored ranges.
+
+```csharp
+var cells = new ExcelRange("Summary", "B2:B20");
+result.SetDataValidation(cells, new ExcelDataValidationRule
+{
+    Type = ExcelValidationType.Whole,
+    Comparison = ExcelRuleOperator.Between,
+    Formula1 = "1",
+    Formula2 = "20",
+});
+result.SetConditionalFormattingRule(cells, new ExcelConditionalRule
+{
+    Type = "cellIs",
+    Comparison = ExcelRuleOperator.GreaterThan,
+    Formula1 = "10",
+    Formatting = new ExcelCellFormatting { FillColor = Color.Gold }
+});
+var displayStyle = result.GetDisplayedCellFormatting(
+    new ExcelCell("Summary", "B2", ExcelCell.ValueTypes.All));
+```
+
+The displayed style follows classic rule priority and Stop If True. Literal comparisons can use stored cell values. Pass `calculateRules: true` for expression rules and calculated operands. For HTML, set `RenderConditionalFormatting = true` and use `FormulaCalculationMode.CalculateIfMissing` to permit rule formula evaluation. Classic color scales, data bars and icon sets can also be edited. HTML uses a background color for a color scale, a visible bar for a data bar and a symbol for an icon set. Formula thresholds require rule calculation. Unsupported classic rule types fail explicitly when encountered in the display path. Extended rules are retained in the workbook. Extended data bar styling is outside these APIs.
+
+```csharp
+result.WriteRangeValues(new ExcelCell("Summary", "A1", ExcelCell.ValueTypes.All),
+    new object[,] { { "Region", "Sales" }, { "East", 12 }, { "West", 8 } });
+var table = new ExcelRange("Summary", "A1:B3");
+result.SortRangeValues(table, new[] { new ExcelSortKey(1, descending: true) });
+result.AddExcelTable(table, "QuarterlySales");
+result.SetExcelTableValueFilters("Summary", "QuarterlySales",
+    new[] { new ExcelValueFilter(0, new[] { "East" }) });
+result.SetDefinedName(new ExcelDefinedName("QuarterAmounts", "Summary!$B$2:$B$3"));
+using var output = new MemoryStream();
+result.SaveCopyTo(output, SaveOptionsForDisabledCalculationEngines.NoReset);
+```
+
+Matrix writes validate the rectangle and the supplied values before changing the workbook. Use `ReadRangeValues(cells, FormulaCalculationMode.UseCachedValueOnly)` to read a rectangular, zero-based matrix. Formula-free sort ranges can retain explicit cell styles and keep tied rows in their original order. Resolve merged cells, annotations and active filters before sorting a decorated range. Value filters match displayed values, and the engine reapplies row visibility when you set them. A table must have unique text headers. `ResizeExcelTable` can change its data row count while retaining its header and columns. Tables with totals, calculated columns or an active filter require additional handling. `SaveCopyTo` writes the current package type and encryption configuration and leaves the caller's stream open. [Excel table overview](https://support.microsoft.com/en-us/excel/overview-of-excel-tables)
+
+### Edit pictures, charts, hyperlinks, and notes
+
+```csharp
+var logo = result.AddWorksheetPicture(new ExcelRange("Summary", "D2:F4"),
+    File.ReadAllBytes("logo.png"), "image/png", "Logo", "Company name");
+result.MoveWorksheetPicture(logo, new ExcelRange("Summary", "E2:G4"));
+var chart = result.GetWorksheetChartObjects("Summary").First();
+result.SetWorksheetChartTitle("Summary", chart.Id, "Sales by region");
+result.SetWorksheetChartSeriesRanges("Summary", chart.Id, 0,
+    new ExcelRange("Summary", "B2:B3"), new ExcelRange("Summary", "A2:A3"));
+var noteCell = new ExcelCell("Summary", "A1", ExcelCell.ValueTypes.All);
+result.SetCellNote(noteCell, new ExcelCellNote("Report heading", "Analyst"));
+result.SetCellHyperlink(noteCell, new ExcelCellHyperlink
+{
+    Target = new Uri("https://example.org/reports"),
+    ScreenTip = "Open reports"
+});
+```
+
+The drawing editing API uses top-level objects and stable drawing identifiers within a sheet. New pictures accept PNG, JPEG and GIF bytes. A move sets the object's two-cell anchor from the requested rectangle. Chart title and series edits target classic charts. Use a single row or column for series ranges. Worksheet notes use legacy Excel notes. Threaded comments are retained as a separate stored feature.
+
 ## Functions that require other engines or data sources
 
 The [function catalog](../tools/excel-function-catalog.csv) tracks evaluator support. The examples below show how to handle formulas that fall outside the current Open XML evaluator. When a workbook already contains the Excel result, a cached-only read or export can use it. A missing cached result requires a calculation engine or an application-supplied result. Open XML reports an unsupported fresh calculation through `FormulaComplexityNotSupportedException`. The EPPlus 4 formula compiler can return the worksheet error `#NAME?` for an unknown function.

@@ -343,23 +343,26 @@ Namespace ExcelOps
         Public Overrides Sub WriteCellValue(Of T)(sheetName As String, rowIndex As Integer, columnIndex As Integer, value As T)
             WorkbookApplicationCallback.ThrowIfActive()
             Using LockWorkbookOperation()
-                If TypeOf value Is DateTime Then
-                    Dim serial = CType(CType(value, Object), DateTime).ToOADate()
-                    If If(WorkbookPart.Workbook.WorkbookProperties?.Date1904?.Value, False) Then serial -= 1462
-                    Dim numberFormat As String = Nothing
-                    If String.Equals(LookupCellFormat(sheetName, rowIndex, columnIndex), "General", StringComparison.OrdinalIgnoreCase) Then
-                        If System.Math.Abs(serial) < 1 Then
-                            numberFormat = "h:mm:ss AM/PM"
-                        Else
-                            numberFormat = If(serial = System.Math.Truncate(serial), "m/d/yy", "m/d/yy h:mm")
-                        End If
-                    End If
-                    EditCell(sheetName, rowIndex, columnIndex, CreateCellPayload(serial), numberFormat:=numberFormat)
-                Else
-                    EditCell(sheetName, rowIndex, columnIndex, CreateCellPayload(value))
-                End If
+                Dim item = PrepareCellValue(sheetName, rowIndex, columnIndex, value)
+                EditCell(sheetName, rowIndex, columnIndex, item.Payload, numberFormat:=item.NumberFormat)
             End Using
         End Sub
+
+        Private Function PrepareCellValue(sheetName As String, rowIndex As Integer, columnIndex As Integer,
+                                          value As Object) As (Payload As Cell, NumberFormat As String)
+            If Not TypeOf value Is DateTime Then Return (CreateCellPayload(value), Nothing)
+            Dim serial = DirectCast(value, DateTime).ToOADate()
+            If If(WorkbookPart.Workbook.WorkbookProperties?.Date1904?.Value, False) Then serial -= 1462
+            Dim numberFormat As String = Nothing
+            If String.Equals(LookupCellFormat(sheetName, rowIndex, columnIndex), "General", StringComparison.OrdinalIgnoreCase) Then
+                If System.Math.Abs(serial) < 1 Then
+                    numberFormat = "h:mm:ss AM/PM"
+                Else
+                    numberFormat = If(serial = System.Math.Truncate(serial), "m/d/yy", "m/d/yy h:mm")
+                End If
+            End If
+            Return (CreateCellPayload(serial), numberFormat)
+        End Function
 
         Private Function CreateCellPayload(value As Object) As Cell
             Dim payload As New Cell()

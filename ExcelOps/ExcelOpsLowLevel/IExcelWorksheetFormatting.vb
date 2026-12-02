@@ -42,8 +42,22 @@ Namespace ExcelOps
         ''' <summary>Gets or sets the font RGB color.</summary>
         Public Property FontColor As Color?
 
+        ''' <summary>Gets or sets the stored font color, including theme and indexed references.</summary>
+        ''' <remarks>Specify either this property or FontColor when applying a patch.</remarks>
+        Public Property FontStyleColor As ExcelStyleColor
+
+        ''' <summary>Gets or sets the underline style.</summary>
+        Public Property Underline As ExcelFontUnderline?
+
+        ''' <summary>Gets or sets whether to strike through the text.</summary>
+        Public Property Strikethrough As Boolean?
+
         ''' <summary>Gets or sets a solid background color. Use Color.Empty to clear the background.</summary>
         Public Property FillColor As Color?
+
+        ''' <summary>Gets or sets the stored solid fill color, including theme and indexed references.</summary>
+        ''' <remarks>Specify either this property or FillColor when applying a patch.</remarks>
+        Public Property FillStyleColor As ExcelStyleColor
 
         ''' <summary>Gets or sets horizontal alignment.</summary>
         Public Property HorizontalAlignment As ExcelHorizontalAlignment?
@@ -54,11 +68,47 @@ Namespace ExcelOps
         ''' <summary>Gets or sets whether cell contents wrap.</summary>
         Public Property WrapText As Boolean?
 
+        ''' <summary>Gets or sets the text rotation from -90 through 90 degrees, or 255 for stacked text.</summary>
+        Public Property TextRotation As Integer?
+
+        ''' <summary>Gets or sets whether text shrinks to fit the cell.</summary>
+        Public Property ShrinkToFit As Boolean?
+
+        ''' <summary>Gets or sets the stored alignment indent from 0 through 250.</summary>
+        Public Property Indent As Integer?
+
         ''' <summary>Gets or sets the border along the outer edges of the range.</summary>
         Public Property OutsideBorder As ExcelCellBorder
 
         ''' <summary>Gets or sets the border between cells inside the range.</summary>
         Public Property InsideBorder As ExcelCellBorder
+
+        ''' <summary>Gets or sets the left edge of the range, taking precedence over OutsideBorder.</summary>
+        Public Property LeftBorder As ExcelCellBorder
+
+        ''' <summary>Gets or sets the right edge of the range, taking precedence over OutsideBorder.</summary>
+        Public Property RightBorder As ExcelCellBorder
+
+        ''' <summary>Gets or sets the top edge of the range, taking precedence over OutsideBorder.</summary>
+        Public Property TopBorder As ExcelCellBorder
+
+        ''' <summary>Gets or sets the bottom edge of the range, taking precedence over OutsideBorder.</summary>
+        Public Property BottomBorder As ExcelCellBorder
+
+        ''' <summary>Gets or sets the borders between rows, taking precedence over InsideBorder.</summary>
+        Public Property HorizontalInsideBorder As ExcelCellBorder
+
+        ''' <summary>Gets or sets the borders between columns, taking precedence over InsideBorder.</summary>
+        Public Property VerticalInsideBorder As ExcelCellBorder
+
+        ''' <summary>Gets or sets the shared diagonal line style for each cell.</summary>
+        Public Property DiagonalBorder As ExcelCellBorder
+
+        ''' <summary>Gets or sets whether the diagonal is drawn upwards.</summary>
+        Public Property DiagonalUp As Boolean?
+
+        ''' <summary>Gets or sets whether the diagonal is drawn downwards.</summary>
+        Public Property DiagonalDown As Boolean?
     End Class
 
     ''' <summary>Specifies the horizontal placement of cell contents.</summary>
@@ -95,13 +145,31 @@ Namespace ExcelOps
         Public Sub New(style As ExcelBorderLineStyle, Optional color As Color? = Nothing)
             Me.Style = style
             Me.Color = color
+            If color.HasValue AndAlso Not color.Value.IsEmpty Then Me.StyleColor = New ExcelStyleColor(color.Value)
         End Sub
+
+        Private Sub New(style As ExcelBorderLineStyle, color As ExcelStyleColor)
+            Me.Style = style
+            Me.StyleColor = color
+            Me.Color = color?.Rgb
+        End Sub
+
+        ''' <summary>Creates a border with a stored color reference.</summary>
+        ''' <param name="style">The line style, or None to clear the edge.</param>
+        ''' <param name="color">An RGB, theme, indexed or automatic color reference.</param>
+        ''' <returns>The border description.</returns>
+        Public Shared Function FromStyleColor(style As ExcelBorderLineStyle, color As ExcelStyleColor) As ExcelCellBorder
+            Return New ExcelCellBorder(style, color)
+        End Function
 
         ''' <summary>Gets the line style of the border.</summary>
         Public ReadOnly Property Style As ExcelBorderLineStyle
 
         ''' <summary>Gets the RGB color of the border, if specified.</summary>
         Public ReadOnly Property Color As Color?
+
+        ''' <summary>Gets the stored color reference, including its palette slot and tint.</summary>
+        Public ReadOnly Property StyleColor As ExcelStyleColor
     End Class
 
     ''' <summary>Specifies the line style of a cell border.</summary>
@@ -120,6 +188,20 @@ Namespace ExcelOps
         Dashed
         ''' <summary>Uses a dotted line.</summary>
         Dotted
+        ''' <summary>Uses a hairline.</summary>
+        Hair
+        ''' <summary>Uses a medium dashed line.</summary>
+        MediumDashed
+        ''' <summary>Uses a dash-dot line.</summary>
+        DashDot
+        ''' <summary>Uses a medium dash-dot line.</summary>
+        MediumDashDot
+        ''' <summary>Uses a dash-dot-dot line.</summary>
+        DashDotDot
+        ''' <summary>Uses a medium dash-dot-dot line.</summary>
+        MediumDashDotDot
+        ''' <summary>Uses a slanted dash-dot line.</summary>
+        SlantDashDot
     End Enum
 
 End Namespace

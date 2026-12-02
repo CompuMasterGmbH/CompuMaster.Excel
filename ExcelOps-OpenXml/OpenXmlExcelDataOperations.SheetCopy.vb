@@ -468,6 +468,7 @@ Namespace ExcelOps
             ResetCalculationDependencies()
             _workbookChanged = False
             _editedStyles = Nothing
+            _editedTheme = Nothing
             _calculationChainInvalid = False
             RecalculationRequired = True
             Return retired
