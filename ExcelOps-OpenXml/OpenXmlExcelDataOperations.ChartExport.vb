@@ -65,8 +65,10 @@ Namespace ExcelOps
                                              Optional validateOnFirstChart As Boolean = False,
                                              Optional htmlOptions As HtmlSheetExportOptions = Nothing,
                                              Optional htmlMedia As HtmlExportMedia = Nothing,
-                                             Optional onRendered As Action(Of RenderedChart, ChartRectangle, Integer, HtmlGraphic) = Nothing) As List(Of (Image As RenderedChart, Anchor As ChartRectangle))
-            Dim result As New List(Of (Image As RenderedChart, Anchor As ChartRectangle))
+                                             Optional onRendered As Action(Of RenderedChart, ChartRectangle, Integer, HtmlGraphic) = Nothing,
+                                             Optional onUnsupported As Action(Of String, Exception) = Nothing,
+                                             Optional readValue As Func(Of String, Integer, Integer, Cell, Object) = Nothing) As List(Of (Image As RenderedChart, Anchor As ChartRectangle, Order As Integer))
+            Dim result As New List(Of (Image As RenderedChart, Anchor As ChartRectangle, Order As Integer))
             If drawing Is Nothing Then Return result
             Dim root = ReadWorksheetDrawing(drawing)
             Dim format = ChartFormat(options)
@@ -123,12 +125,12 @@ Namespace ExcelOps
                         Dim svg As Byte()
                         Dim title As String
                         If classicPart IsNot Nothing Then
-                            Dim model = New OpenXmlChartModel(chartSpace, palette, Function(formula) ReadChartReference(formula, referenceSheet, htmlOptions),
+                            Dim model = New OpenXmlChartModel(chartSpace, palette, Function(formula) ReadChartReference(formula, referenceSheet, htmlOptions, readValue),
                                                               Function(id) ReadEmbeddedChartPicture(classicPart, id, htmlMedia))
                             svg = OpenXmlChartSvg.Render(model, name, placement.Width, placement.Height, If(font, "Calibri"), date1904, majorFont)
                             title = model.Title
                         Else
-                            Dim model = New OpenXmlExtendedChart(chartSpace, Function(formula, levelRows) ReadExtendedChartReference(formula, referenceSheet, levelRows, htmlOptions),
+                            Dim model = New OpenXmlExtendedChart(chartSpace, Function(formula, levelRows) ReadExtendedChartReference(formula, referenceSheet, levelRows, htmlOptions, readValue),
                                                                  options?.MapRegionSource)
                             svg = model.Render(name, placement.Width, placement.Height, If(font, "Calibri"), palette)
                             title = model.Title
@@ -141,10 +143,12 @@ Namespace ExcelOps
                             End If
                             onRendered(image, rectangle, order, htmlMedia.ReadChart(image, requireSvg:=(format = "svg")))
                         End If
-                        result.Add((image, rectangle))
+                        result.Add((image, rectangle, order))
                     Next
                 Catch ex As NotSupportedException
-                    Throw New NotSupportedException($"Unable to render chart '{name}' on sheet '{sheetName}': {ex.Message}", ex)
+                    Dim message = $"Unable to render chart '{name}' on sheet '{sheetName}': {ex.Message}"
+                    If onUnsupported Is Nothing Then Throw New NotSupportedException(message, ex)
+                    onUnsupported(message, ex)
                 Catch ex As InvalidDataException When htmlMedia IsNot Nothing
                     Throw New InvalidDataException($"Unable to render chart '{name}' on sheet '{sheetName}': {ex.Message}", ex)
                 End Try
@@ -245,11 +249,12 @@ Namespace ExcelOps
             Friend ReadOnly Rows As Lazy(Of Long())
             Friend ReadOnly Columns As Lazy(Of Long())
 
-            Friend Sub New(worksheet As WorksheetPart)
+            Friend Sub New(worksheet As WorksheetPart, Optional useExactRowPoints As Boolean = False,
+                           Optional readColumnPositions As Func(Of Long()) = Nothing)
                 Dim format = worksheet.Worksheet.GetFirstChild(Of SheetFormatProperties)()
-                Rows = New Lazy(Of Long())(Function() ReadChartRowPositions(GetSheetData(worksheet), format))
-                Columns = New Lazy(Of Long())(Function() ReadChartColumnPositions(
-                    worksheet.Worksheet.GetFirstChild(Of Columns)(), DefaultChartColumnWidth(format), 7))
+                Rows = New Lazy(Of Long())(Function() ReadChartRowPositions(GetSheetData(worksheet), format, useExactRowPoints))
+                Columns = New Lazy(Of Long())(If(readColumnPositions, Function() ReadChartColumnPositions(
+                    worksheet.Worksheet.GetFirstChild(Of Columns)(), DefaultChartColumnWidth(format), 7)))
             End Sub
 
             Friend Function Rectangle(firstRow As Integer, lastRow As Integer, firstColumn As Integer, lastColumn As Integer) As ChartRectangle
@@ -306,11 +311,13 @@ Namespace ExcelOps
             Return positions(index.Value) + If(CType(marker.Element(DrawingNamespace + (coordinate & "Off")), Long?), 0L)
         End Function
 
-        Private Function ReadChartReference(formula As String, defaultSheet As String, htmlOptions As HtmlSheetExportOptions) As String()
-            Return ReadChartReferenceLevels(formula, defaultSheet, False, False, htmlOptions).Single()
+        Private Function ReadChartReference(formula As String, defaultSheet As String, htmlOptions As HtmlSheetExportOptions,
+                                            readValue As Func(Of String, Integer, Integer, Cell, Object)) As String()
+            Return ReadChartReferenceLevels(formula, defaultSheet, False, False, htmlOptions, readValue).Single()
         End Function
 
-        Private Function ReadExtendedChartReference(formula As String, defaultSheet As String, rowsAreLevels As Boolean, htmlOptions As HtmlSheetExportOptions) As String()()
+        Private Function ReadExtendedChartReference(formula As String, defaultSheet As String, rowsAreLevels As Boolean,
+                                                    htmlOptions As HtmlSheetExportOptions, readValue As Func(Of String, Integer, Integer, Cell, Object)) As String()()
             Dim current = formula.Trim().TrimStart("="c)
             Dim names = WorkbookPart.Workbook.DefinedNames
             Dim visited As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
@@ -324,10 +331,11 @@ Namespace ExcelOps
                 If definition Is Nothing Then Exit While
                 current = definition.Text.Trim().TrimStart("="c)
             End While
-            Return ReadChartReferenceLevels(current, defaultSheet, True, rowsAreLevels, htmlOptions)
+            Return ReadChartReferenceLevels(current, defaultSheet, True, rowsAreLevels, htmlOptions, readValue)
         End Function
 
-        Private Function ReadChartReferenceLevels(formula As String, defaultSheet As String, allowRectangle As Boolean, rowsAreLevels As Boolean, htmlOptions As HtmlSheetExportOptions) As String()()
+        Private Function ReadChartReferenceLevels(formula As String, defaultSheet As String, allowRectangle As Boolean, rowsAreLevels As Boolean,
+                                                  htmlOptions As HtmlSheetExportOptions, readValue As Func(Of String, Integer, Integer, Cell, Object)) As String()()
             Dim reference = ChartCellReference.Match(formula.Trim())
             If Not reference.Success Then Throw New NotSupportedException($"Chart data reference '{formula}' requires a saved chart cache.")
             Dim sheet = If(reference.Groups("sheet").Success, reference.Groups("sheet").Value, defaultSheet)
@@ -358,7 +366,7 @@ Namespace ExcelOps
                         points(point) = ResolveHtmlCellText(sheet, row, column, htmlOptions,
                             Function() ReadChartPoint(sheet, row, column, GetCell(sheet, row, column)))
                     Else
-                        points(point) = ReadChartPoint(sheet, row, column, cell)
+                        points(point) = ReadChartPoint(sheet, row, column, cell, readValue)
                     End If
                 Next
                 levels(level) = points
@@ -366,8 +374,9 @@ Namespace ExcelOps
             Return levels
         End Function
 
-        Private Function ReadChartPoint(sheet As String, row As Integer, column As Integer, cell As Cell) As String
-            Dim value = ReadCellValue(sheet, row, column, cell)
+        Private Function ReadChartPoint(sheet As String, row As Integer, column As Integer, cell As Cell,
+                                        Optional readValue As Func(Of String, Integer, Integer, Cell, Object) = Nothing) As String
+            Dim value = If(readValue Is Nothing, ReadCellValue(sheet, row, column, cell), readValue(sheet, row, column, cell))
             If TypeOf value Is DateTime Then value = DirectCast(value, DateTime).ToOADate()
             Return If(value Is Nothing, Nothing, Convert.ToString(value, CultureInfo.InvariantCulture))
         End Function

@@ -35,6 +35,20 @@ Namespace ExcelOps
             End Get
         End Property
 
+        ''' <inheritdoc/>
+        ''' <remarks>EPPlus 4 supports empty selections as a no-op and rejects nonempty partial cell insertions.</remarks>
+        Public Overrides Sub AddCells(sheetName As String, rowIndex As Integer, columnIndex As Integer, rows As Integer, columns As Integer, shiftDirection As CellInsertShiftDirection, updateFormulasAndReferences As Boolean)
+            If IsEmptyStructuralCellRange(sheetName, rows, columns) Then Return
+            Throw New NotSupportedException(Me.EngineName & " doesn't expose a supported public cell insert API")
+        End Sub
+
+        ''' <inheritdoc/>
+        ''' <remarks>EPPlus 4 supports empty selections as a no-op and rejects nonempty partial cell removals.</remarks>
+        Public Overrides Sub RemoveCells(sheetName As String, rowIndex As Integer, columnIndex As Integer, rows As Integer, columns As Integer, shiftDirection As CellRemoveShiftDirection, updateFormulasAndReferences As Boolean)
+            If IsEmptyStructuralCellRange(sheetName, rows, columns) Then Return
+            Throw New NotSupportedException(Me.EngineName & " doesn't expose a supported public cell remove API")
+        End Sub
+
         ''' <summary>
         ''' Creates or opens a workbook (reminder: set System.Threading.Thread.CurrentThread.CurrentCulture as required BEFORE creating the instance to ensure the engine uses the correct culture later on).
         ''' </summary>

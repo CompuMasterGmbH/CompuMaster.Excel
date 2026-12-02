@@ -191,16 +191,16 @@ Namespace ExcelOps
         Protected Friend MustOverride ReadOnly Property DefaultCalculationOptions() As ExcelEngineDefaultOptions
 
         ''' <summary>
-        ''' Defines whether the engine automatically updates formulas and references during structural worksheet changes.
+        ''' Defines the engine default for updating formulas and references during structural worksheet changes.
         ''' </summary>
         ''' <remarks>
-        ''' Engine implementations must return the behavior they can actually provide. If an engine always updates formulas and references, this property must return true. If it never updates them, this property must return false.
+        ''' Legacy overloads use this setting. An engine that supports only one mode returns that mode.
         ''' </remarks>
         ''' <returns>True if formulas and references are automatically updated during structural worksheet changes; otherwise false.</returns>
         Protected Friend MustOverride ReadOnly Property AutomaticallyUpdatesFormulasAndReferencesForStructuralChanges As Boolean
 
         ''' <summary>
-        ''' Validates the requested formula/reference update behavior.
+        ''' Validates the requested formula and reference behavior for an operation that supports only the engine default.
         ''' </summary>
         ''' <param name="updateFormulasAndReferences">Requested behavior for automatic formula/reference updates.</param>
         ''' <exception cref="NotSupportedException">The engine cannot provide the requested formula/reference update behavior.</exception>

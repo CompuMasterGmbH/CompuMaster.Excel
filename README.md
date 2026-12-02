@@ -60,6 +60,17 @@ Formula syntax covers function names, argument separators and numeric literals. 
 | EPPlus 8.4 | English function names and commas between arguments. [EPPlus formula calculation](https://epplussoftware.com/docs/formulas-and-filters/formula-calculation/) | EPPlus 8.4 exposes no general evaluation culture in `ExcelCalculationOption`. [EPPlus calculation options](https://epplussoftware.com/docs/api/8.0/OfficeOpenXml.FormulaParsing.ExcelCalculationOption/) |
 | Spire.XLS 13.2.4 and FreeSpire.XLS 12.7.0 | Both tested versions evaluated `=SUM(1.5,2)` and returned `#NAME?` for `=SUMME(1,5;2)` with `de-DE`. | Spire has a native `Workbook.CultureInfo` property. In both tested versions, `VALUE("1,5")` returned 15 with `de-DE`. The ExcelOps Spire adapters do not map the common option to the native property. [Spire Workbook.CultureInfo reference](https://www.e-iceblue.com/apireference/net/Spire.XLS/html/d341e801-b15a-f77c-1014-9ec675244cd3.htm) |
 
+### PDF export and printing by engine
+
+| Engine | PDF output | Printing |
+| --- | --- | --- |
+| Open XML | Headless worksheet, chart sheet, ordered selection and workbook PDF on Windows and Linux. File and stream output. | Print-ready PDF using saved worksheet layout. |
+| Microsoft Excel | Native workbook, worksheet and chart-sheet PDF files on Windows with Excel installed. | Windows printer and driver-managed print-to-file. |
+| FreeSpire.XLS and Spire.XLS | Workbook and worksheet PDF files subject to the edition's conversion limits. | Windows printer and driver-managed print-to-file. |
+| EPPlus engines | PDF export unavailable through ExcelOps. | ExcelOps printer output unavailable. |
+
+See the [Open XML PDF guide](ExcelOps-OpenXml/pdf-export.md) for examples, runtime requirements and layout limits.
+
 ### Common helper libraries
 
   * **CompuMaster.EPPlus4** 

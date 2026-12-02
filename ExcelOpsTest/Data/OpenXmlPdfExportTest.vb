@@ -1,0 +1,369 @@
+﻿Imports System.Globalization
+Imports System.IO
+Imports System.Text
+Imports CompuMaster.Excel.ExcelOps
+Imports DocumentFormat.OpenXml
+Imports DocumentFormat.OpenXml.Packaging
+Imports DocumentFormat.OpenXml.Spreadsheet
+Imports NUnit.Framework
+Imports UglyToad.PdfPig
+Imports UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor
+
+<TestFixture>
+Public Class OpenXmlPdfExportTest
+
+    <Test>
+    Public Sub ExportPdf_UsesSelectionOrderPagesAndWorkbookVisibility()
+        Using source = PdfBook(), workbook = OpenPdfBook(source), output As New MemoryStream()
+            Dim api As ExcelDataOperationsBase = workbook
+            api.ExportSheetsToPdfStream({"Second", "First"}, output, New ExcelPdfExportOptions With {.Culture = CultureInfo.InvariantCulture})
+            Assert.That(output.CanWrite, [Is].True)
+            Using pdf = PdfDocument.Open(output.ToArray())
+                Assert.That(pdf.NumberOfPages, [Is].EqualTo(3))
+                Assert.That(pdf.GetPage(1).Width, [Is].EqualTo(792).Within(0.1))
+                Assert.That(pdf.GetPage(1).Height, [Is].EqualTo(612).Within(0.1))
+                Assert.That(PageText(pdf, 1), Does.Contain("SecondMarker"))
+                Assert.That(pdf.GetPage(2).Width, [Is].EqualTo(595.28).Within(1))
+                Assert.That(pdf.GetPage(2).Height, [Is].EqualTo(841.89).Within(1))
+                Assert.That(PageText(pdf, 2), Does.Contain("TitleMarker").And.Contain("FirstMarker").And.Contain("Page 2 of 3"))
+                Assert.That(PageText(pdf, 2), Does.Not.Contain("HiddenMarker").And.Not.Contain("OutsideMarker").And.Not.Contain("BreakMarker"))
+                Assert.That(PageText(pdf, 3), Does.Contain("TitleMarker").And.Contain("BreakMarker").And.Contain("Page 3 of 3"))
+            End Using
+            output.SetLength(0)
+            api.ExportWorkbookToPdfStream(output, New ExcelPdfExportOptions With {.FromPageIndex = 1, .ToPageIndex = 1})
+            Using pdf = PdfDocument.Open(output.ToArray())
+                Assert.That(pdf.NumberOfPages, [Is].EqualTo(1))
+                Assert.That(PageText(pdf, 1), Does.Contain("BreakMarker").And.Not.Contain("HiddenSheetMarker"))
+            End Using
+            output.SetLength(0)
+            api.ExportSheetToPdfStream("First", output, New ExcelPdfExportOptions With {.IgnorePrintAreas = True})
+            Using pdf = PdfDocument.Open(output.ToArray())
+                Assert.That(PageText(pdf, 2), Does.Contain("OutsideMarker"))
+            End Using
+        End Using
+    End Sub
+
+    ' Excel suppresses all print titles if a saved title component points to a deleted band.
+    <TestCase("First!$1:$1,First!#REF!")>
+    <TestCase("First!#REF!,First!$A:$A")>
+    <TestCase("First!#REF!,First!#REF!")>
+    <TestCase("#REF!")>
+    Public Sub ExportPdf_IgnoresPrintTitlesWithDeletedComponents(printTitles As String)
+        Using source = PdfBook()
+            Using document = SpreadsheetDocument.Open(source, True)
+                Dim book = document.WorkbookPart
+                Dim names = book.Workbook.DefinedNames.Elements(Of DefinedName)()
+                names.Single(Function(item) item.Name.Value = "_xlnm.Print_Titles").Text = printTitles
+                names.Single(Function(item) item.Name.Value = "_xlnm.Print_Area").Text = "First!$B$2:$C$4"
+                Dim first = book.Workbook.Sheets.Elements(Of Sheet)().First()
+                Dim sheet = DirectCast(book.GetPartById(first.Id.Value), WorksheetPart)
+                Dim rows = sheet.Worksheet.GetFirstChild(Of SheetData)().Elements(Of Row)().ToArray()
+                rows(0).Append(PdfText("B1", "RowTitle"))
+                rows(1).Append(PdfText("B2", "PageOne"))
+                rows(3).Append(PdfText("B4", "PageTwo"))
+            End Using
+            source.Position = 0
+            Using workbook = OpenPdfBook(source), output As New MemoryStream()
+                workbook.ExportSheetToPdfStream("First", output)
+                Using pdf = PdfDocument.Open(output.ToArray())
+                    Assert.That(pdf.NumberOfPages, [Is].EqualTo(2))
+                    Assert.That(PageText(pdf, 1), Does.Contain("PageOne").And.Not.Contain("RowTitle").And.Not.Contain("FirstMarker"))
+                    Assert.That(PageText(pdf, 2), Does.Contain("PageTwo").And.Not.Contain("RowTitle").And.Not.Contain("BreakMarker"))
+                End Using
+            End Using
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub ExportPdf_RequiresMissingFormulaValuesUnlessPolicyAllowsAnAlternative()
+        Using source = PdfBook(includeMissingFormula:=True), workbook = OpenPdfBook(source), output As New MemoryStream()
+            Assert.Throws(Of MissingCalculatedCellValueException)(Sub() workbook.ExportSheetToPdfStream("First", output))
+            Assert.That(output.Length, [Is].Zero)
+            Dim messages As New List(Of String)
+            workbook.ExportSheetToPdfStream("First", output, New ExcelPdfExportOptions With {.ReportDiagnostic = AddressOf messages.Add})
+            Assert.That(messages.Any(Function(message) message.Contains("B4")), [Is].True)
+            Assert.That(workbook.HasMissingCachedFormulaResult("First", 3, 1), [Is].True)
+            output.SetLength(0)
+            workbook.ExportSheetToPdfStream("First", output, New ExcelPdfExportOptions With {.FormulaCalculationMode = FormulaCalculationMode.CalculateIfMissing})
+            Assert.That(workbook.HasMissingCachedFormulaResult("First", 3, 1), [Is].False)
+            Using pdf = PdfDocument.Open(output.ToArray())
+                Assert.That(PageText(pdf, 2), Does.Contain("2468"))
+            End Using
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub ExportPdf_UsesExistingFileEntryPointsAndPreservesDestinationOnFailure()
+        Dim file = Path.Combine(TestContext.CurrentContext.WorkDirectory, "openxml-pdf-" & Guid.NewGuid().ToString("N") & ".pdf")
+        Try
+            Using source = PdfBook(), workbook = OpenPdfBook(source)
+                workbook.ExportWorkbookToPdf(file)
+                Using pdf = PdfDocument.Open(file)
+                    Assert.That(pdf.NumberOfPages, [Is].EqualTo(3))
+                End Using
+                Dim previous = FileBytes(file)
+                Assert.Throws(Of ArgumentOutOfRangeException)(Sub() workbook.ExportWorkbookToPdf(file, fromPageIndex:=20))
+                Assert.That(FileBytes(file), [Is].EqualTo(previous))
+                workbook.ExportSheetsToPdf({"Second"}, file)
+                Using pdf = PdfDocument.Open(file)
+                    Assert.That(pdf.NumberOfPages, [Is].EqualTo(1))
+                    Assert.That(PageText(pdf, 1), Does.Contain("SecondMarker"))
+                End Using
+            End Using
+        Finally
+            IO.File.Delete(file)
+        End Try
+    End Sub
+
+    <Test>
+    Public Sub ExportPdf_IsRepeatableAndAcceptsANonSeekableDestination()
+        Using source = PdfBook(), workbook = OpenPdfBook(source), output As New MemoryStream(), wrapper As New PdfWriteOnlyStream(output)
+            workbook.ExportWorkbookToPdfStream(wrapper)
+            Dim first = output.ToArray()
+            output.SetLength(0)
+            workbook.ExportWorkbookToPdfStream(wrapper)
+            Assert.That(output.ToArray(), [Is].EqualTo(first))
+            Assert.That(wrapper.CanWrite, [Is].True)
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub ExportPdf_RendersTheMixedExcelWorkbookHeadlessly()
+        Dim source = Path.Combine(TestContext.CurrentContext.TestDirectory, "test_data", "OpenXmlPdfMixedPrintLayout.xlsx")
+        Dim messages As New List(Of String)
+        Dim settings As New ExcelPdfExportOptions With {
+            .Culture = CultureInfo.GetCultureInfo("en-US"),
+            .ReportDiagnostic = AddressOf messages.Add
+        }
+        Dim loadOptions As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {.DisableInitialCalculation = True}
+        Using workbook As New OpenXmlExcelDataOperations(source, ExcelDataOperationsBase.OpenMode.OpenExistingFile, loadOptions),
+              output As New MemoryStream()
+            workbook.ExportSheetsToPdfStream({"Chart Data", "Chart View"}, output, settings)
+            Using pdf = PdfDocument.Open(output.ToArray())
+                Assert.That(pdf.NumberOfPages, [Is].EqualTo(3))
+                Assert.That(PageText(pdf, 1), Does.Contain("FirstChart").And.Contain("PageOneMarker").And.Contain("12.5%"))
+                Assert.That(PageText(pdf, 2), Does.Contain("PageTwoMarker").And.Not.Contain("HiddenMarker"))
+                Assert.That(pdf.GetPage(1).GetImages().Any(), [Is].True)
+                Assert.That(PageText(pdf, 3), Does.Contain("StandaloneChart"))
+            End Using
+            Dim first = output.ToArray()
+            output.SetLength(0)
+            workbook.ExportSheetsToPdfStream({"Chart Data", "Chart View"}, output, settings)
+            Assert.That(output.ToArray(), [Is].EqualTo(first))
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub ExportPdf_UpdatesHeaderAndFooterFieldsOnSelectedPages()
+        Dim source = Path.Combine(Path.GetTempPath(), "PdfHdr-" & Guid.NewGuid().ToString("N").Substring(0, 8) & ".xlsx")
+        Try
+            Using contents = PdfBook()
+                File.WriteAllBytes(source, contents.ToArray())
+            End Using
+            Using document = SpreadsheetDocument.Open(source, True)
+                Dim book = document.WorkbookPart
+                Dim definition = book.Workbook.Sheets.Elements(Of Sheet)().First()
+                definition.Name = "Renamed"
+                For Each name In book.Workbook.DefinedNames.Elements(Of DefinedName)()
+                    name.Text = name.Text.Replace("First!", "Renamed!")
+                Next
+                Dim sheet = DirectCast(book.GetPartById(definition.Id.Value), WorksheetPart).Worksheet
+                Dim setup = sheet.GetFirstChild(Of PageSetup)()
+                setup.FirstPageNumber = 8UI
+                setup.UseFirstPageNumber = True
+                sheet.GetFirstChild(Of HeaderFooter)().Remove()
+                sheet.AddChild(New HeaderFooter(
+                    New FirstHeader("&LFirstVariant &A&RNumber &P"),
+                    New EvenHeader("&LEvenVariant &A&RNumber &P"),
+                    New EvenFooter("&LFile &F&C&08Folder &Z&RTotal &N Offset &P+2 &&")) With {
+                        .DifferentFirst = True, .DifferentOddEven = True})
+            End Using
+            Dim loadOptions As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {.DisableInitialCalculation = True}
+            Using workbook As New OpenXmlExcelDataOperations(source, ExcelDataOperationsBase.OpenMode.OpenExistingFile, loadOptions),
+                  output As New MemoryStream()
+                workbook.ExportSheetToPdfStream("Renamed", output, New ExcelPdfExportOptions With {.FromPageIndex = 1, .ToPageIndex = 1})
+                Using pdf = PdfDocument.Open(output.ToArray())
+                    Assert.That(pdf.NumberOfPages, [Is].EqualTo(1))
+                    Dim content = PageText(pdf, 1)
+                    Assert.That(content, Does.Contain("EvenVariant Renamed").And.Contain("Number 9").And.Contain("Total 2 Offset 11 &"))
+                    Assert.That(content, Does.Contain("File " & Path.GetFileName(source)).And.Contain("Folder " & Path.GetTempPath()))
+                End Using
+            End Using
+        Finally
+            File.Delete(source)
+        End Try
+    End Sub
+
+    <TestCase(1UI, 612, 792)>
+    <TestCase(5UI, 612, 1008)>
+    <TestCase(8UI, 842, 1191)>
+    <TestCase(9UI, 595, 842)>
+    <TestCase(11UI, 420, 595)>
+    Public Sub ExportPdf_UsesTheSavedPaperSizeInLandscape(paperSize As UInteger, portraitWidth As Integer, portraitHeight As Integer)
+        Using source = PdfBook()
+            Using document = SpreadsheetDocument.Open(source, True)
+                Dim sheet = document.WorkbookPart.WorksheetParts.ElementAt(1).Worksheet
+                sheet.GetFirstChild(Of PageSetup)().PaperSize = paperSize
+            End Using
+            source.Position = 0
+            Using workbook = OpenPdfBook(source), output As New MemoryStream()
+                workbook.ExportSheetToPdfStream("Second", output)
+                Using pdf = PdfDocument.Open(output.ToArray())
+                    Assert.That(pdf.NumberOfPages, [Is].EqualTo(1))
+                    Assert.That(pdf.GetPage(1).Width, [Is].EqualTo(portraitHeight).Within(1))
+                    Assert.That(pdf.GetPage(1).Height, [Is].EqualTo(portraitWidth).Within(1))
+                End Using
+            End Using
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub ExportPdf_UsesPrintedHeadingsAndGridlinesWithZoom()
+        Using source = PdfBook()
+            Using document = SpreadsheetDocument.Open(source, True)
+                Dim sheet = document.WorkbookPart.WorksheetParts.ElementAt(1).Worksheet
+                sheet.AddChild(New PrintOptions With {.Headings = True, .GridLines = True})
+                sheet.GetFirstChild(Of PageSetup)().Scale = 125UI
+            End Using
+            source.Position = 0
+            Using workbook = OpenPdfBook(source), output As New MemoryStream()
+                workbook.ExportSheetToPdfStream("Second", output)
+                Using pdf = PdfDocument.Open(output.ToArray())
+                    Assert.That(pdf.NumberOfPages, [Is].EqualTo(1))
+                    Dim page = pdf.GetPage(1)
+                    Dim words = page.GetWords().Select(Function(word) word.Text).ToArray()
+                    Assert.That(words, Does.Contain("A").And.Contain("1").And.Contain("SecondMarker"))
+                    Assert.That(page.Paths.Any(Function(path) path.IsStroked), [Is].True, "printed grid lines")
+                End Using
+            End Using
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub ExportPdf_ReportsAnUnsupportedHeaderImageField()
+        Using source = PdfBook()
+            Using document = SpreadsheetDocument.Open(source, True)
+                Dim sheet = document.WorkbookPart.WorksheetParts.ElementAt(1).Worksheet
+                sheet.AddChild(New HeaderFooter(New OddHeader("&C&G")))
+            End Using
+            source.Position = 0
+            Using workbook = OpenPdfBook(source), output As New MemoryStream()
+                Dim failure = Assert.Throws(Of NotSupportedException)(Sub() workbook.ExportSheetToPdfStream("Second", output))
+                Assert.That(failure.Message, Does.Contain("&G"))
+                Assert.That(output.Length, [Is].Zero)
+                Dim messages As New List(Of String)
+                workbook.ExportSheetToPdfStream("Second", output, New ExcelPdfExportOptions With {.ReportDiagnostic = AddressOf messages.Add})
+                Assert.That(messages.Where(Function(message) message.Contains("&G")).Count(), [Is].EqualTo(1))
+                Using pdf = PdfDocument.Open(output.ToArray())
+                    Assert.That(PageText(pdf, 1), Does.Contain("SecondMarker"))
+                End Using
+            End Using
+        End Using
+    End Sub
+
+    Private Shared Function FileBytes(path As String) As Byte()
+        Return IO.File.ReadAllBytes(path)
+    End Function
+
+    Private Shared Function PageText(pdf As PdfDocument, number As Integer) As String
+        Return ContentOrderTextExtractor.GetText(pdf.GetPage(number))
+    End Function
+
+    Private Shared Function OpenPdfBook(stream As Stream) As OpenXmlExcelDataOperations
+        Return New OpenXmlExcelDataOperations(stream, New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite) With {.DisableInitialCalculation = True, .DisableCalculationEngine = False})
+    End Function
+
+    Private Shared Function PdfBook(Optional includeMissingFormula As Boolean = False) As MemoryStream
+        Dim bytes As New MemoryStream()
+        Using document = SpreadsheetDocument.Create(bytes, SpreadsheetDocumentType.Workbook)
+            Dim workbook = document.AddWorkbookPart()
+            workbook.Workbook = New Workbook(New Sheets())
+            Dim first = AddPdfSheet(workbook, 1UI, "First",
+                New Row(PdfText("A1", "TitleMarker")) With {.RowIndex = 1UI},
+                New Row(PdfText("A2", "FirstMarker")) With {.RowIndex = 2UI},
+                New Row(PdfText("A3", "HiddenMarker")) With {.RowIndex = 3UI, .Hidden = True},
+                New Row(PdfText("A4", "BreakMarker")) With {.RowIndex = 4UI},
+                New Row(PdfText("A5", "OutsideMarker")) With {.RowIndex = 5UI})
+            If includeMissingFormula Then first.Worksheet.GetFirstChild(Of SheetData)().Elements(Of Row)().ElementAt(3).
+                Append(New Cell(New CellFormula("1234*2")) With {.CellReference = "B4"})
+            first.Worksheet.Append(New PageMargins With {.Left = 0.5, .Right = 0.5, .Top = 0.75, .Bottom = 0.75, .Header = 0.3, .Footer = 0.3},
+                New PageSetup With {.PaperSize = 9UI},
+                New HeaderFooter(New OddFooter("&RPage &P of &N")),
+                New RowBreaks(New Break With {.Id = 3UI, .Min = 0UI, .Max = 16383UI, .ManualPageBreak = True}))
+            Dim second = AddPdfSheet(workbook, 2UI, "Second", New Row(PdfText("A1", "SecondMarker")) With {.RowIndex = 1UI})
+            second.Worksheet.Append(New PageSetup With {.PaperSize = 1UI, .Orientation = OrientationValues.Landscape})
+            AddPdfSheet(workbook, 3UI, "Hidden", New Row(PdfText("A1", "HiddenSheetMarker")) With {.RowIndex = 1UI})
+            workbook.Workbook.Sheets.Elements(Of Sheet)().Last().State = SheetStateValues.Hidden
+            workbook.Workbook.Append(New DefinedNames(
+                New DefinedName("First!$A$2:$B$4") With {.Name = "_xlnm.Print_Area", .LocalSheetId = 0UI},
+                New DefinedName("First!$1:$1") With {.Name = "_xlnm.Print_Titles", .LocalSheetId = 0UI}))
+        End Using
+        bytes.Position = 0
+        Return bytes
+    End Function
+
+    Private Shared Function AddPdfSheet(workbook As WorkbookPart, id As UInteger, name As String, ParamArray rows As Row()) As WorksheetPart
+        Dim part = workbook.AddNewPart(Of WorksheetPart)()
+        part.Worksheet = New Worksheet(New SheetFormatProperties With {.DefaultRowHeight = 17, .DefaultColumnWidth = 22}, New SheetData(rows))
+        workbook.Workbook.Sheets.Append(New Sheet With {.Name = name, .SheetId = id, .Id = workbook.GetIdOfPart(part)})
+        Return part
+    End Function
+
+    Private Shared Function PdfText(address As String, value As String) As Cell
+        Return New Cell(New InlineString(New Text(value))) With {.CellReference = address, .DataType = CellValues.InlineString}
+    End Function
+
+    Private NotInheritable Class PdfWriteOnlyStream
+        Inherits Stream
+
+        Private ReadOnly _output As Stream
+
+        Friend Sub New(output As Stream)
+            _output = output
+        End Sub
+
+        Public Overrides ReadOnly Property CanRead As Boolean = False
+        Public Overrides ReadOnly Property CanSeek As Boolean = False
+        Public Overrides ReadOnly Property CanWrite As Boolean
+            Get
+                Return _output.CanWrite
+            End Get
+        End Property
+
+        Public Overrides ReadOnly Property Length As Long
+            Get
+                Throw New NotSupportedException()
+            End Get
+        End Property
+
+        Public Overrides Property Position As Long
+            Get
+                Throw New NotSupportedException()
+            End Get
+            Set(value As Long)
+                Throw New NotSupportedException()
+            End Set
+        End Property
+
+        Public Overrides Sub Flush()
+            _output.Flush()
+        End Sub
+
+        Public Overrides Function Read(buffer As Byte(), offset As Integer, count As Integer) As Integer
+            Throw New NotSupportedException()
+        End Function
+
+        Public Overrides Function Seek(offset As Long, origin As SeekOrigin) As Long
+            Throw New NotSupportedException()
+        End Function
+
+        Public Overrides Sub SetLength(value As Long)
+            Throw New NotSupportedException()
+        End Sub
+
+        Public Overrides Sub Write(buffer As Byte(), offset As Integer, count As Integer)
+            _output.Write(buffer, offset, count)
+        End Sub
+    End Class
+
+End Class
