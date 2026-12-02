@@ -376,6 +376,9 @@ Namespace ExcelOps
             ElseIf TypeOf value Is Boolean Then
                 payload.DataType = CellValues.Boolean
                 payload.CellValue = New CellValue(If(CBool(value), "1", "0"))
+            ElseIf TypeOf value Is FormulaError Then
+                payload.DataType = CellValues.Error
+                payload.CellValue = New CellValue(DirectCast(value, FormulaError).Code)
             ElseIf value IsNot Nothing Then
                 Select Case Convert.GetTypeCode(value)
                     Case TypeCode.Single, TypeCode.Double

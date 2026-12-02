@@ -3,6 +3,7 @@ Imports Color = System.Drawing.Color
 Imports CompuMaster.Excel.ExcelOps
 Imports CompuMaster.Excel.ExcelOps.ExcelDataOperationsBase
 Imports DocumentFormat.OpenXml.Packaging
+Imports DocumentFormat.OpenXml.Spreadsheet
 Imports DocumentFormat.OpenXml.Validation
 Imports NUnit.Framework
 
@@ -257,6 +258,470 @@ Partial Public Class OpenXmlExcelOpsTest
                 reopened.SetExcelTableValueFilters("Sheet1", "SortedData", Array.Empty(Of ExcelValueFilter)())
                 Assert.That(reopened.GetRowOutline("Sheet1", 1).Hidden, [Is].False)
             End Using
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub NamedTableSortRebasesFormulasAndLeavesFilteredRowsInPlace()
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
+        Dim range As New ExcelRange("Sheet1", "A1:C5")
+        Using book As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options),
+              output As New MemoryStream()
+            book.WriteRangeValues(range.AddressStart, New Object(,) {{"Group", "Amount", "Formula"}, {"show", 9, Nothing},
+                                    {"hide", 1, Nothing}, {"show", 3, Nothing}, {"hide", 2, Nothing}})
+            book.WriteCellFormula("Sheet1", 1, 2, "B2+$F2+$F$10+100", False)
+            book.WriteCellFormula("Sheet1", 3, 2, "B4+$F4+$F$11+200", False)
+            book.WriteCellFormula("Sheet1", 1, 3, "C2+B2", False)
+            book.AddExcelTable(range, "SortedData")
+            book.SetExcelTableValueFilters("Sheet1", "SortedData", {New ExcelValueFilter(0, {"show"})})
+
+            book.SortExcelTable("Sheet1", "SortedData", {New ExcelSortKey("group", descending:=True), New ExcelSortKey("Amount")})
+            Assert.That(book.ReadRangeValues(New ExcelRange("Sheet1", "B2:B5"), FormulaCalculationMode.UseCachedValueOnly).Cast(Of Object)(),
+                        [Is].EqualTo({3.0, 1.0, 9.0, 2.0}))
+            Assert.That(book.LookupCellFormula("Sheet1", 1, 2), [Is].EqualTo("B2+$F2+$F$11+200"))
+            Assert.That(book.LookupCellFormula("Sheet1", 3, 2), [Is].EqualTo("B4+$F4+$F$10+100"))
+            Assert.That(book.LookupCellFormula("Sheet1", 1, 3), [Is].EqualTo("C2+B2"))
+            Assert.That(book.GetRowOutline("Sheet1", 2).Hidden, [Is].True)
+            Assert.That(book.GetRowOutline("Sheet1", 4).Hidden, [Is].True)
+            Assert.That(book.GetValueFilters("Sheet1", "SortedData").Single().Values, [Is].EqualTo({"show"}))
+
+            book.SaveCopyTo(output, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            AssertWorkbookSchema(output)
+            output.Position = 0
+            Using file = SpreadsheetDocument.Open(output, False)
+                Dim table = file.WorkbookPart.WorksheetParts.Single().TableDefinitionParts.Single().Table
+                Dim state = table.GetFirstChild(Of SortState)()
+                Assert.That(state.Reference.Value, [Is].EqualTo("A2:C5"))
+                Assert.That(state.Elements(Of SortCondition)().Select(Function(key) key.Reference.Value), [Is].EqualTo({"A2:A5", "B2:B5"}))
+                Assert.That(state.Elements(Of SortCondition)().First().Descending.Value, [Is].True)
+            End Using
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub LeftToRightSortKeepsTheHeaderColumnAndAdjustsFormulaColumns()
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
+        Dim range As New ExcelRange("Sheet1", "A1:D2")
+        Using book As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options),
+              output As New MemoryStream()
+            book.WriteRangeValues(range.AddressStart, New Object(,) {{"Sort key", 3, 1, 2}, {"Formula", Nothing, Nothing, Nothing}})
+            book.WriteCellFormula("Sheet1", 1, 1, "B1+B$3+$C$4", False)
+            book.WriteCellFormula("Sheet1", 1, 2, "C1+C$3+$B$4", False)
+            book.SortRange(range, {New ExcelSortKey(0)}, leftToRight:=True, matchCase:=True)
+            Assert.That(book.ReadRangeValues(New ExcelRange("Sheet1", "A1:D1"), FormulaCalculationMode.UseCachedValueOnly).Cast(Of Object)(),
+                        [Is].EqualTo(New Object() {"Sort key", 1.0, 2.0, 3.0}))
+            Assert.That(book.LookupCellFormula("Sheet1", 1, 1), [Is].EqualTo("B1+B$3+$B$4"))
+            Assert.That(book.LookupCellFormula("Sheet1", 1, 3), [Is].EqualTo("D1+D$3+$C$4"))
+            book.SaveCopyTo(output, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            AssertWorkbookSchema(output)
+            output.Position = 0
+            Using file = SpreadsheetDocument.Open(output, False)
+                Dim state = file.WorkbookPart.WorksheetParts.Single().Worksheet.GetFirstChild(Of SortState)()
+                Assert.That(state.Reference.Value, [Is].EqualTo("B1:D2"))
+                Assert.That(state.Elements(Of SortCondition)().Single().Reference.Value, [Is].EqualTo("B1:D1"))
+                Assert.That(state.ColumnSort.Value, [Is].True)
+                Assert.That(state.CaseSensitive.Value, [Is].True)
+            End Using
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub NestedOutlinesRetainCollapsedChildrenAndNativeSummaryMarkersThroughSave()
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
+        Using book As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options),
+              output As New MemoryStream()
+            book.GroupRows("Sheet1", 2, 8)
+            book.GroupRows("Sheet1", 2, 3)
+            book.GroupRows("Sheet1", 5, 6)
+            book.SetRowOutline("Sheet1", 12, 12, 0, hidden:=True)
+            book.ShowRowOutlineLevels("Sheet1", 2)
+            book.SetRowGroupCollapsed("Sheet1", 2, 8, True)
+            book.SetWorksheetOutlineSettings("Sheet1", summaryRight:=False, showSymbols:=True)
+            book.GroupColumns("Sheet1", 2, 8)
+            book.GroupColumns("Sheet1", 5, 6)
+            book.SetColumnGroupCollapsed("Sheet1", 5, 6, True)
+            book.SaveCopyTo(output, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            AssertWorkbookSchema(output)
+            output.Position = 0
+            Using file = SpreadsheetDocument.Open(output, False)
+                Dim sheet = file.WorkbookPart.WorksheetParts.Single().Worksheet
+                Assert.That(sheet.SheetProperties.OutlineProperties.SummaryRight.Value, [Is].False)
+                Assert.That(sheet.SheetProperties.OutlineProperties.ShowOutlineSymbols.Value, [Is].True)
+                Assert.That(sheet.GetFirstChild(Of SheetData)().Elements(Of Row)().
+                            Where(Function(row) If(row.Collapsed?.Value, False)).Select(Function(row) row.RowIndex.Value),
+                            [Is].EqualTo({5UI, 8UI, 10UI}))
+                Assert.That(sheet.GetFirstChild(Of Columns)().Elements(Of Column)().
+                            Single(Function(column) If(column.Collapsed?.Value, False)).Min.Value, [Is].EqualTo(5UI))
+            End Using
+            output.Position = 0
+            Using reopened As New OpenXmlExcelDataOperations(output, options)
+                Assert.That(reopened.GetWorksheetOutlineSettings("Sheet1"), [Is].EqualTo((True, False, True)))
+                Assert.That(reopened.GetRowOutlineCollapsedMarker("Sheet1", 9), [Is].True)
+                Assert.That(reopened.GetColumnOutlineCollapsedMarker("Sheet1", 4), [Is].True)
+                reopened.SetRowGroupCollapsed("Sheet1", 2, 8, False)
+                Assert.That(reopened.GetRowOutline("Sheet1", 2), [Is].EqualTo((2, True)))
+                Assert.That(reopened.GetRowOutline("Sheet1", 4), [Is].EqualTo((1, False)))
+                Assert.That(reopened.GetRowOutline("Sheet1", 5), [Is].EqualTo((2, True)))
+                reopened.UngroupRows("Sheet1", 2, 3)
+                Assert.That(reopened.GetRowOutline("Sheet1", 2), [Is].EqualTo((1, False)))
+                reopened.ClearRowOutline("Sheet1")
+                Assert.That(reopened.GetRowOutline("Sheet1", 5), [Is].EqualTo((0, False)))
+                Assert.That(reopened.GetRowOutline("Sheet1", 12), [Is].EqualTo((0, True)))
+                reopened.ShowColumnOutlineLevels("Sheet1", 8)
+                Assert.That(reopened.GetColumnOutline("Sheet1", 5), [Is].EqualTo((2, False)))
+                reopened.UngroupColumns("Sheet1", 5, 6)
+                Assert.That(reopened.GetColumnOutline("Sheet1", 5), [Is].EqualTo((1, False)))
+            End Using
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub TableSortKeepsTheTotalRowAndStructuredFormula()
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
+        Dim range As New ExcelRange("Sheet1", "A1:B5")
+        Using source As New MemoryStream(), output As New MemoryStream()
+            Using book As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+                book.WriteRangeValues(range.AddressStart, New Object(,) {{"Name", "Value"}, {"c", 30}, {"a", 10}, {"b", 20}, {"Total", Nothing}})
+                book.AddExcelTable(range, "Sales")
+                book.WriteCellFormula("Sheet1", 4, 1, "SUBTOTAL(109,Sales[Value])", False)
+                book.SaveCopyTo(source, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            End Using
+            source.Position = 0
+            Using file = SpreadsheetDocument.Open(source, True)
+                Dim table = file.WorkbookPart.WorksheetParts.Single().TableDefinitionParts.Single().Table
+                table.TotalsRowCount = 1UI
+                table.TotalsRowShown = True
+                table.GetFirstChild(Of AutoFilter)().Reference = "A1:B4"
+                table.Save()
+            End Using
+            source.Position = 0
+            Using book As New OpenXmlExcelDataOperations(source, options)
+                book.SortExcelTable("Sheet1", "Sales", {New ExcelSortKey("Value", descending:=True)})
+                Assert.That(book.ReadRangeValues(New ExcelRange("Sheet1", "A1:A5"), FormulaCalculationMode.UseCachedValueOnly).Cast(Of Object)(),
+                            [Is].EqualTo({"Name", "c", "b", "a", "Total"}))
+                Assert.That(book.LookupCellFormula("Sheet1", 4, 1), [Is].EqualTo("SUBTOTAL(109,Sales[Value])"))
+                book.SaveCopyTo(output, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            End Using
+            AssertWorkbookSchema(output)
+            output.Position = 0
+            Using file = SpreadsheetDocument.Open(output, False)
+                Dim table = file.WorkbookPart.WorksheetParts.Single().TableDefinitionParts.Single().Table
+                Assert.That(table.Reference.Value, [Is].EqualTo("A1:B5"))
+                Assert.That(table.GetFirstChild(Of SortState)().Reference.Value, [Is].EqualTo("A2:B4"))
+            End Using
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub SortFormatsCustomListsAndIconsPersistExcelSortConditions()
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
+        Using book As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options),
+              output As New MemoryStream()
+            book.WriteRangeValues(New ExcelRange("Sheet1", "A1:B5").AddressStart,
+                New Object(,) {{"Priority", "ID"}, {"Normal", 1}, {"Low", 2}, {"High", 3}, {"Other", 4}})
+            book.SortRange(New ExcelRange("Sheet1", "A1:B5"), {New ExcelSortKey(0).WithCustomOrder({"High", "Normal", "Low"})},
+                           System.Globalization.CultureInfo.GetCultureInfo("en-US"))
+            Assert.That(book.ReadRangeValues(New ExcelRange("Sheet1", "B2:B5"), FormulaCalculationMode.UseCachedValueOnly).Cast(Of Object)(),
+                        [Is].EqualTo({3.0, 1.0, 2.0, 4.0}))
+
+            book.AddSheet("Colors")
+            book.WriteRangeValues(New ExcelRange("Colors", "A1:B5").AddressStart,
+                New Object(,) {{"Key", "ID"}, {"a", 1}, {"b", 2}, {"c", 3}, {"d", 4}})
+            book.ApplyCellFormatting(New ExcelRange("Colors", "A3"), New ExcelCellFormatting With {.FontColor = Color.Blue})
+            book.ApplyCellFormatting(New ExcelRange("Colors", "A4"), New ExcelCellFormatting With {.FillColor = Color.Orange})
+            book.AddExcelTable(New ExcelRange("Colors", "A1:B5"), "ColorTable")
+            book.SortExcelTable("Colors", "ColorTable",
+                {New ExcelSortKey("Key").WithCellColor(New ExcelStyleColor(Color.Orange)),
+                 New ExcelSortKey("Key").WithFontColor(New ExcelStyleColor(Color.Blue))})
+            Assert.That(book.ReadRangeValues(New ExcelRange("Colors", "B2:B5"), FormulaCalculationMode.UseCachedValueOnly).Cast(Of Object)(),
+                        [Is].EqualTo({3.0, 2.0, 1.0, 4.0}))
+
+            book.AddSheet("Icons")
+            book.WriteRangeValues(New ExcelRange("Icons", "A1:B5").AddressStart,
+                New Object(,) {{"Value", "ID"}, {10, 1}, {90, 2}, {55, 3}, {80, 4}})
+            book.SetConditionalFormattingRule(New ExcelRange("Icons", "A2:A5"), New ExcelConditionalRule With {
+                .Type = "iconSet", .Visual = New ExcelConditionalVisual With {.IconSet = "3TrafficLights1", .Thresholds = {
+                    New ExcelConditionalThreshold(ExcelConditionalThresholdKind.Num, "0"),
+                    New ExcelConditionalThreshold(ExcelConditionalThresholdKind.Num, "40"),
+                    New ExcelConditionalThreshold(ExcelConditionalThresholdKind.Num, "70")}}})
+            book.SortRange(New ExcelRange("Icons", "A1:B5"), {New ExcelSortKey(0).WithIcon("3TrafficLights1", 2)})
+            Assert.That(book.ReadRangeValues(New ExcelRange("Icons", "B2:B5"), FormulaCalculationMode.UseCachedValueOnly).Cast(Of Object)(),
+                        [Is].EqualTo({2.0, 4.0, 1.0, 3.0}))
+
+            book.SaveCopyTo(output, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            AssertWorkbookSchema(output)
+            output.Position = 0
+            Using file = SpreadsheetDocument.Open(output, False)
+                Dim sheets = file.WorkbookPart.WorksheetParts.ToArray()
+                Dim custom = sheets.SelectMany(Function(sheet) sheet.Worksheet.Descendants(Of SortCondition)()).
+                    Single(Function(condition) condition.CustomList IsNot Nothing)
+                Assert.That(custom.CustomList.Value, [Is].EqualTo("High,Normal,Low"))
+                Dim colors = sheets.SelectMany(Function(sheet) sheet.TableDefinitionParts).Single().Table.Descendants(Of SortCondition)().ToArray()
+                Assert.That(colors.Select(Function(condition) condition.SortBy.Value), [Is].EqualTo({SortByValues.CellColor, SortByValues.FontColor}))
+                Assert.That(colors.All(Function(condition) condition.FormatId IsNot Nothing), [Is].True)
+                Dim icon = sheets.SelectMany(Function(sheet) sheet.Worksheet.Descendants(Of SortCondition)()).
+                    Single(Function(condition) condition.IconId IsNot Nothing)
+                Assert.That(icon.IconSet.InnerText, [Is].EqualTo("3TrafficLights1"))
+                Assert.That(icon.IconId.Value, [Is].EqualTo(2UI))
+            End Using
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub SortExpandsSharedFormulasOnlyWhenTheCompleteGroupCanMove()
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
+        Using source As New MemoryStream()
+            Using book As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+                book.WriteRangeValues(New ExcelRange("Sheet1", "A1:B4").AddressStart,
+                    New Object(,) {{"Amount", "Double"}, {3, Nothing}, {2, Nothing}, {1, Nothing}})
+                book.WriteCellFormula("Sheet1", 1, 1, "A2*2", False)
+                book.WriteCellFormula("Sheet1", 2, 1, "A3*2", False)
+                book.WriteCellFormula("Sheet1", 3, 1, "A4*2", False)
+                book.SaveCopyTo(source, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            End Using
+            source.Position = 0
+            Using file = SpreadsheetDocument.Open(source, True)
+                Dim sheet = file.WorkbookPart.WorksheetParts.Single().Worksheet
+                For Each cell In sheet.Descendants(Of Cell)().Where(Function(item) item.CellFormula IsNot Nothing)
+                    Dim anchor = cell.CellReference.Value = "B2"
+                    cell.CellFormula = New CellFormula(If(anchor, "A2*2", "")) With {
+                        .FormulaType = CellFormulaValues.Shared, .SharedIndex = 0UI,
+                        .Reference = If(anchor, "B2:B4", Nothing)}
+                Next
+                sheet.Save()
+            End Using
+            source.Position = 0
+            Using book As New OpenXmlExcelDataOperations(source, options), output As New MemoryStream()
+                Assert.Throws(Of NotSupportedException)(Sub() book.SortRange(New ExcelRange("Sheet1", "A1:B3"), {New ExcelSortKey(0)}))
+                Assert.That(book.LookupCellValue(Of Double)("Sheet1", 1, 0, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(3))
+                book.SortRange(New ExcelRange("Sheet1", "A1:B4"), {New ExcelSortKey(0)})
+                Assert.That(book.LookupCellValue(Of Double)("Sheet1", 1, 0, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(1))
+                Assert.That(book.LookupCellFormula("Sheet1", 1, 1), [Is].EqualTo("A2*2"))
+                Assert.That(book.LookupCellFormula("Sheet1", 2, 1), [Is].EqualTo("A3*2"))
+                Assert.That(book.LookupCellFormula("Sheet1", 3, 1), [Is].EqualTo("A4*2"))
+                book.SaveCopyTo(output, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+                AssertWorkbookSchema(output)
+                output.Position = 0
+                Using file = SpreadsheetDocument.Open(output, False)
+                    Assert.That(file.WorkbookPart.WorksheetParts.Single().Worksheet.Descendants(Of CellFormula)().
+                                Any(Function(item) item.SharedIndex IsNot Nothing), [Is].False)
+                End Using
+            End Using
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub RangeToolsFindReplaceAndTransposeWithoutMovingFormulas()
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite) With {
+            .DisableCalculationEngine = False
+        }
+        Using book As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options),
+              output As New MemoryStream()
+            Dim block As New ExcelRange("Sheet1", "A1:B2")
+            book.WriteRangeValues(block.AddressStart, New Object(,) {{"id*1", "note"}, {"ID*2", Nothing}})
+            book.WriteCellFormula("Sheet1", 1, 1, "NA()", False)
+            book.RecalculateAll(OpenXmlExternalReferenceMode.PreferOpenWorkbooks, OpenXmlCalculationCompatibility.ExcelWorksheetErrors)
+            Assert.That(book.FindRangeCells(block, "id~*?", matchEntireCell:=True).Select(Function(cell) cell.Address),
+                        [Is].EqualTo({"A1", "A2"}))
+            Assert.That(book.FindRangeCells(block, "=NA()", matchEntireCell:=True, searchFormulas:=True).
+                        Select(Function(cell) cell.Address), [Is].EqualTo({"B2"}))
+            Assert.That(book.ReplaceRangeText(block, "id~*", "$", matchCase:=True), [Is].EqualTo(1))
+            Assert.That(book.LookupCellValue(Of String)("Sheet1", 0, 0, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo("$1"))
+            book.PasteRangeValues(block, block.AddressStart, FormulaCalculationMode.UseCachedValueOnly, transpose:=True)
+            Assert.That(book.LookupCellValue(Of String)("Sheet1", 0, 1, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo("ID*2"))
+            Assert.That(book.LookupCellValue(Of String)("Sheet1", 1, 0, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo("note"))
+            Assert.That(book.LookupCellFormula("Sheet1", 1, 1), [Is].Null.Or.Empty)
+            book.SaveCopyTo(output, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            AssertWorkbookSchema(output)
+            output.Position = 0
+            Using file = SpreadsheetDocument.Open(output, False)
+                Dim errorCell = file.WorkbookPart.WorksheetParts.Single().Worksheet.Descendants(Of Cell)().
+                    Single(Function(cell) cell.CellReference.Value = "B2")
+                Assert.That(errorCell.DataType.Value, [Is].EqualTo(CellValues.Error))
+            End Using
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub RangeToolsCompactDuplicatesFillRelativeFormulasAndSplitQuotedText()
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
+        Using book As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+            Dim block As New ExcelRange("Sheet1", "A1:C5")
+            book.WriteRangeValues(block.AddressStart,
+                New Object(,) {{"Company", "Region", "ID"}, {"a", "East", 1}, {"A", "East", 2}, {"b", "East", 3}, {"a", "West", 4}})
+            book.WriteCellValue("Sheet1", 4, 3, "Outside")
+            book.ApplyCellFormatting(New ExcelRange("Sheet1", "C4"), New ExcelCellFormatting With {.Bold = True})
+            Assert.That(book.RemoveRangeDuplicates(block, {0, 1}), [Is].EqualTo(1))
+            Assert.That(book.ReadRangeValues(New ExcelRange("Sheet1", "C2:C5"), FormulaCalculationMode.UseCachedValueOnly).Cast(Of Object)(),
+                        [Is].EqualTo(New Object() {1.0, 3.0, 4.0, Nothing}))
+            Assert.That(book.GetCellFormatting(New ExcelRange("Sheet1", "C3").AddressStart).Bold, [Is].True)
+            Assert.That(book.LookupCellValue(Of String)("Sheet1", 4, 3, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo("Outside"))
+
+            book.FillRangeSeries(New ExcelRange("Sheet1", "F1:F3"), 3, 5)
+            book.WriteCellFormula("Sheet1", 0, 6, "F1+$F$1", False)
+            book.FillRangeDown(New ExcelRange("Sheet1", "G1:G3"))
+            book.FillRangeRight(New ExcelRange("Sheet1", "G1:H3"))
+            Assert.That(book.LookupCellValue(Of Double)("Sheet1", 2, 5, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(13))
+            Assert.That(book.LookupCellFormula("Sheet1", 2, 6), [Is].EqualTo("F3+$F$1"))
+            Assert.That(book.LookupCellFormula("Sheet1", 2, 7), [Is].EqualTo("G3+$F$1"))
+
+            book.WriteCellValue("Sheet1", 0, 9, "001,""one,two"",z")
+            book.WriteCellValue("Sheet1", 1, 9, "002,last")
+            Dim text = New ExcelRange("Sheet1", "J1:J2")
+            Assert.That(book.SplitRangeText(text, text.AddressStart, {","}), [Is].EqualTo(3))
+            Assert.That(book.ReadRangeValues(New ExcelRange("Sheet1", "J1:L2"), FormulaCalculationMode.UseCachedValueOnly).Cast(Of Object)(),
+                        [Is].EqualTo(New Object() {"001", "one,two", "z", "002", "last", Nothing}))
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub SplitPanesAndPrintPageVariantsRoundTripThroughThePublicApi()
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
+        Using book As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options),
+              output As New MemoryStream()
+            book.SetFrozenPanes("Sheet1", 1, 1)
+            book.SetSplitPanes("Sheet1", 72.5, 48, "D5")
+            Assert.That(book.GetFrozenPanes("Sheet1"), [Is].EqualTo((0, 0)))
+            book.SetWorksheetPrintSettings("Sheet1", New ExcelWorksheetPrintSettings With {
+                .Header = "&COdd", .Footer = "&ROrdinary",
+                .FirstPageHeader = "&CFirst", .FirstPageFooter = "&RFirst &P",
+                .EvenPageHeader = "&CEven", .EvenPageFooter = "&REven &P",
+                .DifferentFirstPage = True, .DifferentOddAndEvenPages = True
+            })
+            book.SetWorksheetPrintSettings("Sheet1", New ExcelWorksheetPrintSettings With {.Landscape = True, .FirstPageFooter = ""})
+            book.SaveCopyTo(output, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            AssertWorkbookSchema(output)
+            output.Position = 0
+            Using reopened As New OpenXmlExcelDataOperations(output, options)
+                Assert.That(reopened.GetSplitPanes("Sheet1"), [Is].EqualTo((72.5, 48.0, "D5")))
+                Dim settings = reopened.GetWorksheetPrintSettings("Sheet1")
+                Assert.That(settings.FirstPageHeader, [Is].EqualTo("&CFirst"))
+                Assert.That(settings.FirstPageFooter, [Is].Null)
+                Assert.That(settings.EvenPageHeader, [Is].EqualTo("&CEven"))
+                Assert.That(settings.EvenPageFooter, [Is].EqualTo("&REven &P"))
+                Assert.That(settings.DifferentFirstPage, [Is].True)
+                Assert.That(settings.DifferentOddAndEvenPages, [Is].True)
+                Assert.That(settings.Header, [Is].EqualTo("&COdd"))
+                reopened.SetSplitPanes("Sheet1", 0, 0)
+                Assert.That(reopened.GetSplitPanes("Sheet1"), [Is].EqualTo((0.0, 0.0, DirectCast(Nothing, String))))
+            End Using
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub ReapplyingATableFilterShowsNewMatchesAndRetainsCollapsedRows()
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
+        Dim range As New ExcelRange("Sheet1", "A1:B5")
+        Using book As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+            book.WriteRangeValues(range.AddressStart, New Object(,) {{"Key", "Flag"}, {1, "yes"}, {2, "no"}, {3, "yes"}, {4, "yes"}})
+            book.AddExcelTable(range, "Selections")
+            book.GroupRows("Sheet1", 3, 3)
+            book.SetExcelTableValueFilters("Sheet1", "Selections", {New ExcelValueFilter(1, {"yes"})})
+            book.SetRowGroupCollapsed("Sheet1", 3, 3, True)
+            book.WriteCellValue("Sheet1", 1, 1, "no")
+            book.WriteCellValue("Sheet1", 2, 1, "yes")
+            book.ReapplyExcelTableValueFilters("Sheet1", "Selections")
+            Assert.That(book.GetRowOutline("Sheet1", 1).Hidden, [Is].True)
+            Assert.That(book.GetRowOutline("Sheet1", 2).Hidden, [Is].False)
+            Assert.That(book.GetRowOutline("Sheet1", 3).Hidden, [Is].True)
+            Assert.That(book.GetRowOutline("Sheet1", 4).Hidden, [Is].False)
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub SheetAndWorkbookPermissionsAndEditableRangesSurviveSaving()
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
+        Using book As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options),
+              output As New MemoryStream()
+            Dim areas = {New ExcelRange("Sheet1", "C2:C4"), New ExcelRange("Sheet1", "D6")}
+            Dim actions = ExcelWorksheetAllowedActions.SelectUnlockedCells Or ExcelWorksheetAllowedActions.AutoFilter Or ExcelWorksheetAllowedActions.InsertRows
+            Assert.That(book.GetWorksheetAllowedActions("Sheet1"), [Is].Null)
+            book.SetWorksheetEditableRange("Sheet1", "Inputs", areas)
+            book.SetWorksheetAllowedActions("Sheet1", actions)
+            book.SetWorkbookProtection(structureLocked:=True)
+            book.SaveCopyTo(output, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            AssertWorkbookSchema(output)
+            output.Position = 0
+            Using reopened As New OpenXmlExcelDataOperations(output, options)
+                Assert.That(reopened.GetWorkbookProtection(), [Is].EqualTo((True, False)))
+                Assert.That(reopened.GetWorksheetAllowedActions("Sheet1"), [Is].EqualTo(actions))
+                Assert.That(reopened.GetWorksheetEditableRanges("Sheet1").Single(), [Is].EqualTo(("Inputs", "C2:C4 D6", False)))
+                Assert.Throws(Of NotSupportedException)(Sub() reopened.SetWorksheetEditableRange("Sheet1", "Inputs", Nothing))
+                reopened.UnprotectSheet("Sheet1")
+                reopened.SetWorksheetEditableRange("Sheet1", "Inputs", Nothing)
+                Assert.That(reopened.GetWorksheetEditableRanges("Sheet1"), [Is].Empty)
+                reopened.SetWorkbookProtection(structureLocked:=False)
+                Assert.That(reopened.GetWorkbookProtection(), [Is].EqualTo((False, False)))
+            End Using
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub NewClassicChartCanReplaceSeriesAndBeRemovedWithoutChangingSourceCells()
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
+        Using book As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options),
+              output As New MemoryStream()
+            book.WriteRangeValues(New ExcelRange("Sheet1", "A1:C3").AddressStart,
+                New Object(,) {{"Region", "Plan", "Actual"}, {"North", 5, 6}, {"South", 7, 9}})
+            Dim categories As New ExcelRange("Sheet1", "A2:A3")
+            Dim plan As New ExcelWorksheetChartSeries(New ExcelRange("Sheet1", "B2:B3"), categories, "Plan")
+            Dim actual As New ExcelWorksheetChartSeries(New ExcelRange("Sheet1", "C2:C3"), categories, "Actual")
+            Assert.Throws(Of ArgumentException)(Sub() book.AddWorksheetChart(New ExcelRange("Sheet1", "F2:N16"),
+                "Invalid", ExcelWorksheetChartType.Pie, {plan, actual}))
+            Assert.That(book.GetWorksheetChartObjects("Sheet1"), [Is].Empty)
+            Dim id = book.AddWorksheetChart(New ExcelRange("Sheet1", "F2:N16"), "Sales chart", ExcelWorksheetChartType.Column,
+                                            {plan, actual}, "Sales by region")
+            book.SetWorksheetChartSeries("Sheet1", id, {actual})
+            Assert.That(book.GetWorksheetChartObjects("Sheet1").Single().Name, [Is].EqualTo("Sales chart"))
+            book.SaveCopyTo(output, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            AssertWorkbookSchema(output)
+            output.Position = 0
+            Using file = SpreadsheetDocument.Open(output, False)
+                Dim chart = file.WorkbookPart.WorksheetParts.Single().DrawingsPart.ChartParts.Single().ChartSpace.OuterXml
+                Assert.That(chart, Does.Contain("Sales by region").And.Contain("Actual").And.Contain("Sheet1!$C$2:$C$3"))
+                Assert.That(chart, Does.Not.Contain("Sheet1!$B$2:$B$3"))
+            End Using
+            Dim svg = System.Text.Encoding.UTF8.GetString(book.ExportWorksheetCharts("Sheet1").Single().ToArray())
+            Assert.That(svg, Does.Contain("Sales by region").And.Contain("North"))
+            book.RemoveWorksheetChart("Sheet1", id)
+            Assert.That(book.GetWorksheetChartObjects("Sheet1"), [Is].Empty)
+            Assert.That(book.LookupCellValue(Of Double)("Sheet1", 2, 2, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(9))
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub SortRejectsValidationBeforeMutatingTheSheet()
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
+        Dim range As New ExcelRange("Sheet1", "A1:B4")
+        Using book As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+            book.WriteRangeValues(range.AddressStart, New Object(,) {{"Key", "Label"}, {9, "visible"}, {1, "hidden"}, {3, "visible"}})
+            book.SetDataValidation(New ExcelRange("Sheet1", "A2:A4"), New ExcelDataValidationRule With {
+                .Type = ExcelValidationType.Whole, .Comparison = ExcelRuleOperator.GreaterThan, .Formula1 = "0"})
+            Assert.Throws(Of NotSupportedException)(Sub() book.SortRange(range, {New ExcelSortKey(0)}))
+            Assert.That(book.ReadRangeValues(New ExcelRange("Sheet1", "A2:A4"), FormulaCalculationMode.UseCachedValueOnly).Cast(Of Object)(),
+                        [Is].EqualTo({9.0, 1.0, 3.0}))
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub OutlineAndValueFiltersRetainBothReasonsToHideRows()
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
+        Dim range As New ExcelRange("Sheet1", "A1:B4")
+        Using book As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+            book.WriteRangeValues(range.AddressStart, New Object(,) {{"Key", "Label"}, {9, "visible"}, {1, "hidden"}, {3, "visible"}})
+            book.GroupRows("Sheet1", 1, 3)
+            Dim criteria = {New ExcelValueFilter(1, {"visible"})}
+            book.SetWorksheetValueFilters(range, criteria)
+            book.SetRowGroupCollapsed("Sheet1", 1, 3, True)
+            book.SetWorksheetValueFilters(range, Array.Empty(Of ExcelValueFilter)())
+            Assert.That(Enumerable.Range(1, 3).All(Function(row) book.GetRowOutline("Sheet1", row).Hidden), [Is].True)
+            book.SetWorksheetValueFilters(range, criteria)
+            book.SetRowGroupCollapsed("Sheet1", 1, 3, False)
+            Assert.That(book.GetRowOutline("Sheet1", 1), [Is].EqualTo((1, False)))
+            Assert.That(book.GetRowOutline("Sheet1", 2), [Is].EqualTo((1, True)))
+            Assert.That(book.GetRowOutline("Sheet1", 3), [Is].EqualTo((1, False)))
+            book.SetWorksheetValueFilters(range, Array.Empty(Of ExcelValueFilter)())
+            Assert.That(book.GetRowOutline("Sheet1", 2), [Is].EqualTo((1, False)))
         End Using
     End Sub
 

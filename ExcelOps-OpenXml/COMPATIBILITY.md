@@ -554,7 +554,42 @@ result.SetWorksheetPrintSettings("Summary", new ExcelWorksheetPrintSettings
 });
 ```
 
-Print areas and titles use stored Excel formula syntax. Headers and footers in this API target ordinary pages. An existing first-page or even-page definition stays in the workbook. [Excel print areas](https://support.microsoft.com/en-us/excel/set-or-clear-a-print-area-on-a-worksheet)
+Print areas and titles use stored Excel formula syntax. Set `FirstPageHeader`, `FirstPageFooter`, `EvenPageHeader`, and `EvenPageFooter` for page variants. Enable `DifferentFirstPage` or `DifferentOddAndEvenPages` to use the corresponding variant. Use an empty string to remove individual header or footer text.
+
+Use `SetSplitPanes("Summary", 72, 48, "D5")` for independently scrollable panes. The API uses the positions saved in the view, in points, including the heading area. Excel's window automation can report different distances from the edge of the grid. Two zero distances clear the split or freeze. The view and pane methods target the first workbook view. [Excel print areas](https://support.microsoft.com/en-us/excel/set-or-clear-a-print-area-on-a-worksheet)
+
+#### Group rows and columns
+
+Use inclusive zero-based detail bounds with `GroupRows` and `GroupColumns`. Leave the summary row or column outside the grouped interval. Group a smaller interval to create another level. Excel stores consecutive detail at the same depth as one group unless a summary separates the intervals.
+
+```csharp
+result.GroupRows("Summary", 2, 8);
+result.GroupRows("Summary", 2, 4);
+result.ShowRowOutlineLevels("Summary", 2);
+result.SetRowGroupCollapsed("Summary", 2, 8, true);
+result.SetRowGroupCollapsed("Summary", 2, 8, false);
+result.UngroupRows("Summary", 2, 4);
+```
+
+Use the corresponding column methods or `ClearRowOutline` and `ClearColumnOutline` to remove the outline from one axis. `ShowRowOutlineLevels` and `ShowColumnOutlineLevels` accept Excel's displayed depths from 1 through 8. `SetWorksheetOutlineSettings` controls summary placement and the symbols in the first workbook view. Expand collapsed groups on an axis before changing where its summaries sit.
+
+Read the current summary options with `GetWorksheetOutlineSettings` and inspect the saved summary markers with `GetRowOutlineCollapsedMarker` or `GetColumnOutlineCollapsedMarker`.
+
+An XLSX row or column has a single stored hidden flag. When an outline hides a dimension, its previous manual visibility cannot always be recovered. The engine retains hidden flags outside collapsed groups. It retains row visibility from simple value filters when expanding a group and keeps collapsed outline rows hidden when setting or clearing those filters. Expanding rows within other active filters requires a supported filter evaluation. Groups that share a summary cell have a single collapsed marker in the file. Expand a group before independently collapsing another group with the same summary. [Excel outline groups](https://learn.microsoft.com/en-us/office/dev/add-ins/excel/excel-add-ins-ranges-group)
+
+#### Configure editing permissions
+
+```csharp
+result.SetWorksheetEditableRange("Summary", "Inputs", new[]
+{
+    new ExcelRange("Summary", "B2:B20")
+});
+result.SetWorksheetAllowedActions("Summary",
+    ExcelWorksheetAllowedActions.SelectUnlockedCells | ExcelWorksheetAllowedActions.AutoFilter);
+result.SetWorkbookProtection(structureLocked: true);
+```
+
+Set editable ranges before protecting the sheet. Use `GetWorksheetEditableRanges`, `GetWorksheetAllowedActions`, and `GetWorkbookProtection` to read the saved configuration. Cell styles retain their locked and unlocked flags. Excel enforces the spreadsheet permissions. Use Excel for protection changes that require an existing password or identity. File encryption is configured separately. [Excel worksheet protection](https://support.microsoft.com/en-us/excel/protect-a-worksheet)
 
 ### Edit rules and tables and exchange data
 
@@ -597,6 +632,36 @@ result.SaveCopyTo(output, SaveOptionsForDisabledCalculationEngines.NoReset);
 
 Matrix writes validate the rectangle and the supplied values before changing the workbook. Use `ReadRangeValues(cells, FormulaCalculationMode.UseCachedValueOnly)` to read a rectangular, zero-based matrix. Formula-free sort ranges can retain explicit cell styles and keep tied rows in their original order. Resolve merged cells, annotations and active filters before sorting a decorated range. Value filters match displayed values, and the engine reapplies row visibility when you set them. A table must have unique text headers. `ResizeExcelTable` can change its data row count while retaining its header and columns. Tables with totals, calculated columns or an active filter require additional handling. `SaveCopyTo` writes the current package type and encryption configuration and leaves the caller's stream open. [Excel table overview](https://support.microsoft.com/en-us/excel/overview-of-excel-tables)
 
+Use `ReapplyWorksheetValueFilters` or `ReapplyExcelTableValueFilters` after changing filter inputs. Reapply combines the current filter and the collapsed outline state for each data row. An individual manual hide in those rows can be overwritten because the XLSX stores a single hidden flag.
+
+#### Sort worksheet ranges and Excel tables
+
+```csharp
+result.SortExcelTable("Summary", "QuarterlySales", new[]
+{
+    new ExcelSortKey("Region"),
+    new ExcelSortKey("Sales", descending: true)
+});
+result.SortRange(new ExcelRange("Summary", "E2:I3"),
+    new[] { new ExcelSortKey(0) }, leftToRight: true);
+```
+
+`SortRange` and `SortExcelTable` save the last sort definition and keep the order of tied records. Hidden rows stay at their coordinates in a row sort. Hidden columns stay at their coordinates in a left-to-right sort. Table sorting excludes the header and totals and supports simple value filters. The worksheet sort supports simple value filters on a matching header range.
+
+Use positional keys for ranges and names or positional keys for tables. In a left-to-right range sort, each key is a zero-based row offset and `hasHeader` controls whether the first column stays in place. Pass `matchCase: true` to distinguish letter case. The legacy `SortRangeValues` keeps its value-only contract.
+
+Use the culture overload to choose text comparison for the current sort. Excel stores the case-sensitive setting and each sort key. Excel uses its own collation settings when it reapplies the saved sort. `WithCustomOrder(new[] { "High", "Normal", "Low" })` sorts the named entries first, then orders remaining values normally. The custom list is saved in the sort condition.
+
+`WithCellColor`, `WithFontColor`, and `WithIcon` move the chosen color or classic conditional icon to the front of an ascending sort. A descending visual key moves the chosen appearance to the end. Use multiple visual keys to rank multiple colors. A conditional rule must cover the whole moving axis within any affected field. The engine evaluates the supported classic rules before rearranging cells and saves the color or icon criterion for use in Excel.
+
+For formula cells used as value keys, provide a saved result first. Relative references in moved formulas are translated and those cells' cached results are cleared. References in formulas elsewhere keep their original coordinates. A shared-formula group can be sorted if all of its cells are included and visible. Its members become ordinary formulas that can be translated individually. Use explicit recalculation to refresh dependent results. The engine rejects unsupported cases before changing worksheet cells. These include partial shared groups, array and data-table formulas, advanced filters, merges, cell annotations, intersecting data validation, extended workbook rules, and existing PivotTable output. [Excel sorting options](https://support.microsoft.com/en-us/excel/sort-data-in-a-range-or-table-in-excel)
+
+#### Find, replace, and paste values
+
+`FindRangeCells` searches displayed values or stored formulas and supports Excel wildcards, whole-cell matches, and case-sensitive searches. `ReplaceRangeText` replaces matches in text constants and retains cell styles. A match in a rich-text cell or a grouped formula output is rejected before edits begin. Use `PasteRangeValues` with `transpose: true` to exchange rows and columns. It reads a complete snapshot before writing, so overlapping ranges are supported. Formula cells contribute results in the selected calculation mode, and error values retain their cell type.
+
+`FillRangeDown` and `FillRangeRight` copy the first row or column, including ordinary formulas and their explicit cell styles. Relative references follow each destination. `FillRangeSeries` writes an arithmetic sequence into a single row or column. `RemoveRangeDuplicates` compares the displayed values for the selected key columns and compacts a rectangular range of values. `SplitRangeText` understands quoted fields and stores the result as text, including leading zeroes. These operations validate the affected ranges before editing. [Excel duplicate values](https://support.microsoft.com/en-us/excel/get-started/filter-for-unique-values-or-remove-duplicate-values)
+
 ### Edit pictures, charts, hyperlinks, and notes
 
 ```csharp
@@ -615,6 +680,8 @@ result.SetCellHyperlink(noteCell, new ExcelCellHyperlink
     ScreenTip = "Open reports"
 });
 ```
+
+Use `AddWorksheetChart` to create a classic column, bar, line, area, pie, or doughnut chart. Supply each series as a one-dimensional values range and, optionally, a matching category range and a legend name. Use `SetWorksheetChartSeries` to replace all linked series on an existing chart of one of these types. Use `RemoveWorksheetChart` to remove a top-level classic chart. A linked PivotChart uses the PivotTable APIs below.
 
 The drawing editing API uses top-level objects and stable drawing identifiers within a sheet. New pictures accept PNG, JPEG and GIF bytes. A move sets the object's two-cell anchor from the requested rectangle. Chart title and series edits target classic charts. Use a single row or column for series ranges. Worksheet notes use legacy Excel notes. Threaded comments are retained as a separate stored feature.
 
@@ -751,6 +818,23 @@ Include the worksheet with the PivotChart, the report worksheet and the range so
 HTML and PDF apply the standard `PivotStyleLight16` using the workbook theme and apply custom differential styles for common PivotTable roles. Additional built-in PivotTable style presets and interactive field buttons in the exported document require Excel.
 
 This path supports value fields on the column axis, automatic calendar grouping, and built-in field number formats during transfer. Fixed grouping bounds, arbitrary group members, additional value-filter types, external and data-model refresh, and named Excel table sources in a cross-workbook transfer remain Excel operations. [Working with PivotTables in the Open XML SDK](https://learn.microsoft.com/en-us/office/open-xml/spreadsheet/working-with-pivottables) · [Refreshing PivotTables in Excel](https://support.microsoft.com/en-us/excel/refresh-pivottable-data) · [Calculate values in a PivotTable](https://support.microsoft.com/en-us/office/calculate-values-in-a-pivottable-11f41417-da80-435c-a5c6-b0185e59da77)
+
+## Workbook editing capability matrix
+
+The table describes worksheet and workbook operations in desktop Excel and their headless Open XML equivalents. Each related issue tracks the remaining features in its area.
+
+| Feature | Read or retain | Author or edit, and calculate or render |
+| --- | --- | --- |
+| Range and table sorting | Reads native values and retains saved sort conditions. | Sorts visible rows or columns by values, custom lists, colors, or classic conditional icons. Supports named table columns and intact shared formula groups. Partial shared groups, array and spill groups, and unsupported decorated ranges require Excel or a simpler range. |
+| Row and column outlines | Reads stored levels, summary settings, and collapsed markers. | Groups and ungroups whole dimensions, collapses and expands groups, and shows a selected depth. Simple value filters and outline visibility are applied together. Auto Outline, nested subtotals and further transfer cases are tracked in [#96](https://github.com/CompuMasterGmbH/CompuMaster.Excel/issues/96). |
+| Filters and table lifecycle | Reads value-list criteria and retains table parts and unsupported filter metadata through ordinary saves. | Creates and resizes supported tables, sorts table data and applies or reapplies value filters. Range, date, Top/Bottom, dynamic, color and icon filter authoring and broader table lifecycle operations are tracked in [#95](https://github.com/CompuMasterGmbH/CompuMaster.Excel/issues/95). |
+| Range tools | Reads displayed values, formulas and typed cell results. | Finds matches, replaces plain text, pastes values with optional transpose, fills from a row or column, generates arithmetic sequences, removes duplicates from value ranges, and splits delimited text. More Paste Special and editing modes, Flash Fill, Consolidate, and Special Cells are tracked in [#96](https://github.com/CompuMasterGmbH/CompuMaster.Excel/issues/96). |
+| Rules and annotations | Reads classic validation and formatting rules, hyperlinks and notes. Retains threaded comments and extended rules through ordinary saves. | Edits classic rules, notes and hyperlinks. Calculates supported conditional styles and renders them in HTML or PDF. Extended rule and threaded-comment authoring are tracked in [#96](https://github.com/CompuMasterGmbH/CompuMaster.Excel/issues/96). |
+| Views, protection and printing | Reads view settings, worksheet and workbook permission flags, editable ranges and print settings. | Sets freeze and split panes, password-free permissions and editable ranges, print areas and titles, dimensions, and ordinary, first-page and even-page headers and footers. Existing password and identity restrictions and advanced custom views require Excel or further support. See [#96](https://github.com/CompuMasterGmbH/CompuMaster.Excel/issues/96). |
+| Charts and drawings | Lists supported charts and pictures and retains supported drawing parts. | Creates, edits, renders and removes supported classic charts, and edits embedded pictures. ChartEx authoring, sparklines, advanced chart presentation, shapes and form controls are tracked in [#97](https://github.com/CompuMasterGmbH/CompuMaster.Excel/issues/97). |
+| Classic PivotTables and controls | Reads supported reports, their layouts, chart links, slicers and timelines. | Authors, edits and refreshes classic worksheet PivotTables and PivotCharts and adds slicers. Applies selections to existing slicers and timelines. Remaining timeline authoring, control transfers and report variations are tracked in [#97](https://github.com/CompuMasterGmbH/CompuMaster.Excel/issues/97). |
+| What-If Analysis | Reads formula groups and retains the stored scenario and Data Table records through supported saves. | Recalculates supported stored Data Tables. Authoring Data Tables, applying scenarios, Goal Seek and Solver are tracked in [#98](https://github.com/CompuMasterGmbH/CompuMaster.Excel/issues/98). |
+| External data, formats and application services | Retains supported workbook links, saved results, query or model parts and macro content in the applicable formats. | Resolves supported linked-workbook formulas and application-provided functions. Query refresh, data models, Strict output, legacy formats and Excel application services have separate compatibility and runtime requirements. See [#99](https://github.com/CompuMasterGmbH/CompuMaster.Excel/issues/99). |
 
 ## Functions that require other engines or data sources
 

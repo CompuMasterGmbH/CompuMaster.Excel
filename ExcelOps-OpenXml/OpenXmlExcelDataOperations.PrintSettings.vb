@@ -30,6 +30,9 @@ Namespace ExcelOps
                     .TopMargin = margins?.Top?.Value, .BottomMargin = margins?.Bottom?.Value,
                     .HeaderMargin = margins?.Header?.Value, .FooterMargin = margins?.Footer?.Value,
                     .Header = header?.OddHeader?.Text, .Footer = header?.OddFooter?.Text,
+                    .FirstPageHeader = header?.FirstHeader?.Text, .FirstPageFooter = header?.FirstFooter?.Text,
+                    .EvenPageHeader = header?.EvenHeader?.Text, .EvenPageFooter = header?.EvenFooter?.Text,
+                    .DifferentFirstPage = header?.DifferentFirst?.Value, .DifferentOddAndEvenPages = header?.DifferentOddEven?.Value,
                     .Gridlines = printing?.GridLines?.Value, .Headings = printing?.Headings?.Value,
                     .CenterHorizontally = printing?.HorizontalCentered?.Value, .CenterVertically = printing?.VerticalCentered?.Value,
                     .RowBreaks = ReadManualSheetBreaks(worksheet.GetFirstChild(Of RowBreaks)()),
@@ -41,7 +44,7 @@ Namespace ExcelOps
         ''' <summary>Changes selected stored worksheet print settings.</summary>
         ''' <param name="sheetName">Name of the worksheet.</param>
         ''' <param name="settings">Fields to update. Empty break lists clear the manual breaks on that axis.</param>
-        ''' <remarks>Ordinary headers and footers use Excel's control-string syntax. Existing first-page and even-page variants are retained.</remarks>
+        ''' <remarks>Headers and footers use Excel's control-string syntax. Enable the corresponding page option to use a first-page or even-page variant.</remarks>
         Public Sub SetWorksheetPrintSettings(sheetName As String, settings As ExcelWorksheetPrintSettings)
             If settings Is Nothing Then Throw New ArgumentNullException(NameOf(settings))
             If settings.Scale.HasValue AndAlso (settings.Scale.Value < 10UI OrElse settings.Scale.Value > 400UI) Then
@@ -57,6 +60,10 @@ Namespace ExcelOps
             Dim titles = OptionalStoredRuleFormula(settings.PrintTitles)
             Dim headerText = FitRuleText(settings.Header, 255)
             Dim footerText = FitRuleText(settings.Footer, 255)
+            Dim firstHeader = FitRuleText(settings.FirstPageHeader, 255)
+            Dim firstFooter = FitRuleText(settings.FirstPageFooter, 255)
+            Dim evenHeader = FitRuleText(settings.EvenPageHeader, 255)
+            Dim evenFooter = FitRuleText(settings.EvenPageFooter, 255)
             Using LockWorkbookOperation()
                 Dim part = GetWorksheetPart(sheetName)
                 Dim worksheet = part.Worksheet
@@ -88,10 +95,18 @@ Namespace ExcelOps
                     page.Header = If(settings.HeaderMargin, If(page.Header?.Value, 0.3))
                     page.Footer = If(settings.FooterMargin, If(page.Footer?.Value, 0.3))
                 End If
-                If headerText IsNot Nothing OrElse footerText IsNot Nothing Then
+                If headerText IsNot Nothing OrElse footerText IsNot Nothing OrElse
+                   firstHeader IsNot Nothing OrElse firstFooter IsNot Nothing OrElse evenHeader IsNot Nothing OrElse evenFooter IsNot Nothing OrElse
+                   settings.DifferentFirstPage.HasValue OrElse settings.DifferentOddAndEvenPages.HasValue Then
                     Dim header = WorksheetPrintElement(Of HeaderFooter)(worksheet)
                     If headerText IsNot Nothing Then header.OddHeader = If(headerText.Length = 0, Nothing, New OddHeader(headerText))
                     If footerText IsNot Nothing Then header.OddFooter = If(footerText.Length = 0, Nothing, New OddFooter(footerText))
+                    If firstHeader IsNot Nothing Then header.FirstHeader = If(firstHeader.Length = 0, Nothing, New FirstHeader(firstHeader))
+                    If firstFooter IsNot Nothing Then header.FirstFooter = If(firstFooter.Length = 0, Nothing, New FirstFooter(firstFooter))
+                    If evenHeader IsNot Nothing Then header.EvenHeader = If(evenHeader.Length = 0, Nothing, New EvenHeader(evenHeader))
+                    If evenFooter IsNot Nothing Then header.EvenFooter = If(evenFooter.Length = 0, Nothing, New EvenFooter(evenFooter))
+                    If settings.DifferentFirstPage.HasValue Then header.DifferentFirst = settings.DifferentFirstPage.Value
+                    If settings.DifferentOddAndEvenPages.HasValue Then header.DifferentOddEven = settings.DifferentOddAndEvenPages.Value
                 End If
                 If settings.Gridlines.HasValue OrElse settings.Headings.HasValue OrElse settings.CenterHorizontally.HasValue OrElse settings.CenterVertically.HasValue Then
                     Dim printing = WorksheetPrintElement(Of PrintOptions)(worksheet)
