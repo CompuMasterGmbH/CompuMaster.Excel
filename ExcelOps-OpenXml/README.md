@@ -118,8 +118,9 @@ Use an application-defined provider registered for a specific `ProgID`, or allow
 
 ## Structural edits
 
-- Insert or remove whole rows and columns, shift cell rectangles down, right, up or left, and rename worksheets with `updateFormulasAndReferences: true`. Structural operations use zero-based coordinates. A request for `false` raises `NotSupportedException`.
-- The engine updates A1 cells and ranges, including absolute and mixed addresses, whole-row and whole-column references, and references from other worksheets. During partial cell shifts, Excel adjusts a range when its entire width or height lies in the shifted strip. A deleted reference with no surviving cells becomes `#REF!`. Formula strings retain their original text.
+- Insert or remove whole rows and columns or shift cell rectangles down, right, up or left. Coordinates are zero-based. Use `updateFormulasAndReferences: true` to follow moved cells or `false` to keep existing formula and reference text. The legacy `RemoveRows` overload uses `true`. Worksheet renames require `true`.
+- Zero rows or columns leave the workbook unchanged for a supported mode and a nonempty sheet name. For a cell rectangle, either zero dimension makes the edit empty. Negative dimensions and nonempty selections outside the worksheet grid raise `ArgumentOutOfRangeException`. Inserting cells that would displace existing cells beyond the grid raises `InvalidOperationException`.
+- In update mode, the engine rewrites A1 cells and ranges, including absolute and mixed addresses, whole-row and whole-column references, and references from other worksheets. A partial shift relocates a range along its axis when its entire width or height lies in the shifted strip. Deleting cells can also trim an entire edge of a range. A deleted reference with no surviving cells becomes `#REF!`. String literals inside formulas keep their original text.
 - Direct 3-D references to a span of worksheets retain their cell coordinates when one sheet in the span changes. When a sheet at either endpoint is renamed, the reference follows that name.
 - Merged areas move when a shift starts before them, expand when cells are inserted inside them, and shrink when cells are removed. A partial shift that cuts through only part of a merged area removes the merge. Other merged areas retain their positions unless the shift reaches them.
 - Insert rows above an Excel table, within its data, or before its totals row. Full-width downward shifts work as well. The table and its filter range follow the new bounds, and inserted data rows receive their calculated-column formulas. Structured references to those columns retain their text. Shared cell formulas are expanded to individual formulas before rewriting. Excel expands direct references and defined names that cover a complete table data range at its first row or before totals.
@@ -156,7 +157,19 @@ Use an application-defined provider registered for a specific `ProgID`, or allow
 
 ## Working with several open workbooks
 
-Create an `OpenXmlWorkbookSession` and call `Attach` for each participating workbook. Structural edits also update supported direct links and their cached source coordinates in attached dependents, including links used by defined names, supported tables, classic charts and uncached ChartEx sources. Relative coordinates in a defined name retain their offsets. Moves between two attached workbooks also redirect references in other attached workbooks. Closed or detached workbooks stay outside the operation. Incoming structural updates of cached external defined names remain unsupported.
+Attach the open source workbook and each open workbook containing links to it to an `OpenXmlWorkbookSession`. With `updateFormulasAndReferences := True`, inserting or removing rows, columns or cells in the source updates supported references in the attached workbooks in memory. For example, a link to `Data!$B$2` follows the value to `Data!$B$3` after an insertion before row 2. Call `Save` on each workbook to persist its changes.
+
+```vb
+Using session As New OpenXmlWorkbookSession()
+    session.Attach(source)
+    session.Attach(report)
+    source.AddRow("Data", 1, 1, updateFormulasAndReferences:=True)
+    source.Save(SaveOptionsForDisabledCalculationEngines.NoReset)
+    report.Save(SaveOptionsForDisabledCalculationEngines.NoReset)
+End Using
+```
+
+A closed workbook keeps its saved references. Opening it later starts from those saved addresses. An open workbook participates only while attached to the same session. Supported links include direct references in formulas, defined names, supported tables, classic charts and uncached ChartEx sources. The engine updates stored source coordinates and keeps relative offsets in defined names. Moves between attached workbooks also redirect references in other attached workbooks. Incoming structural updates of cached external defined names remain unsupported.
 
 Copying or moving sheets within a session can create links to unsaved workbooks. The generated temporary name identifies the linked workbook until it is saved. Keep the dependents attached and save them after the linked workbook has a path to persist the resolved link. A previously saved dependent file changes only on its next save. Save and close the workbook instances as usual.
 

@@ -105,7 +105,8 @@ Namespace ExcelOps
                                            shift As StructuralShift, newSheetName As String, tableNames As HashSet(Of String),
                                            fills As List(Of (Row As Integer, Column As Integer, Formula As String, Header As String)),
                                            Optional book As WorkbookPart = Nothing, Optional links As HashSet(Of Integer) = Nothing,
-                                           Optional allowSpillReferences As Boolean = False) As Dictionary(Of TableDefinitionPart, Table)
+                                           Optional allowSpillReferences As Boolean = False,
+                                           Optional updateFormulasAndReferences As Boolean = True) As Dictionary(Of TableDefinitionPart, Table)
             If shift IsNot Nothing Then
                 For Each table In tables
                     If table.Worksheet Is editedPart Then shift.PlanTableShift(table)
@@ -149,9 +150,10 @@ Namespace ExcelOps
                     ' Excel keeps the template when deleting its first data row. The remaining cell formulas still move.
                     If calculation IsNot Nothing AndAlso Not table.RemovesFirstDataRow Then
                         Dim original = calculation.Text
-                        Dim rewritten = RewriteFormula(original, table.SheetName, editedName, shift, newSheetName, False, tableNames,
-                                                       formulaWorkbook:=book, structuralExternalLinks:=links, contextualTable:=table,
-                                                       allowSpillReferences:=allowSpillReferences)
+                        Dim rewritten = If(updateFormulasAndReferences,
+                            RewriteFormula(original, table.SheetName, editedName, shift, newSheetName, False, tableNames,
+                                           formulaWorkbook:=book, structuralExternalLinks:=links, contextualTable:=table,
+                                           allowSpillReferences:=allowSpillReferences), original)
                         If table.AddsDataRows Then
                             If calculation.GetAttributes().Any(Function(attribute) attribute.LocalName = "array" AndAlso
                                                                (attribute.Value = "1" OrElse attribute.Value = "true")) Then
@@ -163,7 +165,7 @@ Namespace ExcelOps
                                 Dim formula = RewriteFormula(fillTemplate, table.SheetName, editedName, Nothing, Nothing, False,
                                                              tableNames, copyRowOffset:=row - table.FirstDataRow, allowSpillReferences:=allowSpillReferences)
                                 fills.Add((row, table.First.Column + columnIndex, formula, Nothing))
-                                If row = table.FirstDataRow Then rewritten = formula
+                                If updateFormulasAndReferences AndAlso row = table.FirstDataRow Then rewritten = formula
                             Next
                         End If
                         If rewritten <> original Then
@@ -177,7 +179,7 @@ Namespace ExcelOps
                         column.TotalsRowLabel = Nothing
                         column.TotalsRowFunction = Nothing
                         column.TotalsRowFormula = Nothing
-                    ElseIf totals IsNot Nothing Then
+                    ElseIf totals IsNot Nothing AndAlso updateFormulasAndReferences Then
                         Dim text = RewriteFormula(totals.Text, table.SheetName, editedName, shift, newSheetName, False, tableNames,
                                                   formulaWorkbook:=book, structuralExternalLinks:=links, contextualTable:=table,
                                                   allowSpillReferences:=allowSpillReferences)

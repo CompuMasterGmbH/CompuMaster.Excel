@@ -20,7 +20,8 @@ Namespace ExcelOps
         Private Function StageChartChanges(sheets As IEnumerable(Of Sheet), editedPart As WorksheetPart, editedSheet As String,
                                            shift As StructuralShift, newSheetName As String,
                                            Optional book As WorkbookPart = Nothing, Optional links As HashSet(Of Integer) = Nothing,
-                                           Optional editedData As SheetData = Nothing, Optional editedColumns As Columns = Nothing) As (
+                                           Optional editedData As SheetData = Nothing, Optional editedColumns As Columns = Nothing,
+                                           Optional updateFormulasAndReferences As Boolean = True) As (
                                            Charts As Dictionary(Of ChartPart, ChartXml.ChartSpace),
                                            Drawings As Dictionary(Of DrawingsPart, DrawingXml.WorksheetDrawing),
                                            ExtendedCharts As Dictionary(Of ExtendedChartPart, ExtendedChartXml.ChartSpace))
@@ -55,6 +56,7 @@ Namespace ExcelOps
                     If(placementShift Is Nothing, Nothing, New Lazy(Of Integer)(
                         Function() LastUsedChartGridIndex(GetSheetData(worksheet), Not placementShift.Vertical))))
                 If changedPlacement IsNot Nothing Then drawings.Add(drawing, changedPlacement)
+                If Not updateFormulasAndReferences Then Continue For
                 Dim livePlacement = If(changedPlacement, placement)
                 Dim chartIds = ReadDrawingRelationshipIds(livePlacement)
                 If allowExtendedCharts Then
