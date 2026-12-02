@@ -1,18 +1,18 @@
 ﻿name: Publish/Upload dotnet package on release
 
 # PLEASE NOTE: PUBLISHING/DEPLOYMENT
-# Release is to be created manually at GitHub releases management page
-# - release name usually contains "v1.2.3"
-# After creating a GitHub release, following actions will automatically run:
-# 1. NuGet package (version as defined in VS.Net project property "package version")
-# 2. Attaching of compiled binaries to GitHub release
+# Publishes NuGet packages and attaches binaries when a GitHub release is published.
+# The same published release tag can be selected manually for a retry.
 
 on:
   release:
-    types: [created]
-
-    # Allows you to run this workflow manually from the Actions tab
-    workflow_dispatch:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Published release tag to package
+        required: true
+        type: string
 
 env:
   # Path to the solution file relative to the root of the project.
@@ -87,18 +87,35 @@ jobs:
         #if: false # always skip job
 
         env:
-          VersionPrefix: ${{  github.ref_name }}
+          VersionPrefix: ${{ inputs.release_tag || github.event.release.tag_name }}
 
         steps:
-            - name: GitHub Tag for assembly versioning
+            - name: Verify published release tag
+              env:
+                GH_TOKEN: ${{ github.token }}
               run: |
-                #echo "Tag name from GITHUB_REF_NAME: $GITHUB_REF_NAME"
-                echo "Tag name from github.ref_name: ${{  github.ref_name }}"
-                echo "Tag name from environment: ${{  env.VersionPrefix }}"
+                if ($env:VersionPrefix -cnotmatch '^\d+\.\d+\.\d+(?:\.\d+)?$') {
+                  throw 'Expected a numeric release tag.'
+                }
+                $release = gh release view $env:VersionPrefix --repo $env:GITHUB_REPOSITORY --json tagName,isDraft | ConvertFrom-Json
+                if ($LASTEXITCODE -ne 0 -or $release.isDraft -or $release.tagName -cne $env:VersionPrefix) {
+                  throw "Release $env:VersionPrefix must already be published."
+                }
 
-            # Checks-out your repository under $GITHUB_WORKSPACE, so your job can access it
             - name: Checkout
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                ref: refs/tags/${{ env.VersionPrefix }}
+
+            - name: Verify release source is integrated into main
+              env:
+                GH_TOKEN: ${{ github.token }}
+              run: |
+                $commit = git rev-parse HEAD
+                $status = gh api "repos/$env:GITHUB_REPOSITORY/compare/${commit}...main" --jq .status
+                if ($LASTEXITCODE -ne 0 -or $status -notin 'ahead', 'identical') {
+                  throw "Release commit $commit must be integrated into main."
+                }
 
             - name: Setup .NET Core
               uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -147,6 +164,7 @@ jobs:
             - name: Publish zipped binaries ${{env.PROJECT_NAME_01}}
               uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
               with:
+                tag_name: ${{ env.VersionPrefix }}
                 files: ${{env.ARTIFACTS_BIN_ZIP_01}}
               env:
                 GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -154,6 +172,7 @@ jobs:
             - name: Publish zipped binaries ${{env.PROJECT_NAME_02}}
               uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
               with:
+                tag_name: ${{ env.VersionPrefix }}
                 files: ${{env.ARTIFACTS_BIN_ZIP_02}}
               env:
                 GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -161,6 +180,7 @@ jobs:
             - name: Publish zipped binaries ${{env.PROJECT_NAME_03}}
               uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
               with:
+                tag_name: ${{ env.VersionPrefix }}
                 files: ${{env.ARTIFACTS_BIN_ZIP_03}}
               env:
                 GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -168,6 +188,7 @@ jobs:
             - name: Publish zipped binaries ${{env.PROJECT_NAME_04}}
               uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
               with:
+                tag_name: ${{ env.VersionPrefix }}
                 files: ${{env.ARTIFACTS_BIN_ZIP_04}}
               env:
                 GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -189,6 +210,7 @@ jobs:
             - name: Publish zipped binaries ${{env.PROJECT_NAME_07}}
               uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
               with:
+                tag_name: ${{ env.VersionPrefix }}
                 files: ${{env.ARTIFACTS_BIN_ZIP_07}}
               env:
                 GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -203,6 +225,7 @@ jobs:
             - name: Publish zipped binaries ${{env.PROJECT_NAME_09}}
               uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
               with:
+                tag_name: ${{ env.VersionPrefix }}
                 files: ${{env.ARTIFACTS_BIN_ZIP_09}}
               env:
                 GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
