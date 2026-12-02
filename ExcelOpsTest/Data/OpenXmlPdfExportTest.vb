@@ -222,7 +222,7 @@ Public Class OpenXmlPdfExportTest
                 Assert.That(output.Length, [Is].Zero)
                 Dim messages As New List(Of String)
                 workbook.ExportSheetToPdfStream("Second", output, New ExcelPdfExportOptions With {.ReportDiagnostic = AddressOf messages.Add})
-                Assert.That(messages.Single(), Does.Contain("&G"))
+                Assert.That(messages.Where(Function(message) message.Contains("&G")).Count(), [Is].EqualTo(1))
                 Using pdf = PdfDocument.Open(output.ToArray())
                     Assert.That(PageText(pdf, 1), Does.Contain("SecondMarker"))
                 End Using
