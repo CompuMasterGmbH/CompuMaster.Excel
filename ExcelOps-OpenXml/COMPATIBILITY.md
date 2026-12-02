@@ -618,6 +618,32 @@ result.SetCellHyperlink(noteCell, new ExcelCellHyperlink
 
 The drawing editing API uses top-level objects and stable drawing identifiers within a sheet. New pictures accept PNG, JPEG and GIF bytes. A move sets the object's two-cell anchor from the requested rectangle. Chart title and series edits target classic charts. Use a single row or column for series ranges. Worksheet notes use legacy Excel notes. Threaded comments are retained as a separate stored feature.
 
+## Create and refresh classic PivotTables
+
+Use `GetPivotTables(sheetName)` to read the report range, source type and stored field names. Existing reports, including reports with external or data-model sources, can be inspected through this API.
+
+```csharp
+var report = new ExcelCell("Summary", "B3", ExcelCell.ValueTypes.All);
+var layout = new ExcelPivotTableLayout("Region", "Sales")
+{
+    ColumnField = "Year",
+    ValueCaption = "Total Sales",
+    Aggregation = ExcelPivotAggregation.Sum
+};
+workbook.AddPivotTable("SalesPivot", new ExcelRange("Data", "A1:C50"),
+    report, layout, FormulaCalculationMode.UseCachedValueOnly);
+
+// After changing the data, rebuild the cache and displayed values.
+workbook.RefreshPivotTable("Summary", "SalesPivot",
+    FormulaCalculationMode.CalculateIfMissing);
+```
+
+Open XML writes an Excel-editable PivotTable, its source cache, and its displayed cells. Excel can open and refresh the created report. Use `AddPivotTableFromExcelTable` to follow the size of an Excel table after adding rows. The range overload keeps the same source boundaries. The source must have unique, nonempty text headers. Both APIs take an explicit formula-result policy for source cells.
+
+Use `SetPivotTableLayout` to change the grouping or aggregation, `SetPivotTableSourceRange` to replace the worksheet source, and `RemovePivotTable` to clear the report while keeping the source data. The supported layout has one row field, an optional column field, one value field, and grand totals. Aggregations include sum, count, count numbers, average, minimum and maximum. Existing cells outside the old report block growth into their locations. For example, move a note below the report before refreshing a report whose data adds a new group.
+
+Headless refresh replaces the selected report's cache. When multiple reports share the previous cache, the other reports retain it. To request an Excel refresh of a local shared cache, call `SetPivotTableRefreshOnOpen("Summary", "SalesPivot", true)`. Layouts with multiple value fields, nested or grouped axes, report filters or calculated display values require Excel for refresh. Date fields are treated as worksheet serials in this layout. HTML and PDF export the stored report cells and their worksheet styles. The PivotTable's own style is applied by Excel. External and data-model caches are preserved. [Working with PivotTables in the Open XML SDK](https://learn.microsoft.com/en-us/office/open-xml/spreadsheet/working-with-pivottables) · [Refreshing PivotTables in Excel](https://support.microsoft.com/en-us/excel/refresh-pivottable-data)
+
 ## Functions that require other engines or data sources
 
 The [function catalog](../tools/excel-function-catalog.csv) tracks evaluator support. The examples below show how to handle formulas that fall outside the current Open XML evaluator. When a workbook already contains the Excel result, a cached-only read or export can use it. A missing cached result requires a calculation engine or an application-supplied result. Open XML reports an unsupported fresh calculation through `FormulaComplexityNotSupportedException`. The EPPlus 4 formula compiler can return the worksheet error `#NAME?` for an unknown function.

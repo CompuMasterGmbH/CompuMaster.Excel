@@ -131,6 +131,13 @@ Namespace ExcelOps
                                              formula As CellFormula, Optional includeShared As Boolean = True) As Boolean
             Dim kind = If(formula?.FormulaType?.Value, CellFormulaValues.Normal)
             If kind <> CellFormulaValues.Normal AndAlso (includeShared OrElse kind <> CellFormulaValues.Shared) Then Return True
+            For Each range In GroupedFormulaRanges(part, sheetName, includeShared)
+                If CellIsInRange(rowIndex, columnIndex, range) Then Return True
+            Next
+            Return False
+        End Function
+
+        Private Function GroupedFormulaRanges(part As WorksheetPart, sheetName As String, includeShared As Boolean) As List(Of ExcelRange)
             Dim ranges As List(Of ExcelRange) = Nothing
             If Not _formulaRanges.TryGetValue((part, includeShared), ranges) Then
                 ranges = GetSheetData(part).Descendants(Of CellFormula)().
@@ -141,11 +148,7 @@ Namespace ExcelOps
                         range.AddressStart.ColumnIndex <> range.AddressEnd.ColumnIndex).ToList()
                 _formulaRanges.Add((part, includeShared), ranges)
             End If
-            For Each range In ranges
-                If rowIndex >= range.AddressStart.RowIndex AndAlso rowIndex <= range.AddressEnd.RowIndex AndAlso
-                    columnIndex >= range.AddressStart.ColumnIndex AndAlso columnIndex <= range.AddressEnd.ColumnIndex Then Return True
-            Next
-            Return False
+            Return ranges
         End Function
 
         Private Sub InvalidateGroupedFormulaRanges(part As WorksheetPart)
