@@ -1,6 +1,7 @@
 ﻿Option Explicit On
 Option Strict On
 Imports System.Text
+Imports System.Threading
 
 Namespace ExcelOps
 
@@ -25,21 +26,29 @@ Namespace ExcelOps
             End If
         End Sub
 
-        Friend Function CaptureSheetContent(render As Action(Of HtmlSheetExportOptions, StringBuilder)) As Action(Of StringBuilder)
+        Friend Sub AppendEmptySheetHtml(output As HtmlExportWriter)
+            If _emptySheetOffsets Is Nothing Then
+                output.AppendLine(EffectiveHtmlForEmptySheet())
+            Else
+                _emptySheetOffsets.Add(output.Builder.Length)
+            End If
+        End Sub
+
+        Friend Function CaptureSheetContent(writer As HtmlExportWriter, render As Action(Of HtmlSheetExportOptions, HtmlExportWriter)) As Action(Of HtmlExportWriter)
             Dim captureOptions = DirectCast(MemberwiseClone(), HtmlSheetExportOptions)
             Dim emptySheetOffsets As New List(Of Integer)
             captureOptions._emptySheetOffsets = emptySheetOffsets
-            Dim content As New StringBuilder
+            Dim content = writer.CreateCapture()
             render(captureOptions, content)
-            Dim markup = content.ToString()
+            Dim markup = content.Builder.ToString()
             Return Sub(output)
                        Dim copied = 0
                        For Each offset In emptySheetOffsets
-                           output.Append(markup, copied, offset - copied)
+                           output.Builder.Append(markup, copied, offset - copied)
                            output.AppendLine(EffectiveHtmlForEmptySheet())
                            copied = offset
                        Next
-                       output.Append(markup, copied, markup.Length - copied)
+                       output.Builder.Append(markup, copied, markup.Length - copied)
                    End Sub
         End Function
 
@@ -48,6 +57,11 @@ Namespace ExcelOps
         ''' </summary>
         Public Sub New()
         End Sub
+
+        ''' <summary>Gets or sets custom resource limits for the HTML export.</summary>
+        ''' <value>The limits, or <see langword="Nothing"/> to use the engine's default.</value>
+        ''' <remarks>The Open XML and EPPlus adapters enforce limits during rendering. An adapter must support bounded HTML export to accept non-null limits.</remarks>
+        Public Property ResourceLimits As HtmlExportResourceLimits
 
         ''' <summary>
         ''' Defines how a worksheet title is rendered before exported worksheet data.
@@ -162,6 +176,18 @@ Namespace ExcelOps
         ''' <summary>Gets or sets how chart images are included in the HTML output.</summary>
         ''' <value>The default preserves the engine's existing HTML output.</value>
         Public Property ChartOutputMode As HtmlChartOutputMode
+
+        ''' <summary>Gets or sets how embedded worksheet pictures are included in HTML.</summary>
+        ''' <value>The default preserves the engine's existing HTML output.</value>
+        Public Property PictureOutputMode As HtmlPictureOutputMode
+
+        ''' <summary>Gets or sets the destination for separate assets from an in-memory HTML export.</summary>
+        ''' <remarks>Called once with the complete batch of relative URLs mapped to encoded bytes, and only after rendering succeeds.
+        ''' The caller is responsible for committing the batch atomically. File exports write assets next to the HTML file.</remarks>
+        Public Property AssetSink As Action(Of IReadOnlyDictionary(Of String, Byte()))
+
+        ''' <summary>Gets or sets the token used to cancel an HTML export before committing its outputs.</summary>
+        Public Property CancellationToken As CancellationToken
 
         ''' <summary>Gets or sets the chart format and backend for embedded or linked images.</summary>
         ''' <value>Nothing uses the engine's default backend and format.</value>

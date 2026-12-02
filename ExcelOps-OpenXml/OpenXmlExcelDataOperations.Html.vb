@@ -1,5 +1,4 @@
 ﻿Imports System.Globalization
-Imports System.Net
 Imports System.Text
 Imports System.Xml
 Imports DocumentFormat.OpenXml.Spreadsheet
@@ -10,17 +9,26 @@ Namespace ExcelOps
     Partial Public Class OpenXmlExcelDataOperations
 
         ''' <inheritdoc/>
+        Protected Overrides ReadOnly Property DefaultHtmlExportResourceLimits As HtmlExportResourceLimits
+            Get
+                Return HtmlExportResourceLimits.Default
+            End Get
+        End Property
+
+        ''' <inheritdoc/>
         Protected Overrides Sub ExportSheetToHtmlInternal(worksheetName As String, sb As StringBuilder, options As HtmlSheetExportOptions)
-            Using LockWorkbookOperation()
-                ValidateHtmlExportRange(options)
-                ExportWorksheetTableHtml(worksheetName, sb, options, GetWorksheetPart(worksheetName))
-            End Using
+            RenderWorksheetHtml(worksheetName, CreateHtmlExportWriter(sb, options), options)
         End Sub
 
         ''' <inheritdoc/>
-        Protected Overrides Sub ExportWorksheetWithChartsToHtml(worksheetName As String, output As StringBuilder,
-                                                                options As HtmlSheetExportOptions, imageSource As Func(Of RenderedChart, String))
-            ValidateOpenXmlChartExport(options.ChartRendering)
+        Protected Overrides Sub RenderWorksheetHtml(worksheetName As String, output As HtmlExportWriter, options As HtmlSheetExportOptions)
+            Using LockWorkbookOperation()
+                ValidateHtmlExportRange(options)
+                ExportWorksheetTableHtml(worksheetName, output, options, GetWorksheetPart(worksheetName))
+            End Using
+        End Sub
+
+        Friend Overrides Sub RenderHtmlWorksheetGraphics(worksheetName As String, output As HtmlExportWriter, options As HtmlSheetExportOptions)
             ValidateHtmlExportRange(options)
             Using LockWorkbookOperation()
                 Dim worksheet = GetWorksheetPart(worksheetName)
@@ -31,28 +39,114 @@ Namespace ExcelOps
                 Dim grid As New ChartGrid(worksheet)
                 Dim viewport = grid.Rectangle(options.FirstRowIndex, options.LastRowIndex.GetValueOrDefault(RowCount - 1),
                                               options.FirstColumnIndex, options.LastColumnIndex.GetValueOrDefault(ColumnCount - 1))
-                Dim charts = RenderOpenXmlCharts(worksheet.DrawingsPart, grid, worksheetName, options.ChartRendering, viewport)
-                If charts.Count = 0 Then
+                If viewport.Width <= 0 OrElse viewport.Height <= 0 Then
                     ExportWorksheetTableHtml(worksheetName, output, options, worksheet)
                     Return
                 End If
-                Dim width = Math.Min(viewport.Right, charts.Max(Function(chart) chart.Anchor.Right)) - viewport.X
-                Dim height = Math.Min(viewport.Bottom, charts.Max(Function(chart) chart.Anchor.Bottom)) - viewport.Y
+                Dim media As New List(Of (Order As Integer, Bounds As ChartRectangle, Append As Action))
+                If options.PictureOutputMode = HtmlPictureOutputMode.Embed OrElse options.PictureOutputMode = HtmlPictureOutputMode.Files Then
+                    For Each picture In ReadWorksheetPictures(worksheet.DrawingsPart, grid, worksheetName, viewport)
+                        Dim graphic As HtmlGraphic
+                        Try
+                            output.Media.BeginGraphic()
+                            output.Media.CheckDimensions(picture.Bounds.Width, picture.Bounds.Height)
+                            Using source = picture.Part.GetStream(IO.FileMode.Open, IO.FileAccess.Read)
+                                graphic = output.Media.ReadGraphic(source, picture.Part.ContentType)
+                            End Using
+                        Catch ex As NotSupportedException
+                            Throw New NotSupportedException($"Unable to export picture '{picture.Name}' on sheet '{worksheetName}': {ex.Message}", ex)
+                        Catch ex As IO.InvalidDataException
+                            Throw New IO.InvalidDataException($"Unable to export picture '{picture.Name}' on sheet '{worksheetName}': {ex.Message}", ex)
+                        End Try
+                        media.Add((picture.Order, picture.Bounds,
+                            Sub() AppendAnchoredPicture(output, picture, graphic, viewport, options.PictureOutputMode = HtmlPictureOutputMode.Files)))
+                    Next
+                End If
+                If options.ChartOutputMode = HtmlChartOutputMode.Embed OrElse options.ChartOutputMode = HtmlChartOutputMode.Files Then
+                    RenderOpenXmlCharts(worksheet.DrawingsPart, grid, worksheetName, options.ChartRendering, viewport,
+                        validateOnFirstChart:=True, htmlOptions:=options, htmlMedia:=output.Media,
+                        onRendered:=Sub(chart, anchor, order, graphic)
+                                        media.Add((order, anchor, Sub()
+                                                                    AppendAnchoredChart(output, chart, graphic, anchor, viewport,
+                                                                                        options.ChartOutputMode = HtmlChartOutputMode.Files)
+                                                                End Sub))
+                                    End Sub)
+                End If
+                If media.Count = 0 Then
+                    ExportWorksheetTableHtml(worksheetName, output, options, worksheet)
+                    Return
+                End If
+                Dim width = Math.Min(viewport.Right, media.Max(Function(item) item.Bounds.Right)) - viewport.X
+                Dim height = Math.Min(viewport.Bottom, media.Max(Function(item) item.Bounds.Bottom)) - viewport.Y
                 output.Append("<div class=""xlChartGrid"" style=""position:relative;display:flow-root;min-width:").
                     Append(CssPixels(width)).Append(";min-height:").Append(CssPixels(height)).AppendLine(""">")
                 ExportWorksheetTableHtml(worksheetName, output, options, worksheet, grid, viewport)
-                For Each chart In charts
-                    AppendAnchoredHtmlChart(output, chart.Image, imageSource, chart.Anchor, viewport)
+                For Each item In media.OrderBy(Function(entry) entry.Order)
+                    item.Append()
                 Next
                 output.AppendLine("</div>")
             End Using
         End Sub
 
-        Private Shared Sub AppendAnchoredHtmlChart(output As StringBuilder, image As RenderedChart, imageSource As Func(Of RenderedChart, String),
-                                                   anchor As ChartRectangle, viewport As ChartRectangle)
-            output.Append("<img src=""").Append(WebUtility.HtmlEncode(imageSource(image))).
-                Append(""" alt=""").Append(WebUtility.HtmlEncode(image.Name)).
-                Append(""" style=""position:absolute;left:").Append(CssPixels(anchor.X - viewport.X)).
+        Friend Overrides Sub RenderHtmlChartSheet(sheetName As String, output As HtmlExportWriter, options As HtmlSheetExportOptions, separate As Boolean)
+            Using LockWorkbookOperation()
+                Dim graphic As HtmlGraphic = Nothing
+                Dim charts = RenderOpenXmlCharts(GetChartSheetDrawing(sheetName), Nothing, sheetName, options.ChartRendering,
+                    validateOnFirstChart:=True, htmlOptions:=options, htmlMedia:=output.Media,
+                    onRendered:=Sub(image, anchor, order, asset) graphic = asset)
+                If charts.Count <> 1 Then Throw New NotSupportedException($"Chart sheet '{sheetName}' must contain exactly one visible chart to be exported to HTML.")
+                AppendHtmlChartSheetImage(output, charts(0).Image, graphic, separate)
+            End Using
+        End Sub
+
+        Private Shared Sub AppendAnchoredChart(output As HtmlExportWriter, image As RenderedChart, graphic As HtmlGraphic,
+                                               anchor As ChartRectangle, viewport As ChartRectangle, separate As Boolean)
+            AppendGraphicSource(output, image.Name, graphic, "chart", separate)
+            output.Append(""" style=""")
+            AppendGraphicBox(output, anchor, viewport)
+            output.AppendLine(""">")
+        End Sub
+
+        Private Shared Sub AppendAnchoredPicture(output As HtmlExportWriter, picture As WorksheetPicture, graphic As HtmlGraphic,
+                                                 viewport As ChartRectangle, separate As Boolean)
+            Dim anchor = picture.Anchor
+            Dim bounds = picture.Bounds
+            Dim crop = picture.Crop
+            Dim transform = picture.Rotation <> 0 OrElse picture.FlipX OrElse picture.FlipY
+            If Not transform AndAlso crop.Left = 0 AndAlso crop.Right = 0 AndAlso crop.Top = 0 AndAlso crop.Bottom = 0 Then
+                AppendGraphicSource(output, picture.AlternativeText, graphic, "picture", separate)
+                output.Append(""" style=""")
+                AppendGraphicBox(output, anchor, viewport)
+                output.AppendLine(""">")
+                Return
+            End If
+
+            output.Append("<div style=""")
+            AppendGraphicBox(output, bounds, viewport)
+            output.Append("""><div style=""position:absolute;overflow:hidden;left:").Append(CssPixels(anchor.X - bounds.X)).
+                Append(";top:").Append(CssPixels(anchor.Y - bounds.Y)).Append(";width:").Append(CssPixels(anchor.Width)).
+                Append(";height:").Append(CssPixels(anchor.Height))
+            If transform Then
+                output.Append(";transform:rotate(").Append(picture.Rotation.ToString("0.#####", CultureInfo.InvariantCulture)).
+                    Append("deg) scale(").Append(If(picture.FlipX, "-1", "1")).Append(",").Append(If(picture.FlipY, "-1", "1")).Append(")")
+            End If
+            output.Append(""">")
+            AppendGraphicSource(output, picture.AlternativeText, graphic, "picture", separate)
+            Dim width = anchor.Width / (1 - crop.Left - crop.Right)
+            Dim height = anchor.Height / (1 - crop.Top - crop.Bottom)
+            output.Append(""" style=""position:absolute;max-width:none;left:").Append(CssPixels(-crop.Left * width)).
+                Append(";top:").Append(CssPixels(-crop.Top * height)).Append(";width:").Append(CssPixels(width)).
+                Append(";height:").Append(CssPixels(height)).AppendLine("""></div></div>")
+        End Sub
+
+        Private Shared Sub AppendGraphicSource(output As HtmlExportWriter, alt As String, graphic As HtmlGraphic, kind As String, separate As Boolean)
+            output.Append("<img src=""")
+            output.AppendMarkup(Sub(builder) builder.Append(output.Media.SourceUrl(output, graphic, kind, separate)))
+            output.Append(""" alt=""").AppendEncoded(alt)
+        End Sub
+
+        Private Shared Sub AppendGraphicBox(output As HtmlExportWriter, anchor As ChartRectangle, viewport As ChartRectangle)
+            output.Append("position:absolute;left:").Append(CssPixels(anchor.X - viewport.X)).
                 Append(";top:").Append(CssPixels(anchor.Y - viewport.Y)).
                 Append(";width:").Append(CssPixels(anchor.Width)).Append(";height:").Append(CssPixels(anchor.Height))
             Dim top = Math.Max(0, viewport.Y - anchor.Y)
@@ -63,14 +157,13 @@ Namespace ExcelOps
                 output.Append(";clip-path:inset(").Append(CssPixels(top)).Append(" "c).Append(CssPixels(right)).
                     Append(" "c).Append(CssPixels(bottom)).Append(" "c).Append(CssPixels(left)).Append(")"c)
             End If
-            output.AppendLine(""">")
         End Sub
 
         Private Shared Function CssPixels(value As Double) As String
             Return value.ToString("0.###", CultureInfo.InvariantCulture) & "px"
         End Function
 
-        Private Sub ExportWorksheetTableHtml(worksheetName As String, sb As StringBuilder, options As HtmlSheetExportOptions,
+        Private Sub ExportWorksheetTableHtml(worksheetName As String, output As HtmlExportWriter, options As HtmlSheetExportOptions,
                                              part As DocumentFormat.OpenXml.Packaging.WorksheetPart,
                                              Optional grid As ChartGrid = Nothing, Optional viewport As ChartRectangle = Nothing)
             Dim headers = options.EffectiveTableHeaderRowIndexes()
@@ -78,7 +171,7 @@ Namespace ExcelOps
             Dim merges = MergedCells(worksheetName)
             Dim cells = EnumerateWorksheetCells(data).ToList()
             If cells.Count = 0 AndAlso merges.Count = 0 Then
-                options.AppendEmptySheetHtml(sb)
+                If grid Is Nothing Then options.AppendEmptySheetHtml(output)
                 Return
             End If
             Dim firstRow = If(cells.Count = 0, Integer.MaxValue, cells.Min(Function(c) c.RowIndex))
@@ -96,9 +189,10 @@ Namespace ExcelOps
             lastRow = Math.Min(lastRow, options.LastRowIndex.GetValueOrDefault(lastRow))
             lastColumn = Math.Min(lastColumn, options.LastColumnIndex.GetValueOrDefault(lastColumn))
             If firstRow > lastRow OrElse firstColumn > lastColumn Then
-                options.AppendEmptySheetHtml(sb)
+                If grid Is Nothing Then options.AppendEmptySheetHtml(output)
                 Return
             End If
+            output.ReserveWorksheet(lastRow - firstRow + 1, lastColumn - firstColumn + 1)
             Dim includedMerges = merges.Where(Function(m) m.AddressStart.RowIndex <= lastRow AndAlso m.AddressEnd.RowIndex >= firstRow AndAlso
                 m.AddressStart.ColumnIndex <= lastColumn AndAlso m.AddressEnd.ColumnIndex >= firstColumn).ToList()
             For Each merge In includedMerges
@@ -118,21 +212,21 @@ Namespace ExcelOps
             Dim conditionalCalculation As FormulaCalculation = Nothing
             Dim styleCache As New Dictionary(Of UInteger, String)
             Dim formatCache As New Dictionary(Of UInteger, NumberFormat)
-            sb.Append("<table class=""").Append(WebUtility.HtmlEncode(options.TableCssClassName)).Append(""""c)
+            output.Append("<table class=""").AppendEncoded(options.TableCssClassName).Append(""""c)
             If grid Is Nothing Then
-                sb.Append(">"c)
+                output.Append(">"c)
             Else
                 Dim rectangle = grid.Rectangle(firstRow, lastRow, firstColumn, lastColumn)
-                sb.Append(" style=""table-layout:fixed;border-collapse:collapse;width:").Append(CssPixels(rectangle.Width)).
+                output.Append(" style=""table-layout:fixed;border-collapse:collapse;width:").Append(CssPixels(rectangle.Width)).
                     Append(";margin:").Append(CssPixels(rectangle.Y - viewport.Y)).Append(" 0 0 ").
                     Append(CssPixels(rectangle.X - viewport.X)).Append("""><colgroup>")
                 For column = firstColumn To lastColumn
                     Dim width = (grid.Columns.Value(column + 1) - grid.Columns.Value(column)) / ChartRectangle.EmuPerPixel
-                    sb.Append("<col style=""width:").Append(CssPixels(width))
-                    If width = 0 Then sb.Append(";visibility:collapse")
-                    sb.Append(""">")
+                    output.Append("<col style=""width:").Append(CssPixels(width))
+                    If width = 0 Then output.Append(";visibility:collapse")
+                    output.Append(""">")
                 Next
-                sb.Append("</colgroup>")
+                output.Append("</colgroup>")
             End If
             For rowIndex = firstRow To lastRow
                 Dim rowCells = rows(rowIndex).ToDictionary(Function(c) c.ColumnIndex, Function(c) c.Value)
@@ -142,12 +236,12 @@ Namespace ExcelOps
                 Dim rowMerges = includedMerges.Where(Function(m) m.AddressStart.RowIndex <= currentRow AndAlso m.AddressEnd.RowIndex >= currentRow).ToArray()
                 Dim tag = If(headers IsNot Nothing AndAlso headers.Contains(rowIndex), "th", "td")
                 If grid Is Nothing Then
-                    sb.Append("<tr>")
+                    output.Append("<tr>")
                 Else
                     Dim height = (grid.Rows.Value(rowIndex + 1) - grid.Rows.Value(rowIndex)) / ChartRectangle.EmuPerPixel
-                    sb.Append("<tr style=""height:").Append(CssPixels(height))
-                    If height = 0 Then sb.Append(";display:none")
-                    sb.Append(""">")
+                    output.Append("<tr style=""height:").Append(CssPixels(height))
+                    If height = 0 Then output.Append(";display:none")
+                    output.Append(""">")
                 End If
                 Dim columnIndex = firstColumn
                 While columnIndex <= lastColumn
@@ -183,13 +277,13 @@ Namespace ExcelOps
                         Dim cellCss = styleCache(index) & ConditionalHtmlStyle(displayed, palette)
                         If conditional?.BarColor IsNot Nothing Then cellCss &= ConditionalDataBarCss(conditional)
                         If conditional IsNot Nothing AndAlso Not conditional.ShowValue Then content = ""
-                        AppendHtmlCell(sb, tag, merge, cellCss, content, ConditionalIconMarkup(conditional))
+                        AppendHtmlCell(output, tag, merge, cellCss, content, ConditionalIconMarkup(conditional))
                     End If
                     columnIndex = If(merge Is Nothing, columnIndex + 1, merge.AddressEnd.ColumnIndex + 1)
                 End While
-                sb.AppendLine("</tr>")
+                output.AppendLine("</tr>")
             Next
-            sb.AppendLine("</table>")
+            output.AppendLine("</table>")
         End Sub
 
         Private Function ReadHtmlCellText(sheetName As String, rowIndex As Integer, columnIndex As Integer, cell As Cell, format As NumberFormat) As String
@@ -199,18 +293,18 @@ Namespace ExcelOps
             Return FormatCellValue(value, format)
         End Function
 
-        Private Shared Sub AppendHtmlCell(sb As StringBuilder, tag As String, merge As ExcelRange, style As String, content As String, Optional indicator As String = Nothing)
-            sb.Append("<").Append(tag)
+        Private Shared Sub AppendHtmlCell(output As HtmlExportWriter, tag As String, merge As ExcelRange, style As String, content As String, indicator As String)
+            output.Append("<").Append(tag)
             If merge IsNot Nothing Then
                 Dim rows = merge.AddressEnd.RowIndex - merge.AddressStart.RowIndex + 1
                 Dim columns = merge.AddressEnd.ColumnIndex - merge.AddressStart.ColumnIndex + 1
-                If rows > 1 Then sb.Append(" rowspan=""").Append(rows).Append(""""c)
-                If columns > 1 Then sb.Append(" colspan=""").Append(columns).Append(""""c)
+                If rows > 1 Then output.Append(" rowspan=""").Append(rows).Append(""""c)
+                If columns > 1 Then output.Append(" colspan=""").Append(columns).Append(""""c)
             End If
-            sb.Append(" style=""").Append(style).Append(""">")
-            If indicator IsNot Nothing Then sb.Append(indicator)
-            sb.Append(WebUtility.HtmlEncode(If(String.IsNullOrEmpty(content), " ", content)))
-            sb.Append("</").Append(tag).Append(">"c)
+            output.Append(" style=""").Append(style).Append(""">")
+            If indicator IsNot Nothing Then output.Append(indicator)
+            output.AppendEncoded(If(String.IsNullOrEmpty(content), " ", content))
+            output.Append("</").Append(tag).Append(">"c)
         End Sub
 
         Private Function GetThemePalette() As String()

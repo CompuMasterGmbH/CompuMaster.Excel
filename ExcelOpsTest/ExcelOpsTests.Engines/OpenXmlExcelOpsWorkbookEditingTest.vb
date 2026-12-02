@@ -251,10 +251,15 @@ Partial Public Class OpenXmlExcelOpsTest
             Dim formatting = book.GetDisplayedCellFormatting(New ExcelCell("Sheet1", "A2", ExcelCell.ValueTypes.All))
             Assert.That(formatting.FillStyleColor, [Is].Not.Null)
             Assert.That(formatting.FillStyleColor.Rgb.Value.ToArgb(), [Is].EqualTo(Color.FromArgb(128, 128, 128).ToArgb()))
-            Dim html = book.ExportSheetToHtml("Sheet1", New HtmlSheetExportOptions With {.RenderConditionalFormatting = True}).ToString()
+            book.AddWorksheetPicture(New ExcelRange("Sheet1", "D1:E3"), Convert.FromBase64String(HtmlPictureBase64), "image/png", "Logo")
+            Dim htmlOptions As New HtmlSheetExportOptions With {.RenderConditionalFormatting = True, .PictureOutputMode = HtmlPictureOutputMode.Embed}
+            Dim html = book.ExportSheetToHtml("Sheet1", htmlOptions).ToString()
+            Assert.That(html, Does.Contain(HtmlPictureUri))
             Assert.That(html, Does.Contain("background-color:#808080"))
             Assert.That(html, Does.Contain("linear-gradient(to right"))
             Assert.That(html, Does.Contain("excel-conditional-icon"))
+            htmlOptions.ResourceLimits = New HtmlExportResourceLimits(maxTotalOutputCharacters:=html.Length - 1)
+            Assert.Throws(Of HtmlExportLimitExceededException)(Sub() book.ExportSheetToHtml("Sheet1", htmlOptions))
             book.SaveCopyTo(output, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
             AssertWorkbookSchema(output)
             output.Position = 0

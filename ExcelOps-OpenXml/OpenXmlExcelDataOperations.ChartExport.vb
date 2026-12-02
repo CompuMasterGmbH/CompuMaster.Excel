@@ -31,13 +31,17 @@ Namespace ExcelOps
         Public Overrides Function ExportChartSheet(chartSheetName As String, Optional options As ChartExportOptions = Nothing) As RenderedChart
             ValidateOpenXmlChartExport(options)
             Using LockWorkbookOperation()
-                Dim sheet = FindSheet(chartSheetName)
-                Dim part = TryCast(WorkbookPart.GetPartById(sheet.Id.Value), ChartsheetPart)
-                If part Is Nothing Then Throw New ArgumentException("The selected sheet is not a chart sheet.", NameOf(chartSheetName))
-                Dim charts = RenderOpenXmlCharts(part.DrawingsPart, Nothing, chartSheetName, options)
+                Dim charts = RenderOpenXmlCharts(GetChartSheetDrawing(chartSheetName), Nothing, chartSheetName, options)
                 If charts.Count <> 1 Then Throw New NotSupportedException("A chart sheet must contain exactly one chart to be exported.")
                 Return charts(0).Image
             End Using
+        End Function
+
+        Private Function GetChartSheetDrawing(chartSheetName As String) As DrawingsPart
+            Dim sheet = FindSheet(chartSheetName)
+            Dim part = TryCast(WorkbookPart.GetPartById(sheet.Id.Value), ChartsheetPart)
+            If part Is Nothing Then Throw New ArgumentException("The selected sheet is not a chart sheet.", NameOf(chartSheetName))
+            Return part.DrawingsPart
         End Function
 
         Private Shared Sub ValidateOpenXmlChartExport(options As ChartExportOptions)
@@ -58,21 +62,22 @@ Namespace ExcelOps
 
         Private Function RenderOpenXmlCharts(drawing As DrawingsPart, grid As ChartGrid, sheetName As String,
                                              options As ChartExportOptions, Optional viewport As ChartRectangle? = Nothing,
-                                             Optional validateOnFirstChart As Boolean = False) As List(Of (Image As RenderedChart, Anchor As ChartRectangle))
+                                             Optional validateOnFirstChart As Boolean = False,
+                                             Optional htmlOptions As HtmlSheetExportOptions = Nothing,
+                                             Optional htmlMedia As HtmlExportMedia = Nothing,
+                                             Optional onRendered As Action(Of RenderedChart, ChartRectangle, Integer, HtmlGraphic) = Nothing) As List(Of (Image As RenderedChart, Anchor As ChartRectangle))
             Dim result As New List(Of (Image As RenderedChart, Anchor As ChartRectangle))
             If drawing Is Nothing Then Return result
-            ' Use the live drawing tree so structural changes are visible before the workbook is saved.
-            Dim root As XElement
-            Using reader = XmlReader.Create(New StringReader(drawing.WorksheetDrawing.OuterXml), ChartXmlSettings())
-                root = XElement.Load(reader)
-            End Using
+            Dim root = ReadWorksheetDrawing(drawing)
             Dim format = ChartFormat(options)
             Dim palette As String() = Nothing
             Dim scheme = CurrentTheme?.ThemeElements?.FontScheme
             Dim font = scheme?.MinorFont?.LatinFont?.Typeface?.Value
             Dim majorFont = scheme?.MajorFont?.LatinFont?.Typeface?.Value
             Dim date1904 = If(WorkbookPart.Workbook.WorkbookProperties?.Date1904?.Value, False)
+            Dim order = 0
             For Each anchor In root.Elements()
+                order += 1
                 If Not anchor.Descendants().Any(AddressOf IsChartLink) Then Continue For
                 Dim properties = anchor.Descendants(DrawingNamespace + "cNvPr").FirstOrDefault()
                 Dim name = If(CStr(properties?.Attribute("name")), If(grid Is Nothing, sheetName, $"Chart {result.Count + 1}"))
@@ -85,9 +90,16 @@ Namespace ExcelOps
                         If viewport.HasValue AndAlso Not rectangle.Intersects(viewport.Value) Then Continue For
                         Dim frameProperties = frame.Frame.Descendants(DrawingNamespace + "cNvPr").FirstOrDefault()
                         name = If(CStr(frameProperties?.Attribute("name")), If(grid Is Nothing, sheetName, $"Chart {result.Count + 1}"))
+                        If htmlMedia IsNot Nothing AndAlso If(CType(frameProperties?.Attribute("hidden"), Boolean?), False) Then Continue For
                         If validateOnFirstChart Then
                             ValidateOpenXmlChartExport(options)
                             validateOnFirstChart = False
+                        End If
+                        If htmlMedia IsNot Nothing Then
+                            htmlMedia.BeginGraphic()
+                            htmlMedia.CheckDimensions(rectangle.Width, rectangle.Height)
+                            htmlMedia.CheckDimensions(placement.Width, placement.Height)
+                            HtmlImageHeader.ExtensionForMediaType(HtmlChartMediaType(format), allowSvg:=True)
                         End If
                         Dim charts = frame.Frame.Descendants().Where(AddressOf IsChartLink).ToArray()
                         Dim extendedLinks = charts.Where(Function(item) item.Name.Namespace = OpenXmlExtendedChart.ChartExNamespace).ToArray()
@@ -111,33 +123,55 @@ Namespace ExcelOps
                         Dim svg As Byte()
                         Dim title As String
                         If classicPart IsNot Nothing Then
-                            Dim model = New OpenXmlChartModel(chartSpace, palette, Function(formula) ReadChartReference(formula, referenceSheet),
-                                                              Function(id) ReadEmbeddedChartPicture(classicPart, id))
+                            Dim model = New OpenXmlChartModel(chartSpace, palette, Function(formula) ReadChartReference(formula, referenceSheet, htmlOptions),
+                                                              Function(id) ReadEmbeddedChartPicture(classicPart, id, htmlMedia))
                             svg = OpenXmlChartSvg.Render(model, name, placement.Width, placement.Height, If(font, "Calibri"), date1904, majorFont)
                             title = model.Title
                         Else
-                            Dim model = New OpenXmlExtendedChart(chartSpace, Function(formula, levelRows) ReadExtendedChartReference(formula, referenceSheet, levelRows),
+                            Dim model = New OpenXmlExtendedChart(chartSpace, Function(formula, levelRows) ReadExtendedChartReference(formula, referenceSheet, levelRows, htmlOptions),
                                                                  options?.MapRegionSource)
                             svg = model.Render(name, placement.Width, placement.Height, If(font, "Calibri"), palette)
                             title = model.Title
                         End If
                         Dim image As New RenderedChart(placement.Apply(svg), "image/svg+xml", "svg", If(String.IsNullOrEmpty(title), name, title))
                         If format <> "svg" Then image = options.RasterEncoder.Encode(image, format, rectangle.Width, rectangle.Height)
+                        If htmlMedia IsNot Nothing Then
+                            If Not String.Equals(image.MediaType, HtmlChartMediaType(format), StringComparison.OrdinalIgnoreCase) Then
+                                Throw New NotSupportedException($"The chart renderer returned unexpected image type '{image.MediaType}' for '{format}'.")
+                            End If
+                            onRendered(image, rectangle, order, htmlMedia.ReadChart(image, requireSvg:=(format = "svg")))
+                        End If
                         result.Add((image, rectangle))
                     Next
                 Catch ex As NotSupportedException
                     Throw New NotSupportedException($"Unable to render chart '{name}' on sheet '{sheetName}': {ex.Message}", ex)
+                Catch ex As InvalidDataException When htmlMedia IsNot Nothing
+                    Throw New InvalidDataException($"Unable to render chart '{name}' on sheet '{sheetName}': {ex.Message}", ex)
                 End Try
             Next
             Return result
         End Function
 
-        Private Shared Function ReadEmbeddedChartPicture(chart As ChartPart, id As String) As String
+        Private Shared Function HtmlChartMediaType(format As String) As String
+            Select Case format
+                Case "svg" : Return "image/svg+xml"
+                Case "jpg", "jpeg" : Return "image/jpeg"
+                Case Else : Return "image/" & format
+            End Select
+        End Function
+
+        Private Shared Function ReadEmbeddedChartPicture(chart As ChartPart, id As String, htmlMedia As HtmlExportMedia) As String
             Dim part As OpenXmlPart = Nothing
             If Not chart.TryGetPartById(id, part) Then Return Nothing
             Dim picture = TryCast(part, ImagePart)
             If picture Is Nothing Then Return Nothing
             Dim mediaType = picture.ContentType.ToLowerInvariant()
+            If htmlMedia IsNot Nothing Then
+                htmlMedia.BeginGraphic()
+                Using source = picture.GetStream(FileMode.Open, FileAccess.Read)
+                    Return htmlMedia.ReadGraphic(source, mediaType).ToDataUrl()
+                End Using
+            End If
             Select Case mediaType
                 Case "image/png", "image/jpeg", "image/gif", "image/webp"
                     Using source = picture.GetStream(FileMode.Open, FileAccess.Read), output As New MemoryStream()
@@ -272,11 +306,11 @@ Namespace ExcelOps
             Return positions(index.Value) + If(CType(marker.Element(DrawingNamespace + (coordinate & "Off")), Long?), 0L)
         End Function
 
-        Private Function ReadChartReference(formula As String, defaultSheet As String) As String()
-            Return ReadChartReferenceLevels(formula, defaultSheet, False, False).Single()
+        Private Function ReadChartReference(formula As String, defaultSheet As String, htmlOptions As HtmlSheetExportOptions) As String()
+            Return ReadChartReferenceLevels(formula, defaultSheet, False, False, htmlOptions).Single()
         End Function
 
-        Private Function ReadExtendedChartReference(formula As String, defaultSheet As String, rowsAreLevels As Boolean) As String()()
+        Private Function ReadExtendedChartReference(formula As String, defaultSheet As String, rowsAreLevels As Boolean, htmlOptions As HtmlSheetExportOptions) As String()()
             Dim current = formula.Trim().TrimStart("="c)
             Dim names = WorkbookPart.Workbook.DefinedNames
             Dim visited As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
@@ -290,10 +324,10 @@ Namespace ExcelOps
                 If definition Is Nothing Then Exit While
                 current = definition.Text.Trim().TrimStart("="c)
             End While
-            Return ReadChartReferenceLevels(current, defaultSheet, True, rowsAreLevels)
+            Return ReadChartReferenceLevels(current, defaultSheet, True, rowsAreLevels, htmlOptions)
         End Function
 
-        Private Function ReadChartReferenceLevels(formula As String, defaultSheet As String, allowRectangle As Boolean, rowsAreLevels As Boolean) As String()()
+        Private Function ReadChartReferenceLevels(formula As String, defaultSheet As String, allowRectangle As Boolean, rowsAreLevels As Boolean, htmlOptions As HtmlSheetExportOptions) As String()()
             Dim reference = ChartCellReference.Match(formula.Trim())
             If Not reference.Success Then Throw New NotSupportedException($"Chart data reference '{formula}' requires a saved chart cache.")
             Dim sheet = If(reference.Groups("sheet").Success, reference.Groups("sheet").Value, defaultSheet)
@@ -320,13 +354,22 @@ Namespace ExcelOps
                     Dim row = first.Row + If(rowsAreLevels, level, point)
                     Dim column = first.Column + If(rowsAreLevels, point, level)
                     Dim cell = GetCell(sheet, row, column)
-                    Dim value = ReadCellValue(sheet, row, column, cell)
-                    If TypeOf value Is DateTime Then value = DirectCast(value, DateTime).ToOADate()
-                    points(point) = If(value Is Nothing, Nothing, Convert.ToString(value, CultureInfo.InvariantCulture))
+                    If htmlOptions IsNot Nothing AndAlso IsMissingFormulaResult(cell) Then
+                        points(point) = ResolveHtmlCellText(sheet, row, column, htmlOptions,
+                            Function() ReadChartPoint(sheet, row, column, GetCell(sheet, row, column)))
+                    Else
+                        points(point) = ReadChartPoint(sheet, row, column, cell)
+                    End If
                 Next
                 levels(level) = points
             Next
             Return levels
+        End Function
+
+        Private Function ReadChartPoint(sheet As String, row As Integer, column As Integer, cell As Cell) As String
+            Dim value = ReadCellValue(sheet, row, column, cell)
+            If TypeOf value Is DateTime Then value = DirectCast(value, DateTime).ToOADate()
+            Return If(value Is Nothing, Nothing, Convert.ToString(value, CultureInfo.InvariantCulture))
         End Function
 
         Private Shared Function ChartCellCoordinates(address As String) As (Row As Integer, Column As Integer)
