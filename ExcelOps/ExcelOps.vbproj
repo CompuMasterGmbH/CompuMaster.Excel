@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="CompuMaster.Excel.OpenXml" />
+    <InternalsVisibleTo Include="CompuMaster.Excel.ClosedXml" />
     <PackageReference Include="CompuMaster.Data" Version="3.0.2026.119" />
     <PackageReference Include="System.IO.Compression" Version="4.3.0" />
     <None Include="README.md">

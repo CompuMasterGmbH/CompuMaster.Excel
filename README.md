@@ -22,6 +22,8 @@ A bunch of libraries to access and edit Excel files with common interface for se
   * **CompuMaster.Excel.FreeSpireXls**
     * Use FreeSpire.Xls for solutions targetting .NET Framework 4.8 or .NET 6 or higher
 
+  * **CompuMaster.Excel.ClosedXml**
+    * Read, edit, and export Excel workbooks through ExcelOps using ClosedXML. See the [engine guide](ExcelOps-ClosedXml/README.md) for supported operations and limitations.
   * **CompuMaster.Excel.OpenXml**
     * Automate Excel workbooks on Windows, Linux and macOS without installing Microsoft Excel. Edit templates, recalculate formulas, update references and export worksheets and charts. See the [engine guide](ExcelOps-OpenXml/README.md) and the [Excel compatibility guide](ExcelOps-OpenXml/COMPATIBILITY.md) for supported operations, differences and examples.
 
@@ -143,7 +145,7 @@ dotnet test ExcelOpsTest/TestExcelOps.vbproj -f net8.0 --filter FullyQualifiedNa
 
 ### HTML export resource limits
 
-Open XML, EPPlus 4 FixCalcs and EPPlus Polyform apply these defaults to a worksheet or workbook HTML export.
+Open XML, EPPlus 4 FixCalcs, EPPlus Polyform, and ClosedXML apply these defaults to a worksheet or workbook HTML export.
 
 | Limit | Default |
 | --- | ---: |
@@ -169,7 +171,7 @@ workbook.ExportWorkbookToHtml("report.html", options);
 
 ### Missing formula results in HTML
 
-The EPPlus and Open XML exporters read stored formula results by default. A formula in the exported area without a result raises `MissingCalculatedCellValueException`, with the position and formula. Set `HtmlSheetExportOptions.MissingFormulaResultText` to plain text such as `"#Value?"`, or set it to `""` to explicitly leave the cell blank. The exporter HTML-encodes the replacement text. A computed empty string, zero, false, or an Excel error is a stored result.
+The EPPlus, Open XML, and ClosedXML exporters read stored formula results by default. A formula in the exported area without a result raises `MissingCalculatedCellValueException`, with the position and formula. Set `HtmlSheetExportOptions.MissingFormulaResultText` to plain text such as `"#Value?"`, or set it to `""` to explicitly leave the cell blank. The exporter HTML-encodes the replacement text. A computed empty string, zero, false, or an Excel error is a stored result.
 
 Use `HasMissingCachedFormulaResult` to inspect a cell without calculating it. For direct cell reads, the overloads that accept `FormulaCalculationMode` require an explicit choice. `UseCachedValueOnly` reads the cache. `CalculateIfMissing` asks the engine to calculate a missing result, subject to its calculation capabilities. The earlier `LookupCellValue` and `LookupCellValueAsObject` signatures remain available to compiled callers. Recompile with the overload that takes `FormulaCalculationMode`, using `EngineDefault` to retain the engine's earlier lookup behavior. This migration mode also works with engines that do not expose a separate formula cache.
 
