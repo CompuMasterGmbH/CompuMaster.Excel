@@ -68,9 +68,10 @@ Namespace ExcelOps
             End If
         End Sub
 
-        Private Sub InstallWorksheetFilter(part As WorksheetPart, range As ExcelRange, previous As AutoFilter, replacement As AutoFilter)
+        Private Sub InstallWorksheetFilter(part As WorksheetPart, range As ExcelRange, previous As AutoFilter, replacement As AutoFilter,
+                                           Optional referenceDate As DateTime? = Nothing)
             EnsureNoOtherFiltersInRange(part, range, Nothing)
-            Dim changes = PrepareValueFilterVisibility(range, previous, replacement)
+            Dim changes = PrepareValueFilterVisibility(range, previous, replacement, referenceDate)
             If previous Is Nothing Then
                 part.Worksheet.AddChild(replacement)
             Else
@@ -85,9 +86,10 @@ Namespace ExcelOps
         End Sub
 
         Private Sub InstallTableFilter(part As WorksheetPart, tablePart As TableDefinitionPart, table As Table,
-                                       range As ExcelRange, previous As AutoFilter, replacement As AutoFilter)
+                                       range As ExcelRange, previous As AutoFilter, replacement As AutoFilter,
+                                       Optional referenceDate As DateTime? = Nothing)
             EnsureNoOtherFiltersInRange(part, range, tablePart)
-            Dim changes = PrepareValueFilterVisibility(range, previous, replacement)
+            Dim changes = PrepareValueFilterVisibility(range, previous, replacement, referenceDate)
             If previous Is Nothing Then
                 table.AddChild(replacement)
             Else
@@ -129,7 +131,7 @@ Namespace ExcelOps
             Dim range As New ExcelRange(sheetName, filter.Reference.Value)
             EnsureNoOtherFiltersInRange(part, range, table)
             Dim updated = DirectCast(filter.CloneNode(True), AutoFilter)
-            Dim matches = BuildFilterRowPredicate(range, updated, refreshRanks:=True)
+            Dim matches = BuildFilterRowPredicate(range, updated, refreshThresholds:=True)
             Dim data = GetSheetData(part)
             Dim outline = OutlineHiddenRows(part, range.AddressStart.RowIndex + 1, range.AddressEnd.RowIndex)
             Dim pending As New List(Of (Index As Integer, Hidden As Boolean))
@@ -221,11 +223,11 @@ Namespace ExcelOps
         End Function
 
         Private Function PrepareValueFilterVisibility(range As ExcelRange, previous As AutoFilter,
-                                                       replacement As AutoFilter) As List(Of (Index As Integer, Hidden As Boolean))
+                                                       replacement As AutoFilter, referenceDate As DateTime?) As List(Of (Index As Integer, Hidden As Boolean))
             Dim result As New List(Of (Index As Integer, Hidden As Boolean))
             Dim data = GetSheetData(GetWorksheetPart(range.SheetName))
             Dim oldFilters = BuildFilterRowPredicate(range, previous)
-            Dim newFilters = BuildFilterRowPredicate(range, replacement, refreshRanks:=True)
+            Dim newFilters = BuildFilterRowPredicate(range, replacement, refreshThresholds:=True, referenceDate:=referenceDate)
             Dim outline = OutlineHiddenRows(GetWorksheetPart(range.SheetName), range.AddressStart.RowIndex + 1, range.AddressEnd.RowIndex)
             For rowIndex = range.AddressStart.RowIndex + 1 To range.AddressEnd.RowIndex
                 Dim row = FindRow(data, rowIndex, False)

@@ -134,7 +134,9 @@ Namespace ExcelOps
             Return value.ToOADate() - offset
         End Function
 
-        Private Function BuildFilterRowPredicate(range As ExcelRange, filter As AutoFilter, Optional refreshRanks As Boolean = False) As Func(Of Integer, Boolean)
+        Private Function BuildFilterRowPredicate(range As ExcelRange, filter As AutoFilter, Optional refreshThresholds As Boolean = False,
+                                                 Optional referenceDate As DateTime? = Nothing) As Func(Of Integer, Boolean)
+            Dim today = If(referenceDate, DateTime.Today).Date
             Dim tests As New List(Of Func(Of Integer, Boolean))
             For Each column In If(filter?.Elements(Of FilterColumn)(), Enumerable.Empty(Of FilterColumn)())
                 If Not column.HasChildren Then Continue For
@@ -143,7 +145,9 @@ Namespace ExcelOps
                     Throw New NotSupportedException("The saved AutoFilter field lies outside the filter range.")
                 End If
                 If column.Top10 IsNot Nothing Then
-                    tests.Add(BuildTopFilterTest(range, column, refreshRanks))
+                    tests.Add(BuildTopFilterTest(range, column, refreshThresholds))
+                ElseIf column.GetFirstChild(Of DynamicFilter)() IsNot Nothing Then
+                    tests.Add(BuildDynamicFilterTest(range, column, refreshThresholds, today))
                 ElseIf custom Is Nothing Then
                     Dim standalone As New AutoFilter(column.CloneNode(True))
                     Dim values = PrepareFilterLookups(ReadValueFilterCriteria(standalone))
