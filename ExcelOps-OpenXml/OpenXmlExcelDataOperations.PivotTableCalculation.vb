@@ -135,6 +135,7 @@ Namespace ExcelOps
                 .Calculation = If(calculatedFields.Count > 0, New FormulaCalculation(Me), Nothing)}
             Dim dependencies = calculatedFields.Values.SelectMany(Function(item) item.Dependencies).Distinct().ToArray()
             Dim date1904 = If(WorkbookPart.Workbook.WorkbookProperties?.Date1904?.Value, False)
+            report.CalculatedItems = PreparePivotCalculatedItems(report, culture)
             report.DateFilters = If(layout.DateFilters, Array.Empty(Of ExcelPivotDateFilter)()).Select(
                 Function(filter)
                     If filter Is Nothing Then Throw New ArgumentException("Expected a date filter.", NameOf(layout))
@@ -198,6 +199,7 @@ Namespace ExcelOps
                     Next
                 Next
             Next
+            ApplyPivotCalculatedItems(report)
             report.RowBands = report.AllRows.GetReportBands(rowFields, items, layout.ShowRowSubtotals,
                 layout.ShowGrandTotalRow, subtotalFirst:=Not layout.TabularRows)
             report.ColumnBands = report.AllColumns.GetReportBands(columnFields, items, layout.ShowColumnSubtotals,
@@ -309,7 +311,7 @@ Namespace ExcelOps
             Friend ReadOnly DisplayIndexes As Integer()
 
             Friend Sub New(values As Object(,), field As Integer, culture As CompareInfo, Optional additional As Object() = Nothing,
-                           Optional descending As Boolean = False)
+                           Optional descending As Boolean = False, Optional calculated As String() = Nothing)
                 For row = 1 To values.GetUpperBound(0)
                     AddItem(values(row, field))
                 Next
@@ -322,6 +324,13 @@ Namespace ExcelOps
                         Dim comparison = CompareSortValues(Items(left), Items(right), culture, descending)
                         Return If(comparison = 0, left.CompareTo(right), comparison)
                     End Function)
+                If calculated IsNot Nothing Then
+                    Dim first = Items.Count
+                    For Each label In calculated
+                        AddItem(label)
+                    Next
+                    Order = Order.Concat(Enumerable.Range(first, Items.Count - first)).ToArray()
+                End If
                 ReDim DisplayIndexes(Items.Count - 1)
                 For position = 0 To Order.Length - 1
                     DisplayIndexes(Order(position)) = position
@@ -347,6 +356,10 @@ Namespace ExcelOps
                 Items.Add(value)
             End Sub
 
+            Friend Function TryIndexOf(value As Object, ByRef index As Integer) As Boolean
+                Return _indexes.TryGetValue(PivotValueKind(value) & PivotValueText(value), index)
+            End Function
+
             Friend Function IndexOf(value As Object) As Integer
                 Return _indexes(PivotValueKind(value) & PivotValueText(value))
             End Function
@@ -371,6 +384,7 @@ Namespace ExcelOps
             Friend DateGroups As PivotDateGroups
             Friend DateFilters As PivotDateSelection()
             Friend CalculatedFields As Dictionary(Of Integer, PivotCalculatedField)
+            Friend CalculatedItems As PivotCalculatedItem()
             Friend Calculation As FormulaCalculation
             Friend ReadOnly RawTotals As New Dictionary(Of (Row As PivotBand, Column As PivotBand, Field As Integer), PivotAggregate)
             Friend SourceFieldCount As Integer

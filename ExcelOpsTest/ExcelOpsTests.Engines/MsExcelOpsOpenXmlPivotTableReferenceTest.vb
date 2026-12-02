@@ -307,6 +307,51 @@ Namespace ExcelOpsTests.Engines
             End Try
         End Sub
 
+        <Test>
+        Public Sub ExcelRefreshesOpenXmlPivotTableCalculatedItem()
+            Dim output = Path.Combine(Path.GetTempPath(), "ExcelOps-pivot-item-" & Guid.NewGuid().ToString("N") & ".xlsx")
+            Dim copied = Path.Combine(Path.GetTempPath(), "ExcelOps-pivot-item-excel-" & Guid.NewGuid().ToString("N") & ".xlsx")
+            Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {.DisableInitialCalculation = True}
+            Const cached = FormulaCalculationMode.UseCachedValueOnly
+            Dim excel As MsExcelDataOperations = Nothing
+            Try
+                Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+                    workbook.AddSheet("Summary")
+                    workbook.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), New Object(,) {
+                        {"Company", "Year", "Sales"}, {"West", 2025, 9}, {"East", 2025, 4},
+                        {"West", 2026, 3}, {"West", 2025, 5}, {"East", 2026, 11}
+                    })
+                    Dim layout As New ExcelPivotTableLayout("Company", "Sales") With {
+                        .ColumnField = "Year", .ValueCaption = "Total Sales",
+                        .CalculatedItems = {New ExcelPivotCalculatedItem("Company", "Ratio", "=Company[West]/Company[East]")}
+                    }
+                    workbook.AddPivotTable("FormulaPivot", New ExcelRange("Sheet1", "A1:C6"),
+                        New ExcelCell("Summary", "B5", ExcelCell.ValueTypes.All), layout, cached)
+                    Assert.That(workbook.LookupCellValue(Of Double)("Summary", 8, 4, cached), [Is].EqualTo(3.5 + 3.0 / 11.0).Within(0.000000000001))
+                    workbook.SaveCopyAs(output, SaveOptionsForDisabledCalculationEngines.NoReset)
+                End Using
+                excel = CreateInstance(output, OpenMode.OpenExistingFile, options)
+                Dim summary = DirectCast(excel.Workbook.Worksheets.Item("Summary"), NativeExcel.Worksheet)
+                Dim data = DirectCast(excel.Workbook.Worksheets.Item("Sheet1"), NativeExcel.Worksheet)
+                Dim pivot = DirectCast(summary.PivotTables("FormulaPivot"), NativeExcel.PivotTable)
+                data.Range("C2").Value2 = 19.0
+                Assert.That(pivot.RefreshTable(), [Is].True)
+                Assert.That(CStr(summary.Range("B9").Value2), [Is].EqualTo("Ratio"))
+                Assert.That(CDbl(summary.Range("E9").Value2), [Is].EqualTo(6 + 3.0 / 11.0).Within(0.000000000001))
+                Assert.That(CDbl(summary.Range("E10").Value2), [Is].EqualTo(42 + 6 + 3.0 / 11.0).Within(0.000000000001))
+                excel.Workbook.SaveCopyAs(copied)
+                Using reopened As New OpenXmlExcelDataOperations(copied, OpenMode.OpenExistingFile, options)
+                    reopened.WriteCellValue("Sheet1", 1, 2, 29.0)
+                    reopened.RefreshPivotTable("Summary", "FormulaPivot", cached)
+                    Assert.That(reopened.LookupCellValue(Of Double)("Summary", 8, 4, cached), [Is].EqualTo(8.5 + 3.0 / 11.0).Within(0.000000000001))
+                End Using
+            Finally
+                If excel IsNot Nothing AndAlso Not excel.IsClosed Then excel.Close()
+                File.Delete(output)
+                File.Delete(copied)
+            End Try
+        End Sub
+
     End Class
 
 End Namespace

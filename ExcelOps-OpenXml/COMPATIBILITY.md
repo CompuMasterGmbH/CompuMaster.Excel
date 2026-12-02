@@ -673,7 +673,7 @@ Refreshing a local shared cache updates all of its reports in one workbook chang
 
 Use `CopySheets` or `MoveSheets` with both the report sheet and its source worksheet when transferring a range-based report to another workbook. For example, transfer `Summary` and `Data` together if the report uses `Data!A1:F500`. Transferred reports retain their shared caches and use the destination names assigned to the source sheets. A source worksheet that is still needed by a report in the original workbook cannot be moved on its own.
 
-A calculated field uses the source-field sums for each displayed group, subtotal or grand total. For example, the following layout shows the difference between the Actual and Plan sums by company. Calculated fields support arithmetic and source-field names. Excel calculated items and more complex calculated-field expressions require Excel to refresh.
+A calculated field uses the source-field sums for each displayed group, subtotal or grand total. For example, the following layout shows the difference between the Actual and Plan sums by company. Calculated fields support arithmetic and source-field names.
 
 ```csharp
 var layout = new ExcelPivotTableLayout("Company", "Variance")
@@ -684,6 +684,20 @@ var layout = new ExcelPivotTableLayout("Company", "Variance")
         new DateTime(2026, 1, 1), new DateTime(2026, 12, 31)) }
 };
 ```
+
+A calculated item adds a member to a report axis. For example, use the following layout to calculate a sales ratio between two companies. With a year on the column axis, the total of the calculated item is the sum of the ratios for each year, as in Excel.
+
+```csharp
+var layout = new ExcelPivotTableLayout("Company", "Sales")
+{
+    ColumnField = "Year",
+    CalculatedItems = new[] {
+        new ExcelPivotCalculatedItem("Company", "West / East", "=Company[West]/Company[East]")
+    }
+};
+```
+
+Calculated items support arithmetic on stored text items in one field, with single-level axes and normal Sum values. Nested axes, manual selections on the calculated axis, calculated-field combinations, ranking filters, dependencies on other calculated items and refresh with a shared or control-bound cache require Excel.
 
 Use `GetPivotControls()` to list the slicer and timeline caches already in a workbook. For example, set the company slicer to East and West, or narrow a timeline to the first quarter. Both operations update the connected local reports and their shared cache together.
 

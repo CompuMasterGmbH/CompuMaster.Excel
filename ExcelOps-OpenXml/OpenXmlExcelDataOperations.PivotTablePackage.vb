@@ -208,6 +208,7 @@ Namespace ExcelOps
             If report.RefreshOnOpen Then cache.Add(New XAttribute("refreshOnLoad", 1))
             Dim fields = PivotElement("cacheFields", New XAttribute("count", report.Fields.Length))
             For index = 0 To report.Fields.Length - 1
+                Dim fieldIndex = index
                 Dim calculated As PivotCalculatedField = Nothing
                 If report.CalculatedFields.TryGetValue(index, calculated) Then
                     fields.Add(PivotElement("cacheField", New XAttribute("name", EncodeText(report.Fields(index))), New XAttribute("numFmtId", 0),
@@ -255,11 +256,20 @@ Namespace ExcelOps
                 End If
                 If kinds.Count > If(kinds.Contains("m"), 2, 1) Then items.Add(New XAttribute("containsMixedTypes", 1))
                 If axis IsNot Nothing Then
-                    items.Add(New XAttribute("count", axis.Items.Count), axis.Items.Select(AddressOf PivotValueXml))
+                    items.Add(New XAttribute("count", axis.Items.Count), axis.Items.Select(
+                        Function(value, itemIndex)
+                            Dim element = PivotValueXml(value)
+                            If PivotIsCalculatedItem(report, fieldIndex, itemIndex) Then element.Add(New XAttribute("f", 1))
+                            Return element
+                        End Function))
                 End If
                 fields.Add(PivotElement("cacheField", New XAttribute("name", EncodeText(report.Fields(index))), New XAttribute("numFmtId", 0), items))
             Next
             cache.Add(fields)
+            If report.CalculatedItems.Length > 0 Then
+                cache.Add(PivotElement("calculatedItems", New XAttribute("count", report.CalculatedItems.Length),
+                    report.CalculatedItems.Select(AddressOf PivotCalculatedItemXml)))
+            End If
             Return cache
         End Function
 
@@ -341,6 +351,7 @@ Namespace ExcelOps
                     Dim selected = If(multiple, filter, visibility)
                     field.Add(PivotElement("items", New XAttribute("count", axis.Order.Length + 1),
                         axis.Order.Select(Function(item) PivotElement("item", New XAttribute("x", item),
+                            If(PivotIsCalculatedItem(report, fieldIndex, item), New XAttribute("f", 1), Nothing),
                             If(selected IsNot Nothing AndAlso Not selected.Selection.Contains(item), New XAttribute("h", 1), Nothing))),
                         PivotElement("item", New XAttribute("t", "default"))))
                 End If

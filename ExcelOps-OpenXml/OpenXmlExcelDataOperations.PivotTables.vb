@@ -232,8 +232,11 @@ Namespace ExcelOps
                 Next
             Next
             Dim reports = changes.Select(Function(change) change.Report).ToArray()
+            If reports.Any(Function(report) report.CalculatedItems.Length > 0) Then
+                Throw UnsupportedOperation("Refreshing calculated PivotTable items in a shared cache or with bound slicers or timelines")
+            End If
             Dim axes As New Dictionary(Of Integer, PivotAxis)
-            For Each field In reports.SelectMany(Function(report) report.Axes.Keys).Distinct()
+            For Each field In reports.SelectMany(Function(report) report.Axes.Keys).Distinct().ToArray()
                 Dim index = field
                 Dim related = reports.Where(Function(report) report.Axes.ContainsKey(index)).ToArray()
                 If reports(0).DateGroups.Fields.ContainsKey(field) Then
@@ -307,7 +310,6 @@ Namespace ExcelOps
             If input Is Nothing OrElse cache.CacheFields Is Nothing OrElse
                 (input.Name Is Nothing AndAlso (input.Sheet Is Nothing OrElse input.Reference Is Nothing)) OrElse
                 If(rows?.Length, 0) = 0 OrElse rows.Contains("-2") OrElse If(measures?.Length, 0) = 0 OrElse
-                cache.ChildElements.Any(Function(child) child.LocalName = "calculatedItems") OrElse
                 definition.ChildElements.Any(Function(child) {"formats", "conditionalFormats"}.Contains(child.LocalName)) Then
                 Throw UnsupportedOperation("Refreshing a PivotTable outside the supported classic worksheet layout")
             End If
@@ -385,7 +387,7 @@ Namespace ExcelOps
             Return New ExcelPivotTableLayout(rowIndexes.Select(Function(index) fields(index)), values) With {
                 .ColumnFields = columnIndexes.Select(Function(index) fields(index)).ToArray(), .ReportFilters = filters,
                 .AxisFilters = visibleItems, .DescendingFields = descending, .ValueFilters = valueFilters, .DateGroups = dateGroups,
-                .DateFilters = dateFilters,
+                .DateFilters = dateFilters, .CalculatedItems = ReadPivotCalculatedItems(cache, cacheFields),
                 .CalculatedFields = cacheFields.Where(Function(field) field.Formula IsNot Nothing).
                     Select(Function(field) New ExcelPivotCalculatedField(DecodeText(field.Name.Value), field.Formula.Value)).ToArray(),
                 .ShowRowSubtotals = ReadPivotSubtotals(pivotFields, rowIndexes),

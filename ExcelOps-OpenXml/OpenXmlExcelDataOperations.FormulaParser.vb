@@ -28,6 +28,7 @@ Namespace ExcelOps
             Private ReadOnly _requireAbsoluteReferences As Boolean
             Private _localNames As Dictionary(Of String, Object)
             Private _pivotFieldResolver As Func(Of String, FormulaExpression)
+            Private _pivotItemResolver As Func(Of String, String, FormulaExpression)
 
             Private Sub New(formula As String, requireAbsoluteReferences As Boolean, Optional collectStoragePrefixes As Boolean = False)
                 _requireAbsoluteReferences = requireAbsoluteReferences
@@ -67,16 +68,20 @@ Namespace ExcelOps
                 Return expression
             End Function
 
-            Friend Shared Function ParsePivotCalculatedField(formula As String, resolveField As Func(Of String, FormulaExpression)) As FormulaExpression
-                Dim parser As New FormulaParser(formula, requireAbsoluteReferences:=False) With {._pivotFieldResolver = resolveField}
+            Friend Shared Function ParsePivotArithmetic(formula As String, resolveField As Func(Of String, FormulaExpression),
+                                                        Optional resolveItem As Func(Of String, String, FormulaExpression) = Nothing) As FormulaExpression
+                Dim parser As New FormulaParser(formula, requireAbsoluteReferences:=False) With {
+                    ._pivotFieldResolver = resolveField, ._pivotItemResolver = resolveItem
+                }
                 Dim allowed = New HashSet(Of String)(StringComparer.Ordinal) From {"(", ")", "+", "-", "*", "/", "^", "%"}
                 For Each token In parser._tokens
                     If allowed.Contains(token) OrElse Char.IsLetter(token(0)) OrElse token(0) = "_"c OrElse token(0) = "'"c OrElse
-                        Char.IsDigit(token(0)) OrElse token(0) = "."c Then Continue For
-                    Throw New NotSupportedException("A calculated PivotTable field supports arithmetic and source field names.")
+                        Char.IsDigit(token(0)) OrElse token(0) = "."c OrElse
+                        (resolveItem IsNot Nothing AndAlso token(0) = "["c) Then Continue For
+                    Throw New NotSupportedException("A calculated PivotTable expression supports arithmetic and source names.")
                 Next
                 Dim result = parser.ParseExpression(1)
-                If parser.Current IsNot Nothing Then Throw New NotSupportedException("Unexpected token in a calculated PivotTable field.")
+                If parser.Current IsNot Nothing Then Throw New NotSupportedException("Unexpected token in a calculated PivotTable expression.")
                 Return result
             End Function
 
@@ -185,7 +190,12 @@ Namespace ExcelOps
                     If Double.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, number) Then
                         Return Function(calculation, formulaCell) number
                     End If
-                    Return _pivotFieldResolver(UnquoteSheetName(token))
+                    Dim name = UnquoteSheetName(token)
+                    If _pivotItemResolver IsNot Nothing AndAlso Current IsNot Nothing AndAlso Current(0) = "["c Then
+                        Dim selector = Consume()
+                        Return _pivotItemResolver(name, UnquoteSheetName(selector.Substring(1, selector.Length - 2)))
+                    End If
+                    Return _pivotFieldResolver(name)
                 End If
                 If token = "{" Then Return ParseArrayConstant()
                 If token(0) = """"c Then

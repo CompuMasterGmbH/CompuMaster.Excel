@@ -17,7 +17,7 @@
                 ValidatePivotCaption(definition.Name, NameOf(definition.Name))
                 If Not names.Add(definition.Name) Then Throw New ArgumentException("A calculated field name must be unique.", NameOf(layout))
                 Dim calculated As New PivotCalculatedField With {.Formula = OptionalStoredRuleFormula(definition.Formula)}
-                calculated.Expression = FormulaParser.ParsePivotCalculatedField(calculated.Formula,
+                calculated.Expression = FormulaParser.ParsePivotArithmetic(calculated.Formula,
                     Function(token)
                         Dim field = PivotFieldIndex(sourceFields, token)
                         If dates.Sources.ContainsKey(field) Then Throw UnsupportedOperation("Using a grouped date in a calculated PivotTable field")
