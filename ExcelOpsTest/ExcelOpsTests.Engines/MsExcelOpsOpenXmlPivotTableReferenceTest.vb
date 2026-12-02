@@ -555,6 +555,121 @@ Namespace ExcelOpsTests.Engines
             End Try
         End Sub
 
+        <Test>
+        Public Sub ExcelRefreshesOpenXmlPivotTableWithCalculatedFieldAndItem()
+            Dim output = Path.Combine(Path.GetTempPath(), "ExcelOps-pivot-combined-" & Guid.NewGuid().ToString("N") & ".xlsx")
+            Dim copied = Path.Combine(Path.GetTempPath(), "ExcelOps-pivot-combined-native-" & Guid.NewGuid().ToString("N") & ".xlsx")
+            Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {.DisableInitialCalculation = True}
+            Const cached = FormulaCalculationMode.UseCachedValueOnly
+            Dim excel As MsExcelDataOperations = Nothing
+            Try
+                Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+                    workbook.AddSheet("Summary")
+                    workbook.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), New Object(,) {
+                        {"Company", "Year", "Sales"}, {"West", 2025, 9}, {"East", 2025, 4},
+                        {"West", 2026, 3}, {"West", 2025, 5}, {"East", 2026, 11}
+                    })
+                    Dim layout As New ExcelPivotTableLayout({"Company"}, {
+                        New ExcelPivotValueField("Sales", caption:="Total sales"),
+                        New ExcelPivotValueField("SquareSales", caption:="Squared sales")
+                    }) With {
+                        .ColumnField = "Year",
+                        .CalculatedFields = {New ExcelPivotCalculatedField("SquareSales", "=Sales^2")},
+                        .CalculatedItems = {New ExcelPivotCalculatedItem("Company", "Net", "=Company[West]-Company[East]")}
+                    }
+                    workbook.AddPivotTable("FormulaPivot", New ExcelRange("Sheet1", "A1:C6"),
+                        New ExcelCell("Summary", "B5", ExcelCell.ValueTypes.All), layout, cached)
+                    Assert.That(workbook.LookupCellValue(Of Double)("Summary", 9, 3, cached), [Is].EqualTo(100))
+                    Assert.That(workbook.LookupCellValue(Of Double)("Summary", 9, 5, cached), [Is].EqualTo(64))
+                    Assert.That(workbook.LookupCellValue(Of Double)("Summary", 9, 7, cached), [Is].EqualTo(4))
+                    Assert.That(workbook.LookupCellValue(Of Double)("Summary", 10, 7, cached), [Is].EqualTo(1156))
+                    workbook.SaveCopyAs(output, SaveOptionsForDisabledCalculationEngines.NoReset)
+                End Using
+                excel = CreateInstance(output, OpenMode.OpenExistingFile, options)
+                Dim summary = DirectCast(excel.Workbook.Worksheets.Item("Summary"), NativeExcel.Worksheet)
+                Dim data = DirectCast(excel.Workbook.Worksheets.Item("Sheet1"), NativeExcel.Worksheet)
+                Dim pivot = DirectCast(summary.PivotTables("FormulaPivot"), NativeExcel.PivotTable)
+                data.Range("C2").Value2 = 19.0
+                Assert.That(pivot.RefreshTable(), [Is].True)
+                Assert.That(CDbl(summary.Range("H10").Value2), [Is].EqualTo(144))
+                Assert.That(CDbl(summary.Range("H11").Value2), [Is].EqualTo(2916))
+                excel.Workbook.SaveCopyAs(copied)
+                Using reopened As New OpenXmlExcelDataOperations(copied, OpenMode.OpenExistingFile, options)
+                    reopened.WriteCellValue("Sheet1", 1, 2, 29.0)
+                    reopened.RefreshPivotTable("Summary", "FormulaPivot", cached)
+                    Assert.That(reopened.LookupCellValue(Of Double)("Summary", 9, 7, cached), [Is].EqualTo(484))
+                    Assert.That(reopened.LookupCellValue(Of Double)("Summary", 10, 7, cached), [Is].EqualTo(5476))
+                End Using
+            Finally
+                If excel IsNot Nothing AndAlso Not excel.IsClosed Then excel.Close()
+                File.Delete(output)
+                File.Delete(copied)
+            End Try
+        End Sub
+
+        <TestCase(False)>
+        <TestCase(True)>
+        Public Sub ExcelRecognizesTransferredPivotSlicerWithRemappedReportAndCache(move As Boolean)
+            Dim output = Path.Combine(Path.GetTempPath(), "ExcelOps-pivot-slicer-copy-" & Guid.NewGuid().ToString("N") & ".xlsx")
+            Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {.DisableInitialCalculation = True}
+            Const cached = FormulaCalculationMode.UseCachedValueOnly
+            Dim excel As MsExcelDataOperations = Nothing
+            Dim copiedReport As String = Nothing
+            Dim copiedDashboard As String = Nothing
+            Try
+                Using source As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options),
+                      target As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+                    For Each book In {source, target}
+                        book.AddSheet("Summary")
+                        book.AddSheet("Dashboard")
+                        book.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), New Object(,) {
+                            {"Company", "Sales"}, {"West", 9}, {"East", 4}, {"West", 3}
+                        })
+                        book.AddPivotTable("SalesPivot", New ExcelRange("Sheet1", "A1:B4"),
+                            New ExcelCell("Summary", "B5", ExcelCell.ValueTypes.All), New ExcelPivotTableLayout("Company", "Sales"), cached)
+                    Next
+                    source.AddPivotSlicer("Summary", "SalesPivot", "Company", New ExcelRange("Dashboard", "B2:E14"), "CompanyFilter")
+                    target.AddPivotSlicer("Summary", "SalesPivot", "Company", New ExcelRange("Dashboard", "B2:E14"), "OriginalFilter")
+                    source.AddSheet("Keep")
+                    Dim sheets = {"Sheet1", "Summary", "Dashboard"}
+                    Dim copies As IReadOnlyList(Of SheetTransferResult)
+                    If move Then
+                        Assert.Throws(Of NotSupportedException)(Sub() source.MoveSheets({"Sheet1", "Summary"}, target))
+                        copies = source.MoveSheets(sheets, target)
+                    Else
+                        Assert.Throws(Of NotSupportedException)(Sub() source.CopySheets({"Sheet1", "Summary"}, target))
+                        copies = source.CopySheets(sheets, target)
+                    End If
+                    copiedReport = copies.Single(Function(item) item.TargetSheetName.StartsWith("Summary", StringComparison.Ordinal)).TargetSheetName
+                    copiedDashboard = copies.Single(Function(item) item.TargetSheetName.StartsWith("Dashboard", StringComparison.Ordinal)).TargetSheetName
+                    Dim copiedPivot = target.GetPivotTables(copiedReport).Single().Name
+                    Assert.That(copiedPivot, [Is].Not.EqualTo("SalesPivot"))
+                    target.SetPivotSlicerSelection("CompanyFilter", {"East"}, cached)
+                    Assert.That(target.GetPivotControls().Single(Function(item) item.Name = "CompanyFilter").PivotTables, [Is].EqualTo({copiedPivot}))
+                    If move Then
+                        Assert.That(source.GetPivotControls(), [Is].Empty)
+                        Assert.That(source.SheetNames(), [Is].EqualTo({"Keep"}))
+                    Else
+                        Assert.That(source.GetPivotControls().Single().PivotTables, [Is].EqualTo({"SalesPivot"}))
+                    End If
+                    target.SaveCopyAs(output, SaveOptionsForDisabledCalculationEngines.NoReset)
+                End Using
+                excel = CreateInstance(output, OpenMode.OpenExistingFile, options)
+                Dim copied = excel.Workbook.SlicerCaches.Item("CompanyFilter")
+                Dim original = excel.Workbook.SlicerCaches.Item("OriginalFilter")
+                Assert.That(copied.SlicerItems.Item("East").Selected, [Is].True)
+                Assert.That(copied.SlicerItems.Item("West").Selected, [Is].False)
+                Assert.That(original.SlicerItems.Item("West").Selected, [Is].True)
+                Assert.That(DirectCast(copied.Slicers.Item(1).Shape.Parent, NativeExcel.Worksheet).Name, [Is].EqualTo(copiedDashboard))
+                Dim pivot = DirectCast(copied.PivotTables.Item(1), NativeExcel.PivotTable)
+                Assert.That(DirectCast(pivot.Parent, NativeExcel.Worksheet).Name, [Is].EqualTo(copiedReport))
+                Assert.That(pivot.RefreshTable(), [Is].True)
+            Finally
+                If excel IsNot Nothing AndAlso Not excel.IsClosed Then excel.Close()
+                File.Delete(output)
+            End Try
+        End Sub
+
     End Class
 
 End Namespace

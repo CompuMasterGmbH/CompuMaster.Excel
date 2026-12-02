@@ -7,7 +7,7 @@ Namespace ExcelOps
     Partial Public Class OpenXmlExcelDataOperations
 
         Private Function PreparePivotTransfers(assigned As Dictionary(Of String, String), destination As OpenXmlExcelDataOperations,
-                                               move As Boolean) As Dictionary(Of WorksheetPart, PivotTransfer())
+                                               move As Boolean, slicerNames As HashSet(Of String)) As Dictionary(Of WorksheetPart, PivotTransfer())
             Dim usedNames As New HashSet(Of String)(destination.WorkbookPart.WorksheetParts.SelectMany(Function(part) part.PivotTableParts).
                 Select(Function(part) part.PivotTableDefinition.Name.Value), StringComparer.OrdinalIgnoreCase)
 
@@ -30,7 +30,7 @@ Namespace ExcelOps
                         End If
                         Continue For
                     End If
-                    If LinkedPivotControls(cache).Any() Then
+                    If LinkedPivotControls(cache).Any(Function(control) control.IsTimeline OrElse Not slicerNames.Contains(control.Name)) Then
                         Throw UnsupportedOperation("Transferring a PivotTable bound to a slicer or timeline")
                     End If
                     Dim copiedSource As String = Nothing

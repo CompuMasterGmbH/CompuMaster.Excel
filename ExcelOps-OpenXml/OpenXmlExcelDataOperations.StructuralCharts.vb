@@ -373,10 +373,13 @@ Namespace ExcelOps
         Private Function StageChartAnchors(source As DrawingXml.WorksheetDrawing, shift As StructuralShift,
                                            Optional allowExtendedCharts As Boolean = False,
                                            Optional geometry As Lazy(Of ChartAnchorGeometry) = Nothing,
-                                           Optional perpendicularUsedEnd As Lazy(Of Integer) = Nothing) As DrawingXml.WorksheetDrawing
+                                           Optional perpendicularUsedEnd As Lazy(Of Integer) = Nothing,
+                                           Optional slicerViews As HashSet(Of String) = Nothing) As DrawingXml.WorksheetDrawing
             Dim revised = DirectCast(source.CloneNode(True), DrawingXml.WorksheetDrawing)
             Dim changed = False
             For Each anchor In revised.ChildElements.ToArray()
+                If slicerViews IsNot Nothing AndAlso shift Is Nothing AndAlso anchor.Descendants().Any(
+                    Function(item) IsSlicerDrawing(item) AndAlso slicerViews.Contains(PivotAttributeValue(item, "name"))) Then Continue For
                 Dim extendedFrame = allowExtendedCharts AndAlso anchor.Descendants().Any(
                     Function(element) element.LocalName = "chart" AndAlso element.NamespaceUri = ExtendedChartNamespace)
                 Dim picture = anchor.GetFirstChild(Of DrawingXml.Picture)()

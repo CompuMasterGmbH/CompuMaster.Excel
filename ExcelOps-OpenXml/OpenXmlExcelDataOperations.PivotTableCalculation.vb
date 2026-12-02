@@ -200,7 +200,7 @@ Namespace ExcelOps
                     Next
                 Next
             Next
-            ApplyPivotCalculatedItems(report)
+            ApplyPivotCalculatedItems(report, dependencies)
             report.RowBands = report.AllRows.GetReportBands(rowFields, items, layout.ShowRowSubtotals,
                 layout.ShowGrandTotalRow, subtotalFirst:=Not layout.TabularRows)
             report.ColumnBands = report.AllColumns.GetReportBands(columnFields, items, layout.ShowColumnSubtotals,

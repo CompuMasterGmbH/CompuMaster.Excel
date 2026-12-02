@@ -102,9 +102,11 @@ Namespace ExcelOps
             End Using
         End Sub
 
-        Private Shared Function EnsureSlicerPivotCacheId(book As WorkbookPart, cache As PivotCacheDefinition) As UInteger
+        Private Shared Function EnsureSlicerPivotCacheId(book As WorkbookPart, cache As PivotCacheDefinition,
+                                                         Optional replaceExisting As Boolean = False) As UInteger
             Dim existing As UInteger
-            If UInteger.TryParse(PivotCompatibilityCacheId(cache), NumberStyles.None, CultureInfo.InvariantCulture, existing) Then Return existing
+            If Not replaceExisting AndAlso UInteger.TryParse(PivotCompatibilityCacheId(cache), NumberStyles.None,
+                CultureInfo.InvariantCulture, existing) Then Return existing
             Dim used = book.PivotTableCacheDefinitionParts.Select(Function(part) PivotCompatibilityCacheId(part.PivotCacheDefinition)).
                 Where(Function(id) id IsNot Nothing).ToHashSet(StringComparer.Ordinal)
             Dim nextId = 1UI
@@ -142,6 +144,10 @@ Namespace ExcelOps
             Dim part = book.AddNewPart(Of SlicerCachePart)()
             part.SlicerCacheDefinition = New X14.SlicerCacheDefinition(root.ToString(SaveOptions.DisableFormatting))
             part.SlicerCacheDefinition.Save()
+            RegisterSlicerCache(book, part, name)
+        End Sub
+
+        Private Shared Sub RegisterSlicerCache(book As WorkbookPart, part As SlicerCachePart, name As String)
             Dim workbook = book.Workbook
             Dim extensions = workbook.GetFirstChild(Of WorkbookExtensionList)()
             If extensions Is Nothing Then
@@ -158,7 +164,13 @@ Namespace ExcelOps
             If list Is Nothing Then list = extension.AppendChild(New X14.SlicerCaches())
             list.AppendChild(New X14.SlicerCache With {.Id = book.GetIdOfPart(part)})
             If workbook.DefinedNames Is Nothing Then workbook.AddChild(New DefinedNames())
-            workbook.DefinedNames.AppendChild(New DefinedName("#N/A") With {.Name = name})
+            Dim existing = workbook.DefinedNames.Elements(Of DefinedName)().FirstOrDefault(
+                Function(item) item.LocalSheetId Is Nothing AndAlso String.Equals(item.Name?.Value, name, StringComparison.OrdinalIgnoreCase))
+            If existing Is Nothing Then
+                workbook.DefinedNames.AppendChild(New DefinedName("#N/A") With {.Name = name})
+            ElseIf existing.Text <> "#N/A" Then
+                Throw New ArgumentException("The slicer cache name conflicts with a workbook defined name.", NameOf(name))
+            End If
         End Sub
 
         Private Shared Sub WriteSlicerView(sheet As WorksheetPart, name As String, caption As String)
@@ -192,7 +204,7 @@ Namespace ExcelOps
                     New Graphic.NonVisualGraphicFrameDrawingProperties()),
                 New Graphic.Transform(New Art.Offset With {.X = 0L, .Y = 0L}, New Art.Extents With {.Cx = 0L, .Cy = 0L}),
                 New Art.Graphic(New Art.GraphicData(New OfficeSlicer.Slicer With {.Name = name}) With {
-                    .Uri = "http://schemas.microsoft.com/office/drawing/2010/slicer"}))
+                    .Uri = SlicerDrawingNamespace}))
             Dim choice As New AlternateContentChoice With {.Requires = "a14"}
             choice.AddNamespaceDeclaration("a14", "http://schemas.microsoft.com/office/drawing/2010/main")
             choice.AppendChild(frame)

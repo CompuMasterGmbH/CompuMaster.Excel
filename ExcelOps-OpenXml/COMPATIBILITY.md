@@ -724,7 +724,7 @@ var layout = new ExcelPivotTableLayout("Company", "Sales")
 };
 ```
 
-Calculated items support arithmetic on stored text items and earlier calculated items in one field. That field may be on an inner or outer level of either axis. The engine includes empty source combinations when evaluating the calculated item and sums its leaf results into the displayed subtotals and totals. Normal Sum values are required. Manual item selections on the calculated field, calendar grouping, calculated-field combinations, ranking filters and refresh through a cache shared by multiple reports require Excel.
+Calculated items support arithmetic on stored text items and earlier calculated items in one field. That field may be on an inner or outer level of either axis. The engine includes empty source combinations when evaluating the calculated item and sums its leaf results into the displayed subtotals and totals. Normal Sum values are required. Calculated fields and calculated items can share a report. A calculated item changes the source aggregates before the calculated field evaluates them. For example, with `=Company[West]-Company[East]` as an item and `=Sales^2` as a field, Excel squares the adjusted sum for the item and for each total. Manual item selections on the calculated item's field, calendar grouping, ranking filters and refresh through a cache shared by multiple reports require Excel.
 
 Use `AddPivotSlicer` to place a slicer for an existing ungrouped row, column or report-filter field. The slicer can be on a dashboard worksheet and starts with the report's current item selection. Use `GetPivotControls()` to list slicer and timeline cache names. Changing a selection updates the connected local reports and their cache together. [Microsoft slicer view specification](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/69c0e0f9-d014-4bd5-9f2d-2f554c715083)
 
@@ -737,7 +737,11 @@ workbook.SetPivotTimelineSelection("Timeline_Booked", new DateTime(2026, 1, 1),
     new DateTime(2026, 3, 31), FormulaCalculationMode.UseCachedValueOnly);
 ```
 
-Pass an empty selection to clear a slicer filter. New slicers use the workbook's default style. Use Excel for custom slicer appearances, creating timelines, or managing a slicer on the same field as a calculated item. Changing the layout or source of a bound report, removing it, or transferring it to another workbook requires Excel.
+Pass an empty selection to clear a slicer filter. New slicers use the workbook's default style. Use Excel for custom slicer appearances, creating timelines, or managing a slicer on the same field as a calculated item. Changing the layout or source of a bound report, or removing it, requires Excel. To transfer a classic worksheet-backed slicer, copy or move all sheets containing its views, all connected PivotTables and their range sources in one Excel-compatible operation. The destination must have available cache and view names. Timeline transfers require Excel.
+
+```csharp
+source.MoveSheets(new[] { "Data", "Summary", "Dashboard" }, destination);
+```
 
 Use `AddPivotChart` to create a chart linked to a local classic report. The chart can be placed on a different worksheet from the PivotTable. Open XML creates and refreshes classic column, bar, line, area, pie and doughnut PivotCharts. Pie and doughnut charts use the first visible series. Refreshing a report updates the chart data for the usual SVG, HTML and PDF exports.
 
@@ -746,7 +750,7 @@ workbook.AddPivotChart("Summary", "ControlPivot", new ExcelRange("Dashboard", "B
     "Actual and Plan", ExcelPivotChartType.Column, FormulaCalculationMode.UseCachedValueOnly);
 ```
 
-Include the worksheet with the PivotChart, the report worksheet and the range source worksheet in the same Excel-compatible copy or move. Open XML rewrites the linked report name and chart ranges when the destination assigns new names. This operation rejects partial transfers and reports bound to slicers or timelines.
+Include the worksheet with the PivotChart, the report worksheet and the range source worksheet in the same Excel-compatible copy or move. Open XML rewrites the linked report name and chart ranges when the destination assigns new names. Include all related slicer views in the same operation. Partial transfers and reports bound to timelines require Excel.
 
 HTML and PDF apply the standard `PivotStyleLight16` using the workbook theme and apply custom differential styles for common PivotTable roles. Additional built-in PivotTable style presets and interactive field buttons in the exported document require Excel.
 
