@@ -396,11 +396,11 @@ Namespace ExcelOps
             For Each filter In filters
                 If filter?.Reference Is Nothing OrElse Not filter.Elements(Of FilterColumn)().Any(Function(column) column.HasChildren) Then Continue For
                 Dim area As New ExcelRange(sheetName, filter.Reference.Value)
-                Dim criteria As (Column As Integer, Values As HashSet(Of String), Blanks As Boolean)() = Nothing
+                Dim criteria As Func(Of Integer, Boolean) = Nothing
                 For index = area.AddressStart.RowIndex + 1 To System.Math.Min(area.AddressEnd.RowIndex, changed.Length - 1)
                     If Not original(index).Hidden OrElse changed(index).Hidden Then Continue For
-                    If criteria Is Nothing Then criteria = PrepareFilterLookups(ReadValueFilterCriteria(filter))
-                    If Not ValueFiltersMatch(area, index, criteria) Then changed(index).Hidden = True
+                    If criteria Is Nothing Then criteria = BuildFilterRowPredicate(area, filter)
+                    If Not criteria(index) Then changed(index).Hidden = True
                 Next
             Next
         End Sub

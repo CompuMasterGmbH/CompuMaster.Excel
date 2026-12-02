@@ -575,7 +575,7 @@ Use the corresponding column methods or `ClearRowOutline` and `ClearColumnOutlin
 
 Read the current summary options with `GetWorksheetOutlineSettings` and inspect the saved summary markers with `GetRowOutlineCollapsedMarker` or `GetColumnOutlineCollapsedMarker`.
 
-An XLSX row or column has a single stored hidden flag. When an outline hides a dimension, its previous manual visibility cannot always be recovered. The engine retains hidden flags outside collapsed groups. It retains row visibility from simple value filters when expanding a group and keeps collapsed outline rows hidden when setting or clearing those filters. Expanding rows within other active filters requires a supported filter evaluation. Groups that share a summary cell have a single collapsed marker in the file. Expand a group before independently collapsing another group with the same summary. [Excel outline groups](https://learn.microsoft.com/en-us/office/dev/add-ins/excel/excel-add-ins-ranges-group)
+An XLSX row or column has a single stored hidden flag. When an outline hides a dimension, its previous manual visibility cannot always be recovered. The engine retains hidden flags outside collapsed groups. It retains row visibility from supported filters when expanding a group and keeps collapsed outline rows hidden when setting or clearing those filters. Expanding rows within other active filters requires a supported filter evaluation. Groups that share a summary cell have a single collapsed marker in the file. Expand a group before independently collapsing another group with the same summary. [Excel outline groups](https://learn.microsoft.com/en-us/office/dev/add-ins/excel/excel-add-ins-ranges-group)
 
 #### Configure editing permissions
 
@@ -634,6 +634,16 @@ Matrix writes validate the rectangle and the supplied values before changing the
 
 Use `ReapplyWorksheetValueFilters` or `ReapplyExcelTableValueFilters` after changing filter inputs. Reapply combines the current filter and the collapsed outline state for each data row. An individual manual hide in those rows can be overwritten because the XLSX stores a single hidden flag.
 
+Worksheet and table comparison filters support one or two conditions per field. For example, combine `GreaterThanOrEqual` 5 with `LessThanOrEqual` 15 to select an inclusive range. Use `DateTime` operands for Excel dates and `*` or `?` in text equality or inequality conditions. The engine saves date operands as numbers in the workbook's date system. Reading the criteria returns their stored text.
+
+```csharp
+result.SetExcelTableTopFilters("Summary", "QuarterlySales",
+    new[] { new ExcelTopFilter(2, 20, percent: true) },
+    new[] { new ExcelComparisonFilter(0, ExcelRuleOperator.Equal, "East*") });
+```
+
+The example shows the top 20 percent of numeric entries in the third column that also match the region criterion in the first column. Ranking uses the full column within the filter range, even when other criteria hide some rows. The percentage counts whole entries, with a minimum of one when there are numeric entries. Ties at the cutoff are included. Call the existing reapply methods to update visibility and the ranking cutoff after editing the data. [Excel AutoFilter](https://support.microsoft.com/en-us/excel/get-started/filter-data-in-a-range-or-table-in-excel)
+
 #### Sort worksheet ranges and Excel tables
 
 ```csharp
@@ -646,7 +656,7 @@ result.SortRange(new ExcelRange("Summary", "E2:I3"),
     new[] { new ExcelSortKey(0) }, leftToRight: true);
 ```
 
-`SortRange` and `SortExcelTable` save the last sort definition and keep the order of tied records. Hidden rows stay at their coordinates in a row sort. Hidden columns stay at their coordinates in a left-to-right sort. Table sorting excludes the header and totals and supports simple value filters. The worksheet sort supports simple value filters on a matching header range.
+`SortRange` and `SortExcelTable` save the last sort definition and keep the order of tied records. Hidden rows stay at their coordinates in a row sort. Hidden columns stay at their coordinates in a left-to-right sort. Table sorting excludes the header and totals. Both sorts support value lists, comparison filters and ranking filters. Use the same filter and sort range for worksheet sorting.
 
 Use positional keys for ranges and names or positional keys for tables. In a left-to-right range sort, each key is a zero-based row offset and `hasHeader` controls whether the first column stays in place. Pass `matchCase: true` to distinguish letter case. The legacy `SortRangeValues` keeps its value-only contract.
 
@@ -654,7 +664,7 @@ Use the culture overload to choose text comparison for the current sort. Excel s
 
 `WithCellColor`, `WithFontColor`, and `WithIcon` move the chosen color or classic conditional icon to the front of an ascending sort. A descending visual key moves the chosen appearance to the end. Use multiple visual keys to rank multiple colors. A conditional rule must cover the whole moving axis within any affected field. The engine evaluates the supported classic rules before rearranging cells and saves the color or icon criterion for use in Excel.
 
-For formula cells used as value keys, provide a saved result first. Relative references in moved formulas are translated and those cells' cached results are cleared. References in formulas elsewhere keep their original coordinates. A shared-formula group can be sorted if all of its cells are included and visible. Its members become ordinary formulas that can be translated individually. Use explicit recalculation to refresh dependent results. The engine rejects unsupported cases before changing worksheet cells. These include partial shared groups, array and data-table formulas, advanced filters, merges, cell annotations, intersecting data validation, extended workbook rules, and existing PivotTable output. [Excel sorting options](https://support.microsoft.com/en-us/excel/sort-data-in-a-range-or-table-in-excel)
+For formula cells used as value keys, provide a saved result first. Relative references in moved formulas are translated and those cells' cached results are cleared. References in formulas elsewhere keep their original coordinates. A shared-formula group can be sorted if all of its cells are included and visible. Its members become ordinary formulas that can be translated individually. Use explicit recalculation to refresh dependent results. The engine rejects unsupported cases before changing worksheet cells. These include partial shared groups, array and data-table formulas, unsupported filter criteria, merges, cell annotations, intersecting data validation, extended workbook rules, and existing PivotTable output. [Excel sorting options](https://support.microsoft.com/en-us/excel/sort-data-in-a-range-or-table-in-excel)
 
 #### Find, replace, and paste values
 
@@ -826,8 +836,8 @@ The table describes worksheet and workbook operations in desktop Excel and their
 | Feature | Read or retain | Author or edit, and calculate or render |
 | --- | --- | --- |
 | Range and table sorting | Reads native values and retains saved sort conditions. | Sorts visible rows or columns by values, custom lists, colors, or classic conditional icons. Supports named table columns and intact shared formula groups. Partial shared groups, array and spill groups, and unsupported decorated ranges require Excel or a simpler range. |
-| Row and column outlines | Reads stored levels, summary settings, and collapsed markers. | Groups and ungroups whole dimensions, collapses and expands groups, and shows a selected depth. Simple value filters and outline visibility are applied together. Auto Outline, nested subtotals and further transfer cases are tracked in [#96](https://github.com/CompuMasterGmbH/CompuMaster.Excel/issues/96). |
-| Filters and table lifecycle | Reads value-list criteria and retains table parts and unsupported filter metadata through ordinary saves. | Creates and resizes supported tables, sorts table data and applies or reapplies value filters. Range, date, Top/Bottom, dynamic, color and icon filter authoring and broader table lifecycle operations are tracked in [#95](https://github.com/CompuMasterGmbH/CompuMaster.Excel/issues/95). |
+| Row and column outlines | Reads stored levels, summary settings, and collapsed markers. | Groups and ungroups whole dimensions, collapses and expands groups, and shows a selected depth. Supported AutoFilter criteria and outline visibility are applied together. Auto Outline, nested subtotals and further transfer cases are tracked in [#96](https://github.com/CompuMasterGmbH/CompuMaster.Excel/issues/96). |
+| Filters and table lifecycle | Reads value-list, comparison and ranking criteria. Retains table parts and unsupported filter metadata through ordinary saves. | Creates and resizes supported tables, sorts table data and applies or reapplies value lists, text, number and date comparisons and top/bottom ranking by count or percent. Date groups, dynamic, color and icon filters and broader table lifecycle operations are tracked in [#95](https://github.com/CompuMasterGmbH/CompuMaster.Excel/issues/95). |
 | Range tools | Reads displayed values, formulas and typed cell results. | Finds matches, replaces plain text, pastes values with optional transpose, fills from a row or column, generates arithmetic sequences, removes duplicates from value ranges, and splits delimited text. More Paste Special and editing modes, Flash Fill, Consolidate, and Special Cells are tracked in [#96](https://github.com/CompuMasterGmbH/CompuMaster.Excel/issues/96). |
 | Rules and annotations | Reads classic validation and formatting rules, hyperlinks and notes. Retains threaded comments and extended rules through ordinary saves. | Edits classic rules, notes and hyperlinks. Calculates supported conditional styles and renders them in HTML or PDF. Extended rule and threaded-comment authoring are tracked in [#96](https://github.com/CompuMasterGmbH/CompuMaster.Excel/issues/96). |
 | Views, protection and printing | Reads view settings, worksheet and workbook permission flags, editable ranges and print settings. | Sets freeze and split panes, password-free permissions and editable ranges, print areas and titles, dimensions, and ordinary, first-page and even-page headers and footers. Existing password and identity restrictions and advanced custom views require Excel or further support. See [#96](https://github.com/CompuMasterGmbH/CompuMaster.Excel/issues/96). |

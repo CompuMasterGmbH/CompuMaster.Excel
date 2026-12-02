@@ -31,23 +31,8 @@ Namespace ExcelOps
             Using LockWorkbookOperation()
                 Dim part = GetWorksheetPart(range.SheetName)
                 Dim previous = part.Worksheet.GetFirstChild(Of AutoFilter)()
-                If previous IsNot Nothing AndAlso Not String.Equals(previous.Reference?.Value, WorksheetRuleAddress(range), StringComparison.OrdinalIgnoreCase) Then
-                    Throw UnsupportedOperation("Changing the range of an existing worksheet autofilter")
-                End If
-                EnsureNoOtherFiltersInRange(part, range, Nothing)
-                Dim replacement = CreateValueAutoFilter(range, criteria, previous)
-                Dim changes = PrepareValueFilterVisibility(range, ReadValueFilterCriteria(previous), criteria)
-                If previous Is Nothing Then
-                    part.Worksheet.AddChild(replacement)
-                Else
-                    part.Worksheet.ReplaceChild(replacement, previous)
-                End If
-                If part.Worksheet.SheetProperties Is Nothing Then part.Worksheet.AddChild(New SheetProperties())
-                part.Worksheet.SheetProperties.FilterMode = criteria.Length > 0
-                ApplyValueFilterVisibility(GetSheetData(part), changes)
-                _changedSheets.Add(part)
-                ResetCalculationDependencies()
-                RecalculationRequired = True
+                ValidateWorksheetFilterRange(range, previous)
+                InstallWorksheetFilter(part, range, previous, CreateValueAutoFilter(range, criteria, previous))
             End Using
         End Sub
 
@@ -60,41 +45,72 @@ Namespace ExcelOps
                 Dim part = GetWorksheetPart(sheetName)
                 Dim tablePart = FindTableForFiltering(part, tableName)
                 Dim table = DirectCast(CurrentTable(tablePart).CloneNode(True), Table)
-                If If(table.HeaderRowCount?.Value, 1UI) <> 1UI Then Throw UnsupportedOperation("Filtering a table without one header row")
                 Dim previous = table.GetFirstChild(Of AutoFilter)()
-                Dim range As New ExcelRange(sheetName, table.Reference.Value)
-                If If(table.TotalsRowCount?.Value, 0UI) = 1UI Then
-                    Dim last = range.AddressEnd
-                    range.AddressEnd = New ExcelCell(sheetName, last.RowIndex - 1, last.ColumnIndex, ExcelCell.ValueTypes.All)
-                End If
+                Dim range = TableFilterRange(sheetName, table)
                 Dim criteria = ValidateValueFilters(range, filters)
-                EnsureNoOtherFiltersInRange(part, range, tablePart)
-                Dim replacement = CreateValueAutoFilter(range, criteria, previous)
-                Dim changes = PrepareValueFilterVisibility(range, ReadValueFilterCriteria(previous), criteria)
-                If previous Is Nothing Then
-                    table.AddChild(replacement)
-                Else
-                    table.ReplaceChild(replacement, previous)
-                End If
-                _changedTables(tablePart) = table
-                ApplyValueFilterVisibility(GetSheetData(part), changes)
-                _changedSheets.Add(part)
-                ResetCalculationDependencies()
-                RecalculationRequired = True
+                InstallTableFilter(part, tablePart, table, range, previous, CreateValueAutoFilter(range, criteria, previous))
             End Using
         End Sub
 
-        ''' <summary>Reapplies an active worksheet value filter to the current cell values.</summary>
+        Private Shared Function TableFilterRange(sheetName As String, table As Table) As ExcelRange
+            If If(table.HeaderRowCount?.Value, 1UI) <> 1UI Then Throw New NotSupportedException("Filtering requires one table header row.")
+            Dim range As New ExcelRange(sheetName, table.Reference.Value)
+            If If(table.TotalsRowCount?.Value, 0UI) = 1UI Then
+                Dim last = range.AddressEnd
+                range.AddressEnd = New ExcelCell(sheetName, last.RowIndex - 1, last.ColumnIndex, ExcelCell.ValueTypes.All)
+            End If
+            Return range
+        End Function
+
+        Private Sub ValidateWorksheetFilterRange(range As ExcelRange, previous As AutoFilter)
+            If previous IsNot Nothing AndAlso Not String.Equals(previous.Reference?.Value, WorksheetRuleAddress(range), StringComparison.OrdinalIgnoreCase) Then
+                Throw UnsupportedOperation("Changing the range of an existing worksheet autofilter")
+            End If
+        End Sub
+
+        Private Sub InstallWorksheetFilter(part As WorksheetPart, range As ExcelRange, previous As AutoFilter, replacement As AutoFilter)
+            EnsureNoOtherFiltersInRange(part, range, Nothing)
+            Dim changes = PrepareValueFilterVisibility(range, previous, replacement)
+            If previous Is Nothing Then
+                part.Worksheet.AddChild(replacement)
+            Else
+                part.Worksheet.ReplaceChild(replacement, previous)
+            End If
+            If part.Worksheet.SheetProperties Is Nothing Then part.Worksheet.AddChild(New SheetProperties())
+            part.Worksheet.SheetProperties.FilterMode = replacement.Elements(Of FilterColumn)().Any(Function(column) column.HasChildren)
+            ApplyValueFilterVisibility(GetSheetData(part), changes)
+            _changedSheets.Add(part)
+            ResetCalculationDependencies()
+            RecalculationRequired = True
+        End Sub
+
+        Private Sub InstallTableFilter(part As WorksheetPart, tablePart As TableDefinitionPart, table As Table,
+                                       range As ExcelRange, previous As AutoFilter, replacement As AutoFilter)
+            EnsureNoOtherFiltersInRange(part, range, tablePart)
+            Dim changes = PrepareValueFilterVisibility(range, previous, replacement)
+            If previous Is Nothing Then
+                table.AddChild(replacement)
+            Else
+                table.ReplaceChild(replacement, previous)
+            End If
+            _changedTables(tablePart) = table
+            ApplyValueFilterVisibility(GetSheetData(part), changes)
+            _changedSheets.Add(part)
+            ResetCalculationDependencies()
+            RecalculationRequired = True
+        End Sub
+
+        ''' <summary>Reapplies supported worksheet AutoFilter criteria to the current cell values.</summary>
         ''' <param name="sheetName">Name of the worksheet.</param>
         ''' <remarks>Retains hidden outline rows. Within the filter's data rows, individual hidden flags are replaced by the current filter and outline results.</remarks>
         Public Sub ReapplyWorksheetValueFilters(sheetName As String)
             Using LockWorkbookOperation()
                 Dim part = GetWorksheetPart(sheetName)
-                ReapplyValueFilters(part, sheetName, part.Worksheet.GetFirstChild(Of AutoFilter)(), Nothing)
+                ReapplyValueFilters(part, sheetName, part.Worksheet, Nothing)
             End Using
         End Sub
 
-        ''' <summary>Reapplies an active table value filter to the current cell values.</summary>
+        ''' <summary>Reapplies supported Excel table AutoFilter criteria to the current cell values.</summary>
         ''' <param name="sheetName">Name of the worksheet containing the table.</param>
         ''' <param name="tableName">Name of the table.</param>
         ''' <remarks>Retains hidden outline rows. Within the filter's data rows, individual hidden flags are replaced by the current filter and outline results.</remarks>
@@ -102,24 +118,31 @@ Namespace ExcelOps
             Using LockWorkbookOperation()
                 Dim part = GetWorksheetPart(sheetName)
                 Dim table = FindTableForFiltering(part, tableName)
-                ReapplyValueFilters(part, sheetName, CurrentTable(table).GetFirstChild(Of AutoFilter)(), table)
+                Dim replacement = DirectCast(CurrentTable(table).CloneNode(True), Table)
+                ReapplyValueFilters(part, sheetName, replacement, table)
             End Using
         End Sub
 
-        Private Sub ReapplyValueFilters(part As WorksheetPart, sheetName As String, filter As AutoFilter, table As TableDefinitionPart)
-            Dim criteria = ReadValueFilterCriteria(filter)
-            If criteria.Length = 0 OrElse filter?.Reference Is Nothing Then Return
+        Private Sub ReapplyValueFilters(part As WorksheetPart, sheetName As String, parent As OpenXmlCompositeElement, table As TableDefinitionPart)
+            Dim filter = parent.GetFirstChild(Of AutoFilter)()
+            If filter?.Reference Is Nothing OrElse Not filter.Elements(Of FilterColumn)().Any(Function(column) column.HasChildren) Then Return
             Dim range As New ExcelRange(sheetName, filter.Reference.Value)
             EnsureNoOtherFiltersInRange(part, range, table)
-            Dim lookups = PrepareFilterLookups(criteria)
+            Dim updated = DirectCast(filter.CloneNode(True), AutoFilter)
+            Dim matches = BuildFilterRowPredicate(range, updated, refreshRanks:=True)
             Dim data = GetSheetData(part)
             Dim outline = OutlineHiddenRows(part, range.AddressStart.RowIndex + 1, range.AddressEnd.RowIndex)
             Dim pending As New List(Of (Index As Integer, Hidden As Boolean))
             For index = range.AddressStart.RowIndex + 1 To range.AddressEnd.RowIndex
-                Dim hidden = outline.Contains(index) OrElse Not ValueFiltersMatch(range, index, lookups)
+                Dim hidden = outline.Contains(index) OrElse Not matches(index)
                 If If(FindRow(data, index, False)?.Hidden?.Value, False) <> hidden Then pending.Add((index, hidden))
             Next
-            If pending.Count = 0 Then Return
+            Dim metadataChanged = Not String.Equals(filter.OuterXml, updated.OuterXml, StringComparison.Ordinal)
+            If pending.Count = 0 AndAlso Not metadataChanged Then Return
+            If metadataChanged Then
+                parent.ReplaceChild(updated, filter)
+                If table IsNot Nothing Then _changedTables(table) = DirectCast(parent, Table)
+            End If
             ApplyValueFilterVisibility(data, pending)
             _changedSheets.Add(part)
             ResetCalculationDependencies()
@@ -197,18 +220,18 @@ Namespace ExcelOps
             Return filter
         End Function
 
-        Private Function PrepareValueFilterVisibility(range As ExcelRange, previous As ExcelValueFilter(),
-                                                       criteria As ExcelValueFilter()) As List(Of (Index As Integer, Hidden As Boolean))
+        Private Function PrepareValueFilterVisibility(range As ExcelRange, previous As AutoFilter,
+                                                       replacement As AutoFilter) As List(Of (Index As Integer, Hidden As Boolean))
             Dim result As New List(Of (Index As Integer, Hidden As Boolean))
             Dim data = GetSheetData(GetWorksheetPart(range.SheetName))
-            Dim oldFilters = PrepareFilterLookups(previous)
-            Dim newFilters = PrepareFilterLookups(criteria)
+            Dim oldFilters = BuildFilterRowPredicate(range, previous)
+            Dim newFilters = BuildFilterRowPredicate(range, replacement, refreshRanks:=True)
             Dim outline = OutlineHiddenRows(GetWorksheetPart(range.SheetName), range.AddressStart.RowIndex + 1, range.AddressEnd.RowIndex)
             For rowIndex = range.AddressStart.RowIndex + 1 To range.AddressEnd.RowIndex
                 Dim row = FindRow(data, rowIndex, False)
                 Dim oldHidden = If(row?.Hidden?.Value, False)
-                Dim keepHidden = oldHidden AndAlso ValueFiltersMatch(range, rowIndex, oldFilters)
-                Dim hide = keepHidden OrElse outline.Contains(rowIndex) OrElse Not ValueFiltersMatch(range, rowIndex, newFilters)
+                Dim keepHidden = oldHidden AndAlso oldFilters(rowIndex)
+                Dim hide = keepHidden OrElse outline.Contains(rowIndex) OrElse Not newFilters(rowIndex)
                 If oldHidden <> hide Then result.Add((rowIndex, hide))
             Next
             Return result
@@ -284,7 +307,7 @@ Namespace ExcelOps
                 Dim sortInFilter = hasMatchingFilter AndAlso Not leftToRight
                 Dim priorRangeSort As SortState = Nothing
                 If sortInFilter Then
-                    ReadValueFilterCriteria(filter)
+                    BuildFilterRowPredicate(range, filter)
                     Dim oldState = part.Worksheet.GetFirstChild(Of SortState)()
                     If oldState?.Reference IsNot Nothing AndAlso IntersectsRange(range, New ExcelRange(range.SheetName, oldState.Reference.Value)) Then
                         priorRangeSort = oldState
@@ -306,7 +329,7 @@ Namespace ExcelOps
         ''' <param name="tableName">Name of the table.</param>
         ''' <param name="keys">Column names or zero-based column offsets in precedence order.</param>
         ''' <param name="matchCase">Whether text comparisons distinguish letter case.</param>
-        ''' <remarks>Preserves the table header, totals, and simple value filters. Sorts ordinary formulas using cached key results and adjusts relative references in moved formulas.</remarks>
+        ''' <remarks>Preserves the table header, totals, and supported AutoFilter criteria. Sorts ordinary formulas using cached key results and adjusts relative references in moved formulas.</remarks>
         Public Sub SortExcelTable(sheetName As String, tableName As String, keys As IReadOnlyList(Of ExcelSortKey),
                                   Optional matchCase As Boolean = False)
             SortExcelTable(sheetName, tableName, keys, Nothing, matchCase)
@@ -330,7 +353,7 @@ Namespace ExcelOps
                 tableRange.AddressEnd = New ExcelCell(sheetName, last.RowIndex - CInt(totalCount), last.ColumnIndex, ExcelCell.ValueTypes.All)
                 EnsureNoOtherFiltersInRange(part, tableRange, tablePart)
                 Dim filter = table.GetFirstChild(Of AutoFilter)()
-                ReadValueFilterCriteria(filter)
+                BuildFilterRowPredicate(tableRange, filter)
                 Dim names = table.GetFirstChild(Of TableColumns)().Elements(Of TableColumn)().Select(Function(column) column.Name.Value).ToArray()
                 Dim state = ApplyRangeSort(part, tableRange, keys, headerCount = 1UI, leftToRight:=False, matchCase:=matchCase,
                                            valuesOnly:=False, comparisonCulture:=comparisonCulture, columnNames:=names)
