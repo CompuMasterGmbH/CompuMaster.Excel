@@ -312,8 +312,9 @@ Namespace ExcelOps
 
         Private Shared Function PivotDefinitionXml(report As PivotReport, cacheId As UInteger) As XElement
             Dim layout = report.Layout
+            Dim measuresOnly = report.ColumnFields.Length = 0 AndAlso report.Measures.Length > 1
             Dim location = PivotElement("location", New XAttribute("ref", WorksheetRuleAddress(report.Bounds)),
-                New XAttribute("firstHeaderRow", 1), New XAttribute("firstDataRow", report.FirstDataRow),
+                New XAttribute("firstHeaderRow", If(measuresOnly, 0, 1)), New XAttribute("firstDataRow", report.FirstDataRow),
                 New XAttribute("firstDataCol", report.FirstDataColumn))
             If report.Filters.Length > 0 Then
                 location.Add(New XAttribute("rowPageCount", report.Filters.Length), New XAttribute("colPageCount", 1))
@@ -417,6 +418,12 @@ Namespace ExcelOps
                             If(item.TakeLowest, New XAttribute("top", 0), Nothing))))))
             Next
             If filters.Count > 0 Then definition.Add(PivotElement("filters", New XAttribute("count", filters.Count), filters))
+            If measuresOnly Then
+                definition.Add(PivotElement("extLst", PivotElement("ext",
+                    New XAttribute("uri", "{962EF5D1-5CA2-4c93-8EF4-DBF5C05439D2}"),
+                    New XAttribute(XNamespace.Xmlns + "x14", PivotSlicerNamespace.NamespaceName),
+                    New XElement(PivotSlicerNamespace + "pivotTableDefinition", New XAttribute("hideValuesRow", 1)))))
+            End If
             Return definition
         End Function
 
@@ -636,7 +643,8 @@ Namespace ExcelOps
                 Yield entry
             Next
             For index = 0 To report.Measures.Length - 1
-                If report.Measures(index).Display = ExcelPivotValueDisplay.Normal Then Continue For
+                Dim measure = report.Measures(index)
+                If measure.Display = ExcelPivotValueDisplay.Normal AndAlso Not report.CalculatedFields.ContainsKey(measure.Field) Then Continue For
                 For Each row In report.RowBands
                     For Each column In report.ColumnBands
                         Dim key = (row, column, index)
