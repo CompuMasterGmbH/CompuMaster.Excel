@@ -11,6 +11,7 @@ Imports NUnit.Framework
 <TestFixture("epplus4")>
 <TestFixture("epplus8")>
 <TestFixture("openxml")>
+<TestFixture("closedxml")>
 <NonParallelizable>
 Public Class FormulaResultContractTest
 
@@ -32,6 +33,8 @@ Public Class FormulaResultContractTest
             Case "epplus8"
                 ExcelOpsTests.Engines.EpplusPolyformEditionOpsTest.AssignLicenseContext()
                 Return New EpplusPolyformExcelDataOperations(bytes, options)
+            Case "closedxml"
+                Return New ClosedXmlExcelDataOperations(bytes, options)
             Case Else
                 Return New OpenXmlExcelDataOperations(bytes, options)
         End Select
@@ -71,7 +74,7 @@ Public Class FormulaResultContractTest
             Dim html = workbook.ExportSheetToHtml("Grid", options, HtmlDocumentExportParts.TableOnly).ToString()
             Assert.That(html, Does.Contain("&lt;uncomputed&gt;&amp;"))
             Dim cells = XElement.Parse(html).Descendants("td").Select(Function(cell) cell.Value.Trim()).ToArray()
-            Dim falseText = If(_engine = "epplus8", "False", "0")
+            Dim falseText = If(_engine = "epplus8" OrElse _engine = "closedxml", "False", "0")
             Assert.That(cells, [Is].EqualTo({"<uncomputed>&", "0", falseText, "", "#DIV/0!", "", "end"}).IgnoreCase)
             options.MissingFormulaResultText = ""
             html = workbook.ExportSheetToHtml("Grid", options, HtmlDocumentExportParts.TableOnly).ToString()
