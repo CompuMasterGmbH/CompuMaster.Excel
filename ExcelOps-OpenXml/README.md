@@ -6,7 +6,7 @@ The core engine runs on modern .NET on all three platforms. A .NET Framework 4.8
 
 See the [Excel compatibility guide](https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/ExcelOps-OpenXml/COMPATIBILITY.md) for official formula references, documented differences, and Open XML extensions with examples.
 
-Use the [workbook editing examples](COMPATIBILITY.md#format-worksheet-cells-and-layout) to read and copy cell styles, change design colors, configure worksheet views and printing, edit rules and drawings, or write a workbook to a stream.
+Use the [workbook editing examples](COMPATIBILITY.md#format-worksheet-cells-and-layout) to read and copy cell styles, change design colors, configure worksheet views and printing, edit rules and drawings, or write a workbook to a stream. The [PivotTable guide](https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/ExcelOps-OpenXml/COMPATIBILITY.md#create-and-refresh-classic-pivottables) shows how to create and refresh reports from worksheet data.
 
 ```csharp
 using CompuMaster.Excel.ExcelOps;

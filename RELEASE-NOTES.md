@@ -12,6 +12,8 @@
 
 ### Changes
 
+- `CompuMaster.Excel.OpenXml` adds creation, inspection, refresh, layout editing and removal for classic worksheet PivotTables, including nested axes, multiple values, filters, date groups, shared caches and transfer with a worksheet range source. `CompuMaster.Excel.ExcelOps` supplies the layout, aggregation and report metadata types.
+
 - `CompuMaster.Excel.OpenXml` adds workbook editing APIs for stored cell styles, named styles, workbook design colors, sheet views and print settings, worksheet rules, tables, filtering, sorting, drawings, hyperlinks and notes. It also adds rectangular value reads and writes and workbook output to caller-provided streams. `CompuMaster.Excel.ExcelOps` supplies the shared editing data types and the conditional HTML option.
 
 - `CompuMaster.Excel.OpenXml` preserves supported cell styles, sheet geometry, print settings, conditional formatting, data validation, notes and hyperlinks when importing Excel 2002/2003 XML Spreadsheet. `CompuMaster.Excel.ExcelOps` exposes the legacy header/footer culture option.

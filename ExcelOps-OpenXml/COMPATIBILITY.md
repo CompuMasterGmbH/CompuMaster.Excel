@@ -174,7 +174,7 @@ Information Rights Management and sensitivity-label encryption require the corre
 - **Date criteria.** Criteria functions interpret date text such as `">=2024-01-02"` as an Excel date serial. For example, `=COUNTIFS(A1:A10,">="&B1,A1:A10,"<="&B2)` counts numeric dates between the bounds when `B1` and `B2` contain ISO date text. Ordered numeric date criteria compare numeric cells. Equality also recognizes matching date text in the range. Date format interpretation follows the workbook's formula evaluation culture. Date and time components also accept date text, for example `=MONTH("2024-01-02")` returns 1 and `=HOUR("18:30:45")` returns 18. [Excel COUNTIFS](https://support.microsoft.com/en-us/excel/functions/countifs-function)
 - **What-If Analysis data tables.** Open XML recalculates existing row-oriented, column-oriented, and two-input data tables. For example, a model formula `=2*H1+3*H2` produces 14 and 18 for substituted values of 1 and 3 in `H1` while `H2` is 4. Each scenario uses its own result cache and the original input cells keep their values. When the workbook uses Automatic Except for Data Tables, after-edit calculation reads the stored table results. Use `RecalculateAll()` to refresh those tables. Models that depend on another data table or iterative calculation need Excel. [Excel data tables](https://learn.microsoft.com/en-us/office/vba/api/excel.range.table)
 - **Structured table references.** Use `=SUM(Sales[Amount])` for the data in one column, `=Sales[@Amount]` for the value in the formula's row, or `=MATCH("Amount",Sales[#Headers],0)` for the header position. References can also select a contiguous range such as `Sales[[Amount]:[Tax]]`. A table name or `Sales[]` refers to its data rows. `=SUM(INDIRECT("Sales[Amount]"))` also resolves the column from text. For a localized row specifier, use a direct formula such as `=ROWS(Sales[#Headers])`. Linked tables require the source workbook in the same formula session. For an unavailable source, recalculate while both workbooks are open or use the saved result. [Excel structured table references](https://support.microsoft.com/en-us/excel/using-structured-references-with-excel-tables)
-- **Pivot tables.** `GETPIVOTDATA("Sales",Report!A3,"Region","East")` reads the saved visible aggregate when `Report!A3` identifies a supported worksheet-based pivot table. If the source data changes, refresh the pivot in Excel before handing it back to Open XML. The engine recognizes numeric months in saved month groups, the saved captions of grouped items and the saved value of a single-selection report filter when the formula asks for that item. Multi-selection report filters and OLAP pivots require a compatible pivot engine. [GETPIVOTDATA](https://support.microsoft.com/en-us/excel/functions/getpivotdata-function)
+- **Pivot tables.** `GETPIVOTDATA("Sales",Report!A3,"Region","East")` reads the saved visible aggregate when `Report!A3` identifies a supported worksheet-based pivot table. After changing the source data, call `RefreshPivotTable` for a supported classic report before evaluating the formula. Reports that require Excel refresh can still be queried through their saved aggregates. The engine recognizes numeric months in saved month groups, the saved captions of grouped items and the saved value of a single-selection report filter when the formula asks for that item. Multi-selection report filters and OLAP pivots require a compatible pivot engine. [GETPIVOTDATA](https://support.microsoft.com/en-us/excel/functions/getpivotdata-function)
 - **Linked workbooks.** For a formula such as `'[Rates.xlsx]Sheet1'!A1+1`, open the source and the dependent workbook in the same `ExcelFormulaSession` before recalculation. Open XML resolves the link from the workbooks in that session. A workbook with an unavailable source can still be used with its saved results.
 - **Lotus 1-2-3 transition formula evaluation.** Open XML honors the worksheet property `transitionEvaluation` for arithmetic, comparisons, and implicit numeric and logical argument conversion. With `A1` set to 100 and `B1` set to the text `n/a`, `=SUM(A1:B1)-B1` returns 100 on a worksheet with the setting enabled. The same formula returns `#VALUE!` under standard Excel evaluation. The sheet that contains the formula controls the behavior, including when a reference points to another sheet. Explicit conversions such as `VALUE("12")` still parse the text. For a workbook that must work under either setting, use an explicit fallback if zero is intended, such as `=SUM(A1:B1)-IFERROR(VALUE(B1),0)`. [Excel transition formula evaluation](https://learn.microsoft.com/en-us/office/vba/api/excel.worksheet.transitionexpeval)
 - **Long-term loans.** `=RATE(360,-1000,175000)` calculates a monthly rate of approximately 0.00463160352695248. `=ROUND(RATE(360,-1000,175000)*12,4)` returns 0.0556. The initial guess remains relevant. For this loan a guess of 10 returns `#NUM!`. [RATE](https://support.microsoft.com/en-us/excel/functions/rate-function)
@@ -617,6 +617,111 @@ result.SetCellHyperlink(noteCell, new ExcelCellHyperlink
 ```
 
 The drawing editing API uses top-level objects and stable drawing identifiers within a sheet. New pictures accept PNG, JPEG and GIF bytes. A move sets the object's two-cell anchor from the requested rectangle. Chart title and series edits target classic charts. Use a single row or column for series ranges. Worksheet notes use legacy Excel notes. Threaded comments are retained as a separate stored feature.
+
+## Create and refresh classic PivotTables
+
+Use `GetPivotTables(sheetName)` to read the report range, source type and stored field names. Existing reports, including reports with external or data-model sources, can be inspected through this API.
+
+```csharp
+var report = new ExcelCell("Summary", "B3", ExcelCell.ValueTypes.All);
+var layout = new ExcelPivotTableLayout("Region", "Sales")
+{
+    ColumnField = "Year",
+    ValueCaption = "Total Sales",
+    Aggregation = ExcelPivotAggregation.Sum
+};
+workbook.AddPivotTable("SalesPivot", new ExcelRange("Data", "A1:C50"),
+    report, layout, FormulaCalculationMode.UseCachedValueOnly);
+
+// After changing the data, rebuild the cache and displayed values.
+workbook.RefreshPivotTable("Summary", "SalesPivot",
+    FormulaCalculationMode.CalculateIfMissing);
+```
+
+Open XML writes an Excel-editable PivotTable, its source cache, and its displayed cells. Excel can open and refresh the created report. Use `AddPivotTableFromExcelTable` to follow the size of an Excel table after adding rows. The range overload keeps the same source boundaries. The source must have unique, nonempty text headers. Both APIs take an explicit formula-result policy for source cells. The engine rejects a source rectangle before changing the report when even empty cache records would exceed the configured XML part limits.
+
+Use `GetPivotTableLayout` to read a supported report configuration before editing it. `SetPivotTableLayout` changes the fields and aggregations. `SetPivotTableSourceRange` replaces its worksheet source. `RemovePivotTable` clears the report while keeping the source data. Existing cells outside the old report block growth into their locations.
+
+```csharp
+var report = new ExcelCell("Summary", "B5", ExcelCell.ValueTypes.All);
+var layout = new ExcelPivotTableLayout(
+    new[] { "Company", "Cost center" },
+    new[]
+    {
+        new ExcelPivotValueField("Actual", caption: "Total Actual"),
+        new ExcelPivotValueField("Plan", caption: "Total Plan"),
+        new ExcelPivotValueField("Actual", caption: "Share of Actual")
+            { Display = ExcelPivotValueDisplay.PercentOfGrandTotal }
+    })
+{
+    ColumnFields = new[] { "Year", "Quarter" },
+    DateGroups = new[]
+    {
+        new ExcelPivotDateGroup("Booked", "Year", ExcelPivotDatePeriod.Year),
+        new ExcelPivotDateGroup("Booked", "Quarter", ExcelPivotDatePeriod.Quarter)
+    },
+    ReportFilters = new[] { new ExcelPivotReportFilter("Status", new object[] { "Approved" }) },
+    ValueFilters = new[] { new ExcelPivotValueFilter("Company", "Total Actual", 10) }
+};
+workbook.AddPivotTable("ControlPivot", new ExcelRange("Data", "A1:F500"),
+    report, layout, FormulaCalculationMode.UseCachedValueOnly);
+```
+
+Classic reports support nested row and column fields, value columns, compact, outline or tabular rows, optional subtotals and grand totals, report and axis item selections, descending label order, and top or bottom group-count filters. Date grouping supports calendar years, quarters and months with automatic source bounds. Values can show a percentage of the grand, row or column total, or a running total or previous-item difference along a single-field base axis.
+
+Refreshing a local shared cache updates all of its reports in one workbook change. If a report cannot be rebuilt or expanded safely, the cache and displayed results remain unchanged. You can also ask Excel to refresh on open with `SetPivotTableRefreshOnOpen`.
+
+Use `CopySheets` or `MoveSheets` with both the report sheet and its source worksheet when transferring a range-based report to another workbook. For example, transfer `Summary` and `Data` together if the report uses `Data!A1:F500`. Transferred reports retain their shared caches and use the destination names assigned to the source sheets. A source worksheet that is still needed by a report in the original workbook cannot be moved on its own.
+
+A calculated field uses the source-field sums for each displayed group, subtotal or grand total. For example, the following layout shows the difference between the Actual and Plan sums by company. Calculated fields support arithmetic and source-field names.
+
+```csharp
+var layout = new ExcelPivotTableLayout("Company", "Variance")
+{
+    ValueCaption = "Actual vs Plan",
+    CalculatedFields = new[] { new ExcelPivotCalculatedField("Variance", "=Actual-Plan") },
+    DateFilters = new[] { new ExcelPivotDateFilter("Booked",
+        new DateTime(2026, 1, 1), new DateTime(2026, 12, 31)) }
+};
+```
+
+A calculated item adds a member to a report axis. For example, use the following layout to calculate a sales ratio between two companies. With a year on the column axis, the total of the calculated item is the sum of the ratios for each year, as in Excel.
+
+```csharp
+var layout = new ExcelPivotTableLayout("Company", "Sales")
+{
+    ColumnField = "Year",
+    CalculatedItems = new[] {
+        new ExcelPivotCalculatedItem("Company", "West / East", "=Company[West]/Company[East]")
+    }
+};
+```
+
+Calculated items support arithmetic on stored text items in one field, with single-level axes and normal Sum values. Nested axes, manual selections on the calculated axis, calculated-field combinations, ranking filters, dependencies on other calculated items and refresh with a shared or control-bound cache require Excel.
+
+Use `GetPivotControls()` to list the slicer and timeline caches already in a workbook. For example, set the company slicer to East and West, or narrow a timeline to the first quarter. Both operations update the connected local reports and their shared cache together.
+
+```csharp
+workbook.SetPivotSlicerSelection("Slicer_Company", new object[] { "East", "West" },
+    FormulaCalculationMode.UseCachedValueOnly);
+workbook.SetPivotTimelineSelection("Timeline_Booked", new DateTime(2026, 1, 1),
+    new DateTime(2026, 3, 31), FormulaCalculationMode.UseCachedValueOnly);
+```
+
+A slicer field must already be on an editable report axis or in its report filters. Pass an empty selection to clear the slicer filter. Create or change the appearance of controls in Excel. Changing the layout or source of a bound report, removing it, or transferring it to another workbook requires Excel.
+
+Use `AddPivotChart` to create a chart linked to a local classic report. The chart can be placed on a different worksheet from the PivotTable. Open XML creates and refreshes classic column, bar, line, area, pie and doughnut PivotCharts. Pie and doughnut charts use the first visible series. Refreshing a report updates the chart data for the usual SVG, HTML and PDF exports.
+
+```csharp
+workbook.AddPivotChart("Summary", "ControlPivot", new ExcelRange("Dashboard", "B2:L18"),
+    "Actual and Plan", ExcelPivotChartType.Column, FormulaCalculationMode.UseCachedValueOnly);
+```
+
+Include the worksheet with the PivotChart, the report worksheet and the range source worksheet in the same Excel-compatible copy or move. Open XML rewrites the linked report name and chart ranges when the destination assigns new names. This operation rejects partial transfers and reports bound to slicers or timelines.
+
+HTML and PDF apply the standard `PivotStyleLight16` using the workbook theme and apply custom differential styles for common PivotTable roles. Additional built-in PivotTable style presets and interactive field buttons in the exported document require Excel.
+
+This path supports value fields on the column axis, automatic calendar grouping, and built-in field number formats during transfer. Fixed grouping bounds, arbitrary group members, additional value-filter types, external and data-model refresh, and named Excel table sources in a cross-workbook transfer remain Excel operations. [Working with PivotTables in the Open XML SDK](https://learn.microsoft.com/en-us/office/open-xml/spreadsheet/working-with-pivottables) · [Refreshing PivotTables in Excel](https://support.microsoft.com/en-us/excel/refresh-pivottable-data) · [Calculate values in a PivotTable](https://support.microsoft.com/en-us/office/calculate-values-in-a-pivottable-11f41417-da80-435c-a5c6-b0185e59da77)
 
 ## Functions that require other engines or data sources
 

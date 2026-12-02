@@ -119,7 +119,10 @@ Namespace ExcelOps
                         Using reader = XmlReader.Create(New StringReader(If(classicPart?.ChartSpace?.OuterXml, extendedPart?.ChartSpace?.OuterXml)), ChartXmlSettings())
                             chartSpace = XElement.Load(reader)
                         End Using
-                        If If(options?.UseCurrentWorksheetValues, False) Then IgnoreSavedChartReferences(chartSpace, classicPart IsNot Nothing)
+                        Dim pivotChart = classicPart IsNot Nothing AndAlso chartSpace.Element(OpenXmlChartModel.ChartNamespace + "pivotSource") IsNot Nothing
+                        If If(options?.UseCurrentWorksheetValues, False) AndAlso Not pivotChart Then
+                            IgnoreSavedChartReferences(chartSpace, classicPart IsNot Nothing)
+                        End If
                         If palette Is Nothing Then palette = GetThemePalette()
                         Dim referenceSheet = If(grid Is Nothing, Nothing, sheetName)
                         Dim svg As Byte()

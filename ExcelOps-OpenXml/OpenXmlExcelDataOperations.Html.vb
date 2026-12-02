@@ -207,6 +207,7 @@ Namespace ExcelOps
             Dim rowsByIndex = EnumerateWorksheetRows(data).ToDictionary(Function(item) item.Index, Function(item) item.Value)
             Dim stylesheet = CurrentStyles
             Dim palette = GetThemePalette()
+            Dim pivotStyles = PivotExportStyles(part, worksheetName, stylesheet)
             Dim conditionalRules = If(options.RenderConditionalFormatting, ReadConditionalDisplayRules(part.Worksheet, worksheetName),
                                       Array.Empty(Of ConditionalDisplayRule)())
             Dim conditionalCalculation As FormulaCalculation = Nothing
@@ -274,7 +275,8 @@ Namespace ExcelOps
                             content = ReadHtmlCellText(worksheetName, currentRow, columnIndex, cell, format)
                         End If
                         If Not styleCache.ContainsKey(index) Then styleCache.Add(index, HtmlCellStyle(stylesheet, index, palette))
-                        Dim cellCss = styleCache(index) & ConditionalHtmlStyle(displayed, palette)
+                        Dim cellCss = styleCache(index) & PivotHtmlCellStyle(pivotStyles, rowIndex, columnIndex, palette) &
+                            ConditionalHtmlStyle(displayed, palette)
                         If conditional?.BarColor IsNot Nothing Then cellCss &= ConditionalDataBarCss(conditional)
                         If conditional IsNot Nothing AndAlso Not conditional.ShowValue Then content = ""
                         AppendHtmlCell(output, tag, merge, cellCss, content, ConditionalIconMarkup(conditional))
@@ -390,6 +392,34 @@ Namespace ExcelOps
                 color = "#555555"
             End If
             Return "<span class=""excel-conditional-icon"" aria-hidden=""true"" style=""color:" & color & """>" & glyph & "</span> "
+        End Function
+
+        Private Shared Function PivotHtmlCellStyle(reports As ExportPivotStyle(), row As Integer, column As Integer, palette As String()) As String
+            If reports.Length = 0 Then Return ""
+            Dim style As ExcelCellFormatting = Nothing
+            For Each format In PivotCellStyles(reports, row, column)
+                If style Is Nothing Then style = New ExcelCellFormatting()
+                OverlayRuleStyle(style, format)
+            Next
+            If style Is Nothing Then Return ""
+            Dim css As New StringBuilder(ConditionalHtmlStyle(style, palette))
+            For Each edge In {(PropertyName:="left", Border:=style.LeftBorder), (PropertyName:="right", Border:=style.RightBorder),
+                             (PropertyName:="top", Border:=style.TopBorder), (PropertyName:="bottom", Border:=style.BottomBorder)}
+                If edge.Border Is Nothing Then Continue For
+                Dim line = edge.Border.Style
+                Dim width = If(line = ExcelBorderLineStyle.Thick, 3, If(line.ToString().StartsWith("Medium", StringComparison.Ordinal), 2, 1))
+                Dim pattern = "solid"
+                If line = ExcelBorderLineStyle.None Then pattern = "none"
+                If line = ExcelBorderLineStyle.Dotted Then pattern = "dotted"
+                If line.ToString().Contains("Dash") Then pattern = "dashed"
+                If line = ExcelBorderLineStyle.Double Then
+                    pattern = "double"
+                    width = 3
+                End If
+                css.Append(";border-").Append(edge.PropertyName).Append(":").Append(width.ToString(CultureInfo.InvariantCulture)).
+                    Append("px ").Append(pattern).Append(" ").Append(If(CssDesignColor(edge.Border.StyleColor, palette), "#000000"))
+            Next
+            Return css.ToString()
         End Function
 
         Private Shared Function ConditionalHtmlStyle(style As ExcelCellFormatting, palette As String()) As String

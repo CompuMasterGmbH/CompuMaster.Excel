@@ -8,7 +8,7 @@ Namespace ExcelOps
     Partial Public Class OpenXmlExcelDataOperations
 
         Private Sub ValidateMoveWorkbook()
-            ValidateWorkbookStructure(allowChartSheets:=True)
+            ValidateWorkbookStructure(allowChartSheets:=True, allowPivotCaches:=True)
             For Each sheet In WorkbookSheets()
                 Dim part = WorkbookPart.GetPartById(sheet.Id.Value)
                 If Not (TypeOf part Is WorksheetPart OrElse TypeOf part Is ChartsheetPart) Then
@@ -31,7 +31,7 @@ Namespace ExcelOps
                     If worksheet.TableDefinitionParts.Any() Then
                         Throw UnsupportedOperation("Updating move references in a workbook with tables")
                     End If
-                    ValidateWorksheetStructure(worksheet, Nothing, allowConditionalFormatting:=allowConditionalFormatting)
+                    ValidateWorksheetStructure(worksheet, Nothing, allowConditionalFormatting:=allowConditionalFormatting, allowPivotTables:=True)
                     Dim original = GetSheetData(worksheet)
                     Dim data = ExpandSharedFormulas(original, name, Nothing)
                     Dim changed = data IsNot original
@@ -165,6 +165,12 @@ Namespace ExcelOps
                 Dim sheet = oldOrder(index)
                 If assigned.ContainsKey(sheet.Name.Value) Then
                     positions(index) = -1
+                    Dim worksheet = TryCast(book.GetPartById(sheet.Id.Value), WorksheetPart)
+                    If worksheet IsNot Nothing Then
+                        For Each pivot In worksheet.PivotTableParts.ToArray()
+                            RemovePivotParts(book, worksheet, pivot)
+                        Next
+                    End If
                     book.DeletePart(sheet.Id.Value)
                     sheet.Remove()
                 Else
