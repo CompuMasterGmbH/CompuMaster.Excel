@@ -43,6 +43,37 @@ Public Class OpenXmlPdfExportTest
         End Using
     End Sub
 
+    ' Excel suppresses all print titles if a saved title component points to a deleted band.
+    <TestCase("First!$1:$1,First!#REF!")>
+    <TestCase("First!#REF!,First!$A:$A")>
+    <TestCase("First!#REF!,First!#REF!")>
+    <TestCase("#REF!")>
+    Public Sub ExportPdf_IgnoresPrintTitlesWithDeletedComponents(printTitles As String)
+        Using source = PdfBook()
+            Using document = SpreadsheetDocument.Open(source, True)
+                Dim book = document.WorkbookPart
+                Dim names = book.Workbook.DefinedNames.Elements(Of DefinedName)()
+                names.Single(Function(item) item.Name.Value = "_xlnm.Print_Titles").Text = printTitles
+                names.Single(Function(item) item.Name.Value = "_xlnm.Print_Area").Text = "First!$B$2:$C$4"
+                Dim first = book.Workbook.Sheets.Elements(Of Sheet)().First()
+                Dim sheet = DirectCast(book.GetPartById(first.Id.Value), WorksheetPart)
+                Dim rows = sheet.Worksheet.GetFirstChild(Of SheetData)().Elements(Of Row)().ToArray()
+                rows(0).Append(PdfText("B1", "RowTitle"))
+                rows(1).Append(PdfText("B2", "PageOne"))
+                rows(3).Append(PdfText("B4", "PageTwo"))
+            End Using
+            source.Position = 0
+            Using workbook = OpenPdfBook(source), output As New MemoryStream()
+                workbook.ExportSheetToPdfStream("First", output)
+                Using pdf = PdfDocument.Open(output.ToArray())
+                    Assert.That(pdf.NumberOfPages, [Is].EqualTo(2))
+                    Assert.That(PageText(pdf, 1), Does.Contain("PageOne").And.Not.Contain("RowTitle").And.Not.Contain("FirstMarker"))
+                    Assert.That(PageText(pdf, 2), Does.Contain("PageTwo").And.Not.Contain("RowTitle").And.Not.Contain("BreakMarker"))
+                End Using
+            End Using
+        End Using
+    End Sub
+
     <Test>
     Public Sub ExportPdf_RequiresMissingFormulaValuesUnlessPolicyAllowsAnAlternative()
         Using source = PdfBook(includeMissingFormula:=True), workbook = OpenPdfBook(source), output As New MemoryStream()

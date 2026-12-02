@@ -149,7 +149,8 @@ Namespace ExcelOps
         Private Shared Iterator Function SplitPrintReferences(value As String, sheetName As String) As IEnumerable(Of String)
             For Each match As Match In Regex.Matches(value, "(?:'(?:[^']|'')*'|[^',])+")
                 Dim reference = match.Value.Trim()
-                Dim separator = reference.LastIndexOf("!"c)
+                Dim separator = If(reference.EndsWith("#REF!", StringComparison.OrdinalIgnoreCase),
+                                   reference.LastIndexOf("!"c, reference.Length - 2), reference.LastIndexOf("!"c))
                 If separator >= 0 Then
                     Dim name = reference.Substring(0, separator).Trim("'"c).Replace("''", "'")
                     If Not String.Equals(name, sheetName, StringComparison.OrdinalIgnoreCase) Then
@@ -165,7 +166,10 @@ Namespace ExcelOps
             Dim rows As OpenXmlPrintPagination.Band? = Nothing
             Dim columns As OpenXmlPrintPagination.Band? = Nothing
             If String.IsNullOrWhiteSpace(value) Then Return (rows, columns)
-            For Each reference In SplitPrintReferences(value, sheetName)
+            Dim references = SplitPrintReferences(value, sheetName).ToArray()
+            ' Excel disables the entire print-title definition when a deleted band leaves a #REF! component.
+            If references.Any(Function(reference) String.Equals(reference, "#REF!", StringComparison.OrdinalIgnoreCase)) Then Return (rows, columns)
+            For Each reference In references
                 Dim rowsMatch = Regex.Match(reference, "^\$?([1-9][0-9]*):\$?([1-9][0-9]*)$")
                 Dim columnsMatch = Regex.Match(reference, "^\$?([A-Z]{1,3}):\$?([A-Z]{1,3})$", RegexOptions.IgnoreCase Or RegexOptions.CultureInvariant)
                 If rowsMatch.Success AndAlso Not rows.HasValue Then

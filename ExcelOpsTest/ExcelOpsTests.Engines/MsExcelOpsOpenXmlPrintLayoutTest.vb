@@ -104,6 +104,65 @@ Namespace ExcelOpsTests.Engines
             End Try
         End Sub
 
+        <Test>
+        Public Sub OpenXmlPrintLayout_DisablesAllTitlesAfterExcelDeletesOneBand()
+            Dim directoryPath = CreateChartTestDirectory()
+            Dim source = Path.Combine(directoryPath, "deleted-print-title.xlsx")
+            Dim baseline = Path.Combine(directoryPath, "excel-baseline.pdf")
+            Dim reference = Path.Combine(directoryPath, "excel-reference.pdf")
+            Dim actual = Path.Combine(directoryPath, "openxml-result.pdf")
+            Dim workbook As MsExcelDataOperations = Nothing
+            Try
+                workbook = CreateChartWorkbook()
+                Dim sheet = DirectCast(workbook.Workbook.Worksheets.Item(ChartDataSheet), NativeExcel.Worksheet)
+                Dim settings = sheet.PageSetup
+                settings.PaperSize = NativeExcel.XlPaperSize.xlPaperA4
+                settings.Zoom = 100
+                settings.PrintTitleRows = "$1:$1"
+                settings.PrintTitleColumns = "$A:$A"
+                settings.PrintArea = "$B$2:$E$8"
+                sheet.Range("A:E").ColumnWidth = 18
+                sheet.Range("A1").Value2 = "DeletedTitle"
+                sheet.Range("A2").Value2 = "ColumnTitle"
+                sheet.Range("B2").Value2 = "FirstMarker"
+                sheet.Range("D2").Value2 = "SecondMarker"
+                sheet.VPageBreaks.Add(sheet.Range("D2"))
+                workbook.ExportSheetToPdf(ChartDataSheet, baseline)
+                Using pdf = UglyToad.PdfPig.PdfDocument.Open(baseline)
+                    Assert.That(pdf.NumberOfPages, [Is].EqualTo(2))
+                    Assert.That(pdf.GetPage(1).Text, Does.Contain("ColumnTitle"))
+                    Assert.That(pdf.GetPage(2).Text, Does.Contain("ColumnTitle"))
+                End Using
+                sheet.Range("A1").EntireRow.Delete()
+
+                workbook.SaveAs(source, ExcelDataOperationsBase.SaveOptionsForDisabledCalculationEngines.NoReset)
+                workbook.ExportSheetToPdf(ChartDataSheet, reference)
+                workbook.Close()
+                Using document = DocumentFormat.OpenXml.Packaging.SpreadsheetDocument.Open(source, False)
+                    Dim names = document.WorkbookPart.Workbook.DefinedNames.Elements(Of DocumentFormat.OpenXml.Spreadsheet.DefinedName)()
+                    Assert.That(names.Single(Function(name) name.Name.Value = "_xlnm.Print_Titles").Text,
+                                Does.Contain("#REF!").And.Contain("$A:$A"))
+                End Using
+                AssertDeletedTitlePdf(reference)
+                Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly)
+                Using editor As New OpenXmlExcelDataOperations(source, ExcelDataOperationsBase.OpenMode.OpenExistingFile, options)
+                    editor.ExportSheetToPdf(ChartDataSheet, actual)
+                End Using
+                AssertDeletedTitlePdf(actual)
+            Finally
+                If workbook IsNot Nothing AndAlso Not workbook.IsClosed Then workbook.Close()
+                Directory.Delete(directoryPath, True)
+            End Try
+        End Sub
+
+        Private Shared Sub AssertDeletedTitlePdf(path As String)
+            Using pdf = UglyToad.PdfPig.PdfDocument.Open(path)
+                Assert.That(pdf.NumberOfPages, [Is].EqualTo(2), path)
+                Assert.That(pdf.GetPage(1).Text, Does.Contain("FirstMarker").And.Not.Contain("ColumnTitle").And.Not.Contain("DeletedTitle"), path)
+                Assert.That(pdf.GetPage(2).Text, Does.Contain("SecondMarker").And.Not.Contain("ColumnTitle").And.Not.Contain("DeletedTitle"), path)
+            End Using
+        End Sub
+
     End Class
 
 End Namespace
