@@ -135,7 +135,7 @@ Namespace ExcelOps
         End Function
 
         Private Function BuildFilterRowPredicate(range As ExcelRange, filter As AutoFilter, Optional refreshThresholds As Boolean = False,
-                                                 Optional referenceDate As DateTime? = Nothing) As Func(Of Integer, Boolean)
+                                                 Optional referenceDate As DateTime? = Nothing, Optional candidateStyles As Stylesheet = Nothing) As Func(Of Integer, Boolean)
             Dim today = If(referenceDate, DateTime.Today).Date
             Dim tests As New List(Of Func(Of Integer, Boolean))
             For Each column In If(filter?.Elements(Of FilterColumn)(), Enumerable.Empty(Of FilterColumn)())
@@ -148,6 +148,8 @@ Namespace ExcelOps
                     tests.Add(BuildTopFilterTest(range, column, refreshThresholds))
                 ElseIf column.GetFirstChild(Of DynamicFilter)() IsNot Nothing Then
                     tests.Add(BuildDynamicFilterTest(range, column, refreshThresholds, today))
+                ElseIf IsVisualFilterColumn(column) Then
+                    tests.Add(BuildVisualFilterTest(range, column, If(candidateStyles, CurrentStyles)))
                 ElseIf custom Is Nothing Then
                     Dim standalone As New AutoFilter(column.CloneNode(True))
                     Dim values = PrepareFilterLookups(ReadValueFilterCriteria(standalone))

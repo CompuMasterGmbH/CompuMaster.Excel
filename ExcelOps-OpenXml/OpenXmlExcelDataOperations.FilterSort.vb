@@ -69,9 +69,9 @@ Namespace ExcelOps
         End Sub
 
         Private Sub InstallWorksheetFilter(part As WorksheetPart, range As ExcelRange, previous As AutoFilter, replacement As AutoFilter,
-                                           Optional referenceDate As DateTime? = Nothing)
+                                           Optional referenceDate As DateTime? = Nothing, Optional candidateStyles As Stylesheet = Nothing)
             EnsureNoOtherFiltersInRange(part, range, Nothing)
-            Dim changes = PrepareValueFilterVisibility(range, previous, replacement, referenceDate)
+            Dim changes = PrepareValueFilterVisibility(range, previous, replacement, referenceDate, candidateStyles)
             If previous Is Nothing Then
                 part.Worksheet.AddChild(replacement)
             Else
@@ -80,6 +80,7 @@ Namespace ExcelOps
             If part.Worksheet.SheetProperties Is Nothing Then part.Worksheet.AddChild(New SheetProperties())
             part.Worksheet.SheetProperties.FilterMode = replacement.Elements(Of FilterColumn)().Any(Function(column) column.HasChildren)
             ApplyValueFilterVisibility(GetSheetData(part), changes)
+            If candidateStyles IsNot Nothing Then _editedStyles = candidateStyles
             _changedSheets.Add(part)
             ResetCalculationDependencies()
             RecalculationRequired = True
@@ -87,9 +88,9 @@ Namespace ExcelOps
 
         Private Sub InstallTableFilter(part As WorksheetPart, tablePart As TableDefinitionPart, table As Table,
                                        range As ExcelRange, previous As AutoFilter, replacement As AutoFilter,
-                                       Optional referenceDate As DateTime? = Nothing)
+                                       Optional referenceDate As DateTime? = Nothing, Optional candidateStyles As Stylesheet = Nothing)
             EnsureNoOtherFiltersInRange(part, range, tablePart)
-            Dim changes = PrepareValueFilterVisibility(range, previous, replacement, referenceDate)
+            Dim changes = PrepareValueFilterVisibility(range, previous, replacement, referenceDate, candidateStyles)
             If previous Is Nothing Then
                 table.AddChild(replacement)
             Else
@@ -97,6 +98,7 @@ Namespace ExcelOps
             End If
             _changedTables(tablePart) = table
             ApplyValueFilterVisibility(GetSheetData(part), changes)
+            If candidateStyles IsNot Nothing Then _editedStyles = candidateStyles
             _changedSheets.Add(part)
             ResetCalculationDependencies()
             RecalculationRequired = True
@@ -223,11 +225,12 @@ Namespace ExcelOps
         End Function
 
         Private Function PrepareValueFilterVisibility(range As ExcelRange, previous As AutoFilter,
-                                                       replacement As AutoFilter, referenceDate As DateTime?) As List(Of (Index As Integer, Hidden As Boolean))
+                                                       replacement As AutoFilter, referenceDate As DateTime?,
+                                                       candidateStyles As Stylesheet) As List(Of (Index As Integer, Hidden As Boolean))
             Dim result As New List(Of (Index As Integer, Hidden As Boolean))
             Dim data = GetSheetData(GetWorksheetPart(range.SheetName))
             Dim oldFilters = BuildFilterRowPredicate(range, previous)
-            Dim newFilters = BuildFilterRowPredicate(range, replacement, refreshThresholds:=True, referenceDate:=referenceDate)
+            Dim newFilters = BuildFilterRowPredicate(range, replacement, refreshThresholds:=True, referenceDate:=referenceDate, candidateStyles:=candidateStyles)
             Dim outline = OutlineHiddenRows(GetWorksheetPart(range.SheetName), range.AddressStart.RowIndex + 1, range.AddressEnd.RowIndex)
             For rowIndex = range.AddressStart.RowIndex + 1 To range.AddressEnd.RowIndex
                 Dim row = FindRow(data, rowIndex, False)
