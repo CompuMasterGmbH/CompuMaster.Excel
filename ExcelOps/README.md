@@ -114,9 +114,14 @@ Legacy `ExportSheetToHtmlAsync` and `ExportWorkbookToHtmlAsync` methods remain a
 obsolete, editor-hidden wrappers. The former retains table-only output; choose
 `TableOnly` explicitly when migrating it to `ExportSheetToHtmlFileAsync`.
 
-These shared API improvements do not implement HTML rendering for Microsoft
-Excel, FreeSpireXls, or SpireXls; those engine exporters remain unsupported.
+EPPlus and Open XML support the shared worksheet and workbook HTML export API.
+Microsoft Excel Interop, FreeSpire.XLS, and Spire.XLS report `NotSupportedException`
+with the engine name before changing the output. Await the task-based file
+methods to observe the same exception. On Windows, Spire's engine-specific
+`SaveToHtml` and `SaveWorksheetToHtml` methods remain available.
 
+
+The [shared HTML media guide](../ExcelOps-OpenXml/html-export-media.md) compares the engine defaults, supported output modes, and separate asset handling.
 
 ### Missing formula results in HTML
 

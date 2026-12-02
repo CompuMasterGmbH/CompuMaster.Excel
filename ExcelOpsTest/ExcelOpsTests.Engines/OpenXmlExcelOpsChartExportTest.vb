@@ -810,6 +810,8 @@ Partial Public Class OpenXmlExcelOpsTest
             Assert.That(html, Does.Contain("<table"))
             options.ChartOutputMode = HtmlChartOutputMode.Omit
             options.ChartRendering = Nothing
+            Assert.That(Regex.Matches(workbook.ExportWorkbookToHtml(options).ToString(), "data:image/svg\+xml;base64,").Count, [Is].EqualTo(1))
+            options.ExportChartSheets = False
             Assert.That(workbook.ExportWorkbookToHtml(options).ToString(), Does.Not.Contain("<img"))
         End Using
     End Sub
@@ -870,7 +872,9 @@ Partial Public Class OpenXmlExcelOpsTest
     <Test>
     Public Async Function OpenXmlChartExport_HtmlFilesUseRelativeLinks() As Task
         Using workbook = ChartExportWorkbook("pie")
-            Dim options As New HtmlWorkbookExportOptions With {.ChartOutputMode = HtmlChartOutputMode.Files, .ExportChartSheets = True}
+            Dim options As New HtmlWorkbookExportOptions With {
+                .ChartOutputMode = HtmlChartOutputMode.Files, .ChartSheetOutputMode = HtmlChartOutputMode.Files, .ExportChartSheets = True
+            }
             Assert.Throws(Of ArgumentException)(Sub() workbook.ExportWorkbookToHtml(options))
             Dim target = Path.Combine(_directory, "charts report.html")
             File.WriteAllText(target, "old contents")

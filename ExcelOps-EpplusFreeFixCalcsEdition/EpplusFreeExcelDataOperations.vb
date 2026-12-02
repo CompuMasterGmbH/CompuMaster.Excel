@@ -508,12 +508,12 @@ Namespace ExcelOps
         ''' Rendert ein einzelnes Worksheet als vollständiges HTML-Dokument (UTF-8).
         ''' Kompatibel zu EPPlus 4.5.x (kein Lizenz-Setup nötig).
         ''' </summary>
-        Private Overloads Sub ExportSheetToHtmlInternal(ws As ExcelWorksheet, sb As StringBuilder, options As HtmlSheetExportOptions)
+        Private Overloads Sub RenderWorksheetHtml(ws As ExcelWorksheet, output As HtmlExportWriter, options As HtmlSheetExportOptions)
 
             ValidateHtmlExportRange(options)
             Dim headerRowIndexes = options.EffectiveTableHeaderRowIndexes()
             If ws Is Nothing OrElse ws.Dimension Is Nothing Then
-                sb.AppendLine(options.EffectiveHtmlForEmptySheet())
+                output.AppendLine(options.EffectiveHtmlForEmptySheet())
                 Return
             End If
 
@@ -535,9 +535,11 @@ Namespace ExcelOps
             firstCol = Math.Max(firstCol, options.FirstColumnIndex + 1)
             lastCol = Math.Min(lastCol, options.LastColumnIndex.GetValueOrDefault(lastCol - 1) + 1)
             If firstRow > lastRow OrElse firstCol > lastCol Then
-                sb.AppendLine(options.EffectiveHtmlForEmptySheet())
+                output.AppendLine(options.EffectiveHtmlForEmptySheet())
                 Return
             End If
+
+            output.ReserveWorksheet(lastRow - firstRow + 1, lastCol - firstCol + 1)
 
             ' --- Cache für Farbauflösungen (pro Methodenaufruf) ---
             Dim colorCache As New Dictionary(Of String, String)(StringComparer.Ordinal)
@@ -563,11 +565,10 @@ Namespace ExcelOps
                 Next
             Next
 
-            Dim tableCssClass = System.Net.WebUtility.HtmlEncode(options.TableCssClassName)
-            sb.Append("<table class=""" & tableCssClass & """>")
+            output.Append("<table class=""").AppendEncoded(options.TableCssClassName).Append(""">")
 
             For RowIndex = firstRow To lastRow
-                sb.Append("<tr>")
+                output.Append("<tr>")
                 Dim tag As String = If(headerRowIndexes IsNot Nothing AndAlso headerRowIndexes.Contains(RowIndex - 1), "th", "td")
                 For ColumnIndex = firstCol To lastCol
                     Dim CellAddressKey = ExportSheetToHtmlInternal_CellAddressKey(RowIndex, ColumnIndex)
@@ -628,21 +629,20 @@ Namespace ExcelOps
                     ' Inhalt (Text = bereits nach NumberFormat formatiert)
                     Dim content As String = ResolveHtmlCellText(ws.Name, RowIndex - 1, ColumnIndex - 1, options, Function() cell.Text)
                     If String.IsNullOrEmpty(content) Then content = " "
-                    content = System.Net.WebUtility.HtmlEncode(content)
 
                     ' Zelle schreiben
-                    sb.Append("<" & tag)
-                    If rowspan > 1 Then sb.Append(" rowspan=""" & rowspan & """")
-                    If colspan > 1 Then sb.Append(" colspan=""" & colspan & """")
-                    sb.Append(styleAttr)
-                    sb.Append(">"c)
-                    sb.Append(content)
-                    sb.Append("</" & tag & ">")
+                    output.Append("<" & tag)
+                    If rowspan > 1 Then output.Append(" rowspan=""" & rowspan & """")
+                    If colspan > 1 Then output.Append(" colspan=""" & colspan & """")
+                    output.Append(styleAttr)
+                    output.Append(">"c)
+                    output.AppendEncoded(content)
+                    output.Append("</" & tag & ">")
                 Next
-                sb.AppendLine("</tr>")
+                output.AppendLine("</tr>")
             Next
 
-            sb.AppendLine("</table>")
+            output.AppendLine("</table>")
         End Sub
 
         ' ---------- Helpers ----------

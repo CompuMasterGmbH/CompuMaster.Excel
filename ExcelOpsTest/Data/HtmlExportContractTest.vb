@@ -38,7 +38,7 @@ Namespace Data
             If _workbook IsNot Nothing Then _workbook.Close()
         End Sub
 
-        Private Sub ResetWorkbook(Optional empty As Boolean = False, Optional merge As String = Nothing, Optional mergedOnly As Boolean = False)
+        Private Sub ResetWorkbook(Optional empty As Boolean = False, Optional merge As String = Nothing, Optional mergedOnly As Boolean = False, Optional secondSheet As Boolean = False, Optional includeChart As Boolean = False)
             If _workbook IsNot Nothing Then _workbook.Close()
             Dim bytes As Byte()
             Using package As New ExcelPackage()
@@ -52,6 +52,19 @@ Namespace Data
                 End If
                 If mergedOnly Then sheet.Cells(1, 1).Value = "Merged master"
                 If merge IsNot Nothing Then sheet.Cells(merge).Merge = True
+                If secondSheet Then
+                    Dim other = package.Workbook.Worksheets.Add("Second")
+                    other.Cells(1, 1).Value = "Start"
+                    other.Cells(4, 4).Value = "End"
+                End If
+                If includeChart Then
+                    sheet.Cells("A2").Value = 2
+                    sheet.Cells("A3").Value = 3
+                    Dim chart = sheet.Drawings.AddChart("Monthly totals", CompuMaster.Epplus4.Drawing.Chart.eChartType.ColumnClustered)
+                    chart.Series.Add(sheet.Cells("A2:A3"), sheet.Cells("B2:B3"))
+                    chart.SetPosition(2, 0, 1, 0)
+                    chart.SetSize(100, 50)
+                End If
                 bytes = package.GetAsByteArray()
             End Using
             Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly)
@@ -76,6 +89,87 @@ Namespace Data
         Private Shared Function Rows(html As String) As XElement()
             Return XElement.Parse(html.Trim()).Elements("tr").ToArray()
         End Function
+
+        <Test>
+        Public Sub ExplicitMediaModesSucceedOnAWorksheetWithoutDrawings()
+            Dim options As New HtmlSheetExportOptions With {
+                .PictureOutputMode = HtmlPictureOutputMode.Files, .ChartOutputMode = HtmlChartOutputMode.Files,
+                .AssetSink = Sub(batch) Assert.Fail("A worksheet with no drawings must not publish assets.")
+            }
+            Assert.That(ExportTable(options), [Is].EqualTo(ExportTable(New HtmlSheetExportOptions())))
+            options.AssetSink = Nothing
+            Assert.That(ExportTable(options), Does.Contain("R4C4"))
+        End Sub
+
+        <Test>
+        Public Sub ExplicitChartModeRespectsTheWorksheetRangeAndEngineCapability()
+            ResetWorkbook(includeChart:=True)
+            Dim options As New HtmlSheetExportOptions With {.ChartOutputMode = HtmlChartOutputMode.Embed}
+            If _engine = "openxml" Then
+                Assert.That(ExportTable(options), Does.Contain("data:image/svg+xml;base64,"))
+            Else
+                Dim failure = Assert.Throws(Of NotSupportedException)(Sub() ExportTable(options))
+                Assert.That(failure.Message, Does.Contain(_workbook.EngineName).And.Contain("Monthly totals").And.Contain(SheetName))
+            End If
+
+            options.LastRowIndex = 0
+            Assert.That(ExportTable(options), Does.Not.Contain("<img"))
+            options.LastRowIndex = Nothing
+            options.ChartOutputMode = HtmlChartOutputMode.Omit
+            Assert.That(ExportTable(options), [Is].EqualTo(ExportTable(New HtmlSheetExportOptions())))
+        End Sub
+
+        <Test>
+        Public Sub WorksheetBudgetCountsTheEntireMergedRectangle()
+            ResetWorkbook(merge:="A1:T20", mergedOnly:=True)
+            Dim options As New HtmlSheetExportOptions With {.ResourceLimits = New HtmlExportResourceLimits(maxWorksheetCells:=399)}
+            Dim failure = Assert.Throws(Of HtmlExportLimitExceededException)(Sub() ExportTable(options))
+            Assert.That(failure.LimitName, [Is].EqualTo(NameOf(HtmlExportResourceLimits.MaxWorksheetCells)))
+            Assert.That(failure.Requested, [Is].EqualTo(400))
+
+            options.ResourceLimits = New HtmlExportResourceLimits(maxWorksheetCells:=400)
+            Assert.That(ExportTable(options), Does.Contain("rowspan=""20""").And.Contain("colspan=""20"""))
+        End Sub
+
+        <Test>
+        Public Sub WorkbookBudgetAddsGridsAcrossSheetsAndLeavesTheOutputFileUntouched()
+            ResetWorkbook(secondSheet:=True)
+            Dim options As New HtmlWorkbookExportOptions With {
+                .ResourceLimits = New HtmlExportResourceLimits(maxWorksheetCells:=16, maxWorkbookCells:=31)
+            }
+            Dim path = OutputFile()
+            Try
+                File.WriteAllText(path, "existing file")
+                Dim failure = Assert.Throws(Of HtmlExportLimitExceededException)(Sub() _workbook.ExportWorkbookToHtml(path, options))
+                Assert.That(failure.LimitName, [Is].EqualTo(NameOf(HtmlExportResourceLimits.MaxWorkbookCells)))
+                Assert.That(failure.Requested, [Is].EqualTo(32))
+                Assert.That(File.ReadAllText(path), [Is].EqualTo("existing file"))
+
+                options.ResourceLimits = New HtmlExportResourceLimits(maxWorksheetCells:=16, maxWorkbookCells:=32)
+                Dim html = _workbook.ExportWorkbookToHtml(options).ToString()
+                Assert.That(html, Does.Contain("R4C4").And.Contain("End"))
+            Finally
+                File.Delete(path)
+            End Try
+        End Sub
+
+        <Test>
+        Public Sub CharacterBudgetIncludesEscapedTextAndDocumentMarkup()
+            Dim options As New HtmlSheetExportOptions With {.TableCssClassName = "A&B"}
+            Dim expected = _workbook.ExportSheetToHtml(SheetName, options).ToString()
+            Assert.That(expected, Does.Contain("A&amp;B"))
+
+            options.ResourceLimits = New HtmlExportResourceLimits(maxOutputCharacters:=expected.Length - 1)
+            Dim builder As New StringBuilder("prefix")
+            Dim failure = Assert.Throws(Of HtmlExportLimitExceededException)(
+                Sub() _workbook.ExportSheetToHtml(SheetName, SheetName.ToLowerInvariant(), True, builder, options, HtmlDocumentExportParts.FullHtmlDocument))
+            Assert.That(failure.LimitName, [Is].EqualTo(NameOf(HtmlExportResourceLimits.MaxOutputCharacters)))
+            Assert.That(builder.ToString(), [Is].EqualTo("prefix"))
+
+            options.ResourceLimits = New HtmlExportResourceLimits(maxOutputCharacters:=expected.Length)
+            _workbook.ExportSheetToHtml(SheetName, SheetName.ToLowerInvariant(), True, builder, options, HtmlDocumentExportParts.FullHtmlDocument)
+            Assert.That(builder.ToString(), [Is].EqualTo("prefix" & expected))
+        End Sub
 
         ''' <summary>
         ''' All three output modes must be identical across builder, sync file and awaitable file exports.
@@ -409,6 +503,44 @@ Namespace Data
             End Try
         End Function
 #End If
+
+    End Class
+
+    <TestFixture>
+    Public Class HtmlLegacyRendererContractTest
+
+        Private NotInheritable Class CustomRenderer
+            Inherits EpplusFreeExcelDataOperations
+
+            Public Sub New(bytes As Byte())
+                MyBase.New(bytes, New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly))
+            End Sub
+
+            Protected Overrides Sub ExportSheetToHtmlInternal(worksheetName As String, sb As StringBuilder, options As HtmlSheetExportOptions)
+                sb.Append("<p>Custom renderer</p>")
+            End Sub
+        End Class
+
+        <Test>
+        Public Sub LegacyOverrideRemainsInUseForDerivedBuiltInRenderers()
+            Dim bytes As Byte()
+            Using package As New ExcelPackage()
+                package.Workbook.Worksheets.Add("Grid").Cells(1, 1).Value = "Built-in value"
+                bytes = package.GetAsByteArray()
+            End Using
+
+            Dim workbook As New CustomRenderer(bytes)
+            Try
+                Dim options As New HtmlWorkbookExportOptions()
+                Assert.That(workbook.ExportWorkbookToHtml(options).ToString(), Does.Contain("<p>Custom renderer</p>"))
+                Assert.That(workbook.ExportSheetToHtml("Grid", options, HtmlDocumentExportParts.TableOnly).ToString(),
+                            [Is].EqualTo("<p>Custom renderer</p>"))
+                options.ResourceLimits = HtmlExportResourceLimits.Default
+                Assert.Throws(Of NotSupportedException)(Sub() workbook.ExportWorkbookToHtml(options))
+            Finally
+                workbook.Close()
+            End Try
+        End Sub
 
     End Class
 

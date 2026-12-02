@@ -2,6 +2,7 @@
 Option Strict On
 
 Imports System.IO
+Imports System.Reflection
 Imports System.Text
 Imports System.Threading.Tasks
 Imports CompuMaster.Excel.ExcelOps.ExcelDataOperationsOptions
@@ -2557,22 +2558,11 @@ Namespace ExcelOps
         ''' <param name="options">Non-null options controlling sheet selection, document markup, and navigation.</param>
         ''' <remarks>Writes UTF-8 with a byte order mark and replaces an existing file. Rendering support depends on the engine; EPPlus exports cell tables, not images or charts.</remarks>
         ''' <exception cref="InvalidOperationException">No sheets remain after applying the export filters.</exception>
-        ''' <exception cref="NotImplementedException">The engine does not implement HTML export.</exception>
+        ''' <exception cref="NotSupportedException">The engine does not support ExcelOps HTML export.</exception>
         Public Sub ExportWorkbookToHtml(fileName As String, options As HtmlWorkbookExportOptions)
-            Dim chartFiles = HtmlChartFiles.ForOptions(options)
-            Dim Html = ExportWorkbookToHtml(options, chartFiles)
-            If chartFiles IsNot Nothing Then
-                chartFiles.WriteAsync(fileName, Html, useAsync:=False).GetAwaiter().GetResult()
-                Return
-            End If
-#If NETFRAMEWORK Then
-            System.IO.File.WriteAllText(fileName, Html.ToString, System.Text.Encoding.UTF8)
-#Else
-            Using w As New StreamWriter(fileName, append:=False, encoding:=New UTF8Encoding(encoderShouldEmitUTF8Identifier:=True))
-                w.Write(Html)              ' synchron
-            End Using
-
-#End If
+            Dim media As New HtmlExportMedia(options, isFileExport:=True)
+            Dim html = BuildHtmlWorkbook(options, media)
+            media.WriteFileAsync(fileName, html, useAsync:=False).GetAwaiter().GetResult()
         End Sub
 
 #If Not NETFRAMEWORK Then
@@ -2605,21 +2595,11 @@ Namespace ExcelOps
         ''' </remarks>
         ''' <exception cref="ArgumentNullException"><paramref name="options"/> is null.</exception>
         ''' <exception cref="InvalidOperationException">No sheets remain after applying the export filters.</exception>
-        ''' <exception cref="NotImplementedException">The engine does not implement HTML export.</exception>
+        ''' <exception cref="NotSupportedException">The engine does not support ExcelOps HTML export.</exception>
         Public Async Function ExportWorkbookToHtmlFileAsync(fileName As String, options As HtmlWorkbookExportOptions) As Task
-            Dim chartFiles = HtmlChartFiles.ForOptions(options)
-            Dim html = ExportWorkbookToHtml(options, chartFiles)
-            If chartFiles Is Nothing Then
-                Await WriteHtmlFileAsync(fileName, html).ConfigureAwait(False)
-            Else
-                Await chartFiles.WriteAsync(fileName, html, useAsync:=True).ConfigureAwait(False)
-            End If
-        End Function
-
-        Private Shared Async Function WriteHtmlFileAsync(fileName As String, html As StringBuilder) As Task
-            Using writer As New StreamWriter(fileName, append:=False, encoding:=New UTF8Encoding(encoderShouldEmitUTF8Identifier:=True))
-                Await writer.WriteAsync(html.ToString()).ConfigureAwait(False)
-            End Using
+            Dim media As New HtmlExportMedia(options, isFileExport:=True)
+            Dim html = BuildHtmlWorkbook(options, media)
+            Await media.WriteFileAsync(fileName, html, useAsync:=True).ConfigureAwait(False)
         End Function
 
         ''' <summary>
@@ -2632,33 +2612,39 @@ Namespace ExcelOps
         ''' Rendering support depends on the engine; EPPlus exports cell tables, not images or charts.
         ''' </remarks>
         ''' <exception cref="InvalidOperationException">No sheets remain after applying the export filters.</exception>
-        ''' <exception cref="NotImplementedException">The engine does not implement HTML export.</exception>
+        ''' <exception cref="NotSupportedException">The engine does not support ExcelOps HTML export.</exception>
         Public Function ExportWorkbookToHtml(options As HtmlWorkbookExportOptions) As System.Text.StringBuilder
-            Return ExportWorkbookToHtml(options, Nothing)
+            Dim media As New HtmlExportMedia(options, isFileExport:=False)
+            Dim html = BuildHtmlWorkbook(options, media)
+            media.PublishAssets()
+            Return html
         End Function
 
-        Private Function ExportWorkbookToHtml(options As HtmlWorkbookExportOptions, chartFiles As HtmlChartFiles) As StringBuilder
+        Private Function BuildHtmlWorkbook(options As HtmlWorkbookExportOptions, media As HtmlExportMedia) As StringBuilder
             If options Is Nothing Then Throw New ArgumentNullException(NameOf(options))
-            ValidateHtmlChartOptions(options, chartFiles)
-            Dim Result As New System.Text.StringBuilder(128 * 1024)
+            EnsureHtmlExportSupported()
+            ValidateHtmlGraphicOptions(options)
+            Dim Result As New StringBuilder(128 * 1024)
+            Dim output = CreateHtmlExportWriter(Result, options)
+            output.Media = media
             Dim exportSheetNames As List(Of String)
             Dim activeSheetName As String = Nothing
-            Dim capturedContents As Action(Of StringBuilder)() = Nothing
+            Dim capturedContents As Action(Of HtmlExportWriter)() = Nothing
             If SerializeWorkbookOperations Then
                 Using LockWorkbookOperation()
                     exportSheetNames = GetHtmlExportSheetNames(options)
                     activeSheetName = GetHtmlActiveSheet(exportSheetNames)
                     ValidateFormulaCalculationMode(options.FormulaCalculationMode)
-                    capturedContents = exportSheetNames.Select(Function(name) CaptureHtmlSheetContent(name, options, chartFiles)).ToArray()
+                    capturedContents = exportSheetNames.Select(Function(name) CaptureHtmlSheetContent(name, options, output)).ToArray()
                 End Using
-                Result.AppendLine(options.EffectiveHtmlDocumentHeaderAndBody)
+                output.AppendLine(options.EffectiveHtmlDocumentHeaderAndBody)
             Else
-                Result.AppendLine(options.EffectiveHtmlDocumentHeaderAndBody)
+                output.AppendLine(options.EffectiveHtmlDocumentHeaderAndBody)
                 exportSheetNames = GetHtmlExportSheetNames(options)
             End If
 
             If options.SheetNavigationPosition = HtmlWorkbookExportOptions.SheetNavigationPositions.Top Then
-                options.GenerateWorkbookSubNavigation(Result, If(capturedContents Is Nothing, exportSheetNames, exportSheetNames.ToList()), options)
+                output.AppendMarkup(Sub(builder) options.GenerateWorkbookSubNavigation(builder, If(capturedContents Is Nothing, exportSheetNames, exportSheetNames.ToList()), options))
             End If
 
             Dim ExportAnchorNames = HtmlWorkbookExportOptions.CreateUniqueAnchorNames(ExportSheetNames)
@@ -2667,15 +2653,15 @@ Namespace ExcelOps
                 Dim MySheetName As String = ExportSheetNames(SheetCounter)
                 Dim MyAnchorName As String = ExportAnchorNames(SheetCounter)
                 Dim IsSelected As Boolean = (MySheetName = ActiveSheetName)
-                AppendHtmlSheet(MySheetName, MyAnchorName, IsSelected, Result, options, HtmlDocumentExportParts.ContentOnly, chartFiles,
+                AppendHtmlSheet(MySheetName, MyAnchorName, IsSelected, output, options, HtmlDocumentExportParts.ContentOnly,
                                 If(capturedContents Is Nothing, Nothing, capturedContents(SheetCounter)))
             Next
 
             If options.SheetNavigationPosition = HtmlWorkbookExportOptions.SheetNavigationPositions.Bottom Then
-                options.GenerateWorkbookSubNavigation(Result, If(capturedContents Is Nothing, exportSheetNames, exportSheetNames.ToList()), options)
+                output.AppendMarkup(Sub(builder) options.GenerateWorkbookSubNavigation(builder, If(capturedContents Is Nothing, exportSheetNames, exportSheetNames.ToList()), options))
             End If
 
-            Result.AppendLine().AppendLine(options.EffectiveHtmlDocumentEnd)
+            output.AppendLine().AppendLine(options.EffectiveHtmlDocumentEnd)
             Return Result
         End Function
 
@@ -2708,9 +2694,9 @@ Namespace ExcelOps
         End Function
 
         Private Function CaptureHtmlSheetContent(worksheetName As String, options As HtmlSheetExportOptions,
-                                                 chartFiles As HtmlChartFiles) As Action(Of StringBuilder)
-            Return options.CaptureSheetContent(
-                Sub(captureOptions, content) AppendHtmlSheetContent(worksheetName, content, captureOptions, chartFiles))
+                                                 output As HtmlExportWriter) As Action(Of HtmlExportWriter)
+            Return options.CaptureSheetContent(output,
+                Sub(captureOptions, content) AppendHtmlSheetContent(worksheetName, content, captureOptions))
         End Function
 
         ''' <summary>
@@ -2720,7 +2706,7 @@ Namespace ExcelOps
         ''' <param name="fileName">Path of the target HTML file.</param>
         ''' <param name="options">Options controlling the operation.</param>
         ''' <remarks>Writes UTF-8 with a byte order mark and replaces an existing file. Includes document markup, a worksheet section, and the configured title.</remarks>
-        ''' <exception cref="NotImplementedException">The engine does not implement HTML export.</exception>
+        ''' <exception cref="NotSupportedException">The engine does not support ExcelOps HTML export.</exception>
         Public Sub ExportSheetToHtml(worksheetName As String, fileName As String, options As HtmlSheetExportOptions)
             ExportSheetToHtml(worksheetName, fileName, options, HtmlDocumentExportParts.FullHtmlDocument)
         End Sub
@@ -2736,15 +2722,11 @@ Namespace ExcelOps
         ''' <exception cref="ArgumentNullException"><paramref name="options"/> is null.</exception>
         ''' <exception cref="ArgumentOutOfRangeException">An export mode or range bound is invalid.</exception>
         ''' <exception cref="ArgumentException">The range partially intersects merged cells or header settings conflict.</exception>
-        ''' <exception cref="NotImplementedException">The engine does not implement HTML export.</exception>
+        ''' <exception cref="NotSupportedException">The engine does not support ExcelOps HTML export.</exception>
         Public Sub ExportSheetToHtml(worksheetName As String, fileName As String, options As HtmlSheetExportOptions, exportedHtmlDocumentParts As HtmlDocumentExportParts)
-            Dim chartFiles = HtmlChartFiles.ForOptions(options)
-            Dim html = BuildHtmlSheet(worksheetName, options, exportedHtmlDocumentParts, chartFiles)
-            If chartFiles Is Nothing Then
-                File.WriteAllText(fileName, html.ToString(), New UTF8Encoding(encoderShouldEmitUTF8Identifier:=True))
-            Else
-                chartFiles.WriteAsync(fileName, html, useAsync:=False).GetAwaiter().GetResult()
-            End If
+            Dim media As New HtmlExportMedia(options, isFileExport:=True)
+            Dim html = BuildHtmlSheet(worksheetName, options, exportedHtmlDocumentParts, media)
+            media.WriteFileAsync(fileName, html, useAsync:=False).GetAwaiter().GetResult()
         End Sub
 
 #If Not NETFRAMEWORK Then
@@ -2781,15 +2763,11 @@ Namespace ExcelOps
         ''' <exception cref="ArgumentNullException"><paramref name="options"/> is null.</exception>
         ''' <exception cref="ArgumentOutOfRangeException">An export mode or range bound is invalid.</exception>
         ''' <exception cref="ArgumentException">The range partially intersects merged cells or header settings conflict.</exception>
-        ''' <exception cref="NotImplementedException">The engine does not implement HTML export.</exception>
+        ''' <exception cref="NotSupportedException">The engine does not support ExcelOps HTML export.</exception>
         Public Async Function ExportSheetToHtmlFileAsync(worksheetName As String, fileName As String, options As HtmlSheetExportOptions, Optional exportedHtmlDocumentParts As HtmlDocumentExportParts = HtmlDocumentExportParts.FullHtmlDocument) As Task
-            Dim chartFiles = HtmlChartFiles.ForOptions(options)
-            Dim html = BuildHtmlSheet(worksheetName, options, exportedHtmlDocumentParts, chartFiles)
-            If chartFiles Is Nothing Then
-                Await WriteHtmlFileAsync(fileName, html).ConfigureAwait(False)
-            Else
-                Await chartFiles.WriteAsync(fileName, html, useAsync:=True).ConfigureAwait(False)
-            End If
+            Dim media As New HtmlExportMedia(options, isFileExport:=True)
+            Dim html = BuildHtmlSheet(worksheetName, options, exportedHtmlDocumentParts, media)
+            Await media.WriteFileAsync(fileName, html, useAsync:=True).ConfigureAwait(False)
         End Function
 
         ''' <summary>
@@ -2799,7 +2777,7 @@ Namespace ExcelOps
         ''' <param name="options">Options controlling the operation.</param>
         ''' <returns>A new string builder containing document markup, a worksheet section, and the configured title.</returns>
         ''' <remarks>Rendering support depends on the engine; EPPlus exports cell tables, not images or charts.</remarks>
-        ''' <exception cref="NotImplementedException">The engine does not implement HTML export.</exception>
+        ''' <exception cref="NotSupportedException">The engine does not support ExcelOps HTML export.</exception>
         Public Function ExportSheetToHtml(worksheetName As String, options As HtmlSheetExportOptions) As System.Text.StringBuilder
             Return ExportSheetToHtml(worksheetName, options, HtmlDocumentExportParts.FullHtmlDocument)
         End Function
@@ -2814,15 +2792,20 @@ Namespace ExcelOps
         ''' <exception cref="ArgumentNullException"><paramref name="options"/> is null.</exception>
         ''' <exception cref="ArgumentOutOfRangeException">An export mode or range bound is invalid.</exception>
         ''' <exception cref="ArgumentException">The range partially intersects merged cells or header settings conflict.</exception>
-        ''' <exception cref="NotImplementedException">The engine does not implement HTML export.</exception>
+        ''' <exception cref="NotSupportedException">The engine does not support ExcelOps HTML export.</exception>
         Public Function ExportSheetToHtml(worksheetName As String, options As HtmlSheetExportOptions, exportedHtmlDocumentParts As HtmlDocumentExportParts) As System.Text.StringBuilder
-            Return BuildHtmlSheet(worksheetName, options, exportedHtmlDocumentParts, Nothing)
+            Dim media As New HtmlExportMedia(options, isFileExport:=False)
+            Dim html = BuildHtmlSheet(worksheetName, options, exportedHtmlDocumentParts, media)
+            media.PublishAssets()
+            Return html
         End Function
 
         Private Function BuildHtmlSheet(worksheetName As String, options As HtmlSheetExportOptions,
-                                        exportedHtmlDocumentParts As HtmlDocumentExportParts, chartFiles As HtmlChartFiles) As StringBuilder
+                                        exportedHtmlDocumentParts As HtmlDocumentExportParts, media As HtmlExportMedia) As StringBuilder
             Dim sb As New StringBuilder()
-            AppendHtmlSheet(worksheetName, HtmlWorkbookExportOptions.Slugify(worksheetName), True, sb, options, exportedHtmlDocumentParts, chartFiles)
+            Dim output = CreateHtmlExportWriter(sb, options)
+            output.Media = media
+            AppendHtmlSheet(worksheetName, HtmlWorkbookExportOptions.Slugify(worksheetName), True, output, options, exportedHtmlDocumentParts)
             Return sb
         End Function
 
@@ -2838,43 +2821,107 @@ Namespace ExcelOps
         ''' <exception cref="ArgumentOutOfRangeException"><paramref name="exportedHtmlDocumentParts"/> is not a defined export mode.</exception>
         ''' <exception cref="ArgumentNullException"><paramref name="sb"/> or <paramref name="options"/> is null, or a required anchor name is blank.</exception>
         ''' <exception cref="ArgumentException">The range partially intersects merged cells or header settings conflict.</exception>
-        ''' <exception cref="NotImplementedException">The engine does not implement HTML export.</exception>
+        ''' <exception cref="NotSupportedException">The engine does not support ExcelOps HTML export.</exception>
         Public Sub ExportSheetToHtml(worksheetName As String, anchorName As String, initiallyVisible As Boolean, sb As System.Text.StringBuilder, options As HtmlSheetExportOptions, exportedHtmlDocumentParts As HtmlDocumentExportParts)
-            AppendHtmlSheet(worksheetName, anchorName, initiallyVisible, sb, options, exportedHtmlDocumentParts, Nothing)
+            Dim output = CreateHtmlExportWriter(sb, options)
+            output.Media = New HtmlExportMedia(options, isFileExport:=False)
+            Dim start = sb.Length
+            Try
+                AppendHtmlSheet(worksheetName, anchorName, initiallyVisible, output, options, exportedHtmlDocumentParts)
+                output.Media.PublishAssets()
+            Catch
+                sb.Length = start
+                Throw
+            End Try
         End Sub
 
-        Private Sub AppendHtmlSheet(worksheetName As String, anchorName As String, initiallyVisible As Boolean, sb As StringBuilder,
-                                    options As HtmlSheetExportOptions, exportedHtmlDocumentParts As HtmlDocumentExportParts, chartFiles As HtmlChartFiles,
-                                    Optional capturedContent As Action(Of StringBuilder) = Nothing)
-            If sb Is Nothing Then Throw New ArgumentNullException(NameOf(sb))
-            If options Is Nothing Then Throw New ArgumentNullException(NameOf(options))
-            ValidateHtmlChartOptions(options, chartFiles)
+        Private Sub AppendHtmlSheet(worksheetName As String, anchorName As String, initiallyVisible As Boolean, output As HtmlExportWriter,
+                                    options As HtmlSheetExportOptions, exportedHtmlDocumentParts As HtmlDocumentExportParts,
+                                    Optional capturedContent As Action(Of HtmlExportWriter) = Nothing)
+            EnsureHtmlExportSupported()
+            ValidateHtmlGraphicOptions(options)
             ValidateFormulaCalculationMode(options.FormulaCalculationMode)
-            If SerializeWorkbookOperations AndAlso capturedContent Is Nothing AndAlso
-                [Enum].IsDefined(GetType(HtmlDocumentExportParts), exportedHtmlDocumentParts) Then
+            If Not [Enum].IsDefined(GetType(HtmlDocumentExportParts), exportedHtmlDocumentParts) Then
+                Throw New ArgumentOutOfRangeException(NameOf(exportedHtmlDocumentParts))
+            End If
+            If SerializeWorkbookOperations AndAlso capturedContent Is Nothing Then
                 Using LockWorkbookOperation()
-                    capturedContent = CaptureHtmlSheetContent(worksheetName, options, chartFiles)
+                    capturedContent = CaptureHtmlSheetContent(worksheetName, options, output)
                 End Using
             End If
-            Dim appendContent = If(capturedContent, Sub(output) AppendHtmlSheetContent(worksheetName, output, options, chartFiles))
-            Select Case exportedHtmlDocumentParts
-                Case HtmlDocumentExportParts.FullHtmlDocument
-                    sb.AppendLine(options.EffectiveHtmlDocumentHeaderAndBody)
-                    options.GenerateBeginSheetSection(sb, anchorName, initiallyVisible)
-                    options.GenerateSheetSectionTitle(sb, worksheetName)
-                    appendContent(sb)
-                    options.GenerateEndSheetSection(sb)
-                    sb.AppendLine().AppendLine(options.EffectiveHtmlDocumentEnd)
-                Case HtmlDocumentExportParts.ContentOnly
-                    options.GenerateBeginSheetSection(sb, anchorName, initiallyVisible)
-                    options.GenerateSheetSectionTitle(sb, worksheetName)
-                    appendContent(sb)
-                    options.GenerateEndSheetSection(sb)
-                Case HtmlDocumentExportParts.TableOnly
-                    appendContent(sb)
-                Case Else
-                    Throw New ArgumentOutOfRangeException(NameOf(exportedHtmlDocumentParts))
-            End Select
+            If exportedHtmlDocumentParts = HtmlDocumentExportParts.FullHtmlDocument Then
+                output.AppendLine(options.EffectiveHtmlDocumentHeaderAndBody)
+            End If
+            If exportedHtmlDocumentParts <> HtmlDocumentExportParts.TableOnly Then
+                output.AppendMarkup(Sub(builder) options.GenerateBeginSheetSection(builder, anchorName, initiallyVisible))
+                output.AppendMarkup(Sub(builder) options.GenerateSheetSectionTitle(builder, worksheetName))
+            End If
+            If capturedContent Is Nothing Then
+                AppendHtmlSheetContent(worksheetName, output, options)
+            Else
+                capturedContent(output)
+            End If
+            If exportedHtmlDocumentParts <> HtmlDocumentExportParts.TableOnly Then
+                output.AppendMarkup(AddressOf options.GenerateEndSheetSection)
+            End If
+            If exportedHtmlDocumentParts = HtmlDocumentExportParts.FullHtmlDocument Then
+                output.AppendLine().AppendLine(options.EffectiveHtmlDocumentEnd)
+            End If
+        End Sub
+
+        ''' <summary>Gets the default limits of a renderer that supports bounded HTML export.</summary>
+        ''' <value>The default limits, or <see langword="Nothing"/> for a legacy renderer.</value>
+        Protected Overridable ReadOnly Property DefaultHtmlExportResourceLimits As HtmlExportResourceLimits
+            Get
+                Return Nothing
+            End Get
+        End Property
+
+        ''' <summary>Creates the writer used to enforce the engine's HTML export limits.</summary>
+        ''' <param name="builder">The destination for generated HTML.</param>
+        ''' <param name="options">The HTML export options.</param>
+        ''' <returns>A writer with a fresh budget.</returns>
+        ''' <exception cref="ArgumentNullException"><paramref name="builder"/> or <paramref name="options"/> is null.</exception>
+        ''' <exception cref="NotSupportedException">The engine cannot enforce the requested limits.</exception>
+        Protected Function CreateHtmlExportWriter(builder As StringBuilder, options As HtmlSheetExportOptions) As HtmlExportWriter
+            If builder Is Nothing Then Throw New ArgumentNullException(NameOf(builder))
+            If options Is Nothing Then Throw New ArgumentNullException(NameOf(options))
+            EnsureHtmlExportSupported()
+            Dim defaultLimits = DefaultHtmlExportResourceLimits
+            If defaultLimits IsNot Nothing AndAlso Not UsesBudgetedHtmlRenderer() Then defaultLimits = Nothing
+            If options.ResourceLimits IsNot Nothing AndAlso defaultLimits Is Nothing Then
+                Throw New NotSupportedException("This engine does not support configurable HTML export resource limits.")
+            End If
+            Return New HtmlExportWriter(builder, If(options.ResourceLimits, defaultLimits))
+        End Function
+
+        Private Function UsesBudgetedHtmlRenderer() As Boolean
+            Const flags As BindingFlags = BindingFlags.Instance Or BindingFlags.NonPublic
+            Dim engineType = Me.GetType()
+            Dim legacyRenderer = engineType.GetMethod(NameOf(ExportSheetToHtmlInternal), flags, Nothing,
+                                                      {GetType(String), GetType(StringBuilder), GetType(HtmlSheetExportOptions)}, Nothing)
+            Dim boundedRenderer = engineType.GetMethod(NameOf(RenderWorksheetHtml), flags, Nothing,
+                                                       {GetType(String), GetType(HtmlExportWriter), GetType(HtmlSheetExportOptions)}, Nothing)
+            ' A subclass can still replace a built-in renderer through the earlier override.
+            Return boundedRenderer.DeclaringType IsNot GetType(ExcelDataOperationsBase) AndAlso
+                legacyRenderer.DeclaringType.IsAssignableFrom(boundedRenderer.DeclaringType)
+        End Function
+
+        Private Sub RenderWorksheetHtmlCore(worksheetName As String, output As HtmlExportWriter, options As HtmlSheetExportOptions)
+            If output.HasLimits Then
+                RenderWorksheetHtml(worksheetName, output, options)
+            Else
+                ExportSheetToHtmlInternal(worksheetName, output.Builder, options)
+            End If
+        End Sub
+
+        ''' <summary>Writes engine-specific worksheet content using the export's shared resource budget.</summary>
+        ''' <param name="worksheetName">The worksheet to export.</param>
+        ''' <param name="output">The shared writer. Reserve the final worksheet rectangle before rendering it.</param>
+        ''' <param name="options">The HTML export options.</param>
+        ''' <remarks>Override this method along with <see cref="DefaultHtmlExportResourceLimits"/> to support bounded rendering.</remarks>
+        Protected Overridable Sub RenderWorksheetHtml(worksheetName As String, output As HtmlExportWriter, options As HtmlSheetExportOptions)
+            ExportSheetToHtmlInternal(worksheetName, output.Builder, options)
         End Sub
 
         ''' <summary>
@@ -2910,13 +2957,27 @@ Namespace ExcelOps
         End Sub
 
         ''' <summary>
+        ''' Gets a value indicating whether the engine supports ExcelOps HTML export.
+        ''' </summary>
+        ''' <remarks>Defaults to true. An engine that supplies its own renderer must report support here.</remarks>
+        Protected Overridable ReadOnly Property SupportsHtmlExport As Boolean
+            Get
+                Return True
+            End Get
+        End Property
+
+        Private Sub EnsureHtmlExportSupported()
+            If Not SupportsHtmlExport Then Throw New NotSupportedException(EngineName & " does not support ExcelOps HTML export.")
+        End Sub
+
+        ''' <summary>
         ''' Appends engine-specific worksheet content without document or section markup.
         ''' </summary>
         ''' <param name="worksheetName">Name of the worksheet.</param>
         ''' <param name="sb">String builder receiving the generated HTML.</param>
         ''' <param name="options">Options controlling the operation.</param>
         ''' <remarks>The caller supplies document markup, section wrappers, and titles. Implementations must retain existing builder content and explicitly reject unsupported exports.</remarks>
-        ''' <exception cref="NotImplementedException">The engine does not implement HTML export.</exception>
+        ''' <exception cref="NotSupportedException">The engine does not support ExcelOps HTML export.</exception>
         Protected MustOverride Sub ExportSheetToHtmlInternal(worksheetName As String, sb As System.Text.StringBuilder, options As HtmlSheetExportOptions)
 
 #Region "Colors and Theming (Helpers for e.g. ExcelColorToCssHex() in depending classes)"
