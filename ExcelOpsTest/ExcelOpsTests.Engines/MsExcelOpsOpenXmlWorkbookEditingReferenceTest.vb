@@ -38,6 +38,8 @@ Namespace ExcelOpsTests.Engines
                 Dim sheet = DirectCast(excel.Workbook.Worksheets.Item("Sheet1"), NativeExcel.Worksheet)
                 Assert.That(CInt(sheet.Range("A1").Interior.ThemeColor), [Is].EqualTo(CInt(NativeExcel.XlThemeColor.xlThemeColorAccent1)))
                 Assert.That(CInt(sheet.Range("A1").Interior.Color), [Is].EqualTo(System.Drawing.ColorTranslator.ToOle(Color.Green)))
+                Assert.That(CInt(sheet.Tab.ThemeColor), [Is].EqualTo(CInt(NativeExcel.XlThemeColor.xlThemeColorAccent1)))
+                Assert.That(CInt(sheet.Tab.Color), [Is].EqualTo(System.Drawing.ColorTranslator.ToOle(Color.Green)))
                 Assert.That(CInt(sheet.Range("B3").DisplayFormat.Interior.Color), [Is].EqualTo(System.Drawing.ColorTranslator.ToOle(Color.Orange)))
                 Assert.That(CInt(sheet.Range("B2").Validation.Type), [Is].EqualTo(CInt(NativeExcel.XlDVType.xlValidateWholeNumber)))
                 Assert.That(sheet.ListObjects.Item("SalesData").ListColumns.Count, [Is].EqualTo(2))

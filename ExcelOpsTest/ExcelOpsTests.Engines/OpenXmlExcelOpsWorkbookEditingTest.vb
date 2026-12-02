@@ -70,6 +70,41 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
+    <TestCase(False)>
+    <TestCase(True)>
+    Public Sub WorksheetTransferPreservesFixedAndThemeTabColors(move As Boolean)
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
+        Dim fixedColor = Color.Firebrick
+        Dim themeColor As New ExcelStyleColor(ExcelThemeColorSlot.Accent1, 0.25)
+        Using source As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options),
+              target As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options),
+              output As New MemoryStream()
+            source.AddSheet("Fixed")
+            source.AddSheet("Accent")
+            source.SetThemeColors(New Dictionary(Of ExcelThemeColorSlot, Color) From {{ExcelThemeColorSlot.Accent1, Color.Green}})
+            target.SetThemeColors(New Dictionary(Of ExcelThemeColorSlot, Color) From {{ExcelThemeColorSlot.Accent1, Color.Teal}})
+            source.SetWorksheetTabColor("Fixed", New ExcelStyleColor(fixedColor))
+            source.SetWorksheetTabColor("Accent", themeColor)
+
+            For Each sourceSheet In {"Fixed", "Accent"}
+                Dim result = If(move, source.MoveSheet(sourceSheet, target), source.CopySheet(sourceSheet, target))
+                Assert.That(result.TargetSheetName, [Is].EqualTo(sourceSheet))
+                Assert.That(source.WorkSheetNames().Contains(sourceSheet), [Is].EqualTo(Not move))
+            Next
+
+            target.SaveCopyTo(output, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            AssertWorkbookSchema(output)
+            output.Position = 0
+            Using reopened As New OpenXmlExcelDataOperations(output, options)
+                Assert.That(reopened.GetWorksheetTabColor("Fixed").Rgb.Value.ToArgb(), [Is].EqualTo(fixedColor.ToArgb()))
+                Dim transferred = reopened.GetWorksheetTabColor("Accent")
+                Assert.That(transferred.Theme, [Is].EqualTo(ExcelThemeColorSlot.Accent1))
+                Assert.That(transferred.Tint, [Is].EqualTo(themeColor.Tint))
+                Assert.That(reopened.GetThemeColors()(ExcelThemeColorSlot.Accent1).ToArgb(), [Is].EqualTo(Color.Teal.ToArgb()))
+            End Using
+        End Using
+    End Sub
+
     <Test>
     Public Sub WorksheetRulesNamesAndTablesSurviveSerializingToAStream()
         Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite) With {

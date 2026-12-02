@@ -537,7 +537,7 @@ Use `AddNamedCellStyle` to derive a named style from a cell, `ApplyNamedCellStyl
 
 ### Edit sheet views and print settings
 
-Use `SetWorksheetTabColor` with an `ExcelStyleColor` to give a tab a fixed RGB or design color. Use `SetFrozenPanes("Summary", 2, 1)` to freeze two rows and the leftmost column. The zoom, gridlines, row and column dimensions, and outline methods operate on stored worksheet settings. The view methods target the first workbook view.
+Use `SetWorksheetTabColor` with an `ExcelStyleColor` to give a tab a fixed RGB or design color. `CopySheet` and `MoveSheet` preserve the tab color settings. An RGB tab keeps its color. A theme-based tab keeps its palette slot and tint, so its appearance follows the destination workbook's effective palette. Replacing the content of an existing sheet with `CopySheetContent` keeps that sheet's tab color. Use `SetFrozenPanes("Summary", 2, 1)` to freeze two rows and the leftmost column. The zoom, gridlines, row and column dimensions, and outline methods operate on stored worksheet settings. The view methods target the first workbook view.
 
 ```csharp
 result.SetWorksheetPrintSettings("Summary", new ExcelWorksheetPrintSettings
