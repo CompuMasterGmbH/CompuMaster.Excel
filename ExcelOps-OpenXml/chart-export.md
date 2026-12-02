@@ -123,7 +123,7 @@ You can also call `chart.ToSkiaBitmap()` for an item returned by `ExportWorkshee
 
 To build the optional encoder package from a checkout, run `dotnet pack ExcelOps-OpenXml-Raster/ExcelOps-OpenXml-Raster.csproj -o artifacts/chart-raster-pack`. Add the resulting directory as a local NuGet source or reference the project directly.
 
-Microsoft Excel provides the native reference through `Chart.Export`. Its encoded API returns the installed filter's output bytes directly. Select this backend on a Microsoft Excel workbook instance. Native chart sheets support embedded or linked HTML images in a chart-sheet-only export. Worksheet HTML export is unavailable in that engine. [Microsoft documentation](https://learn.microsoft.com/en-us/office/vba/api/excel.chart.export)
+Microsoft Excel provides the native reference through `Chart.Export`. Its encoded API returns the installed filter's output bytes directly. Select this backend on a Microsoft Excel workbook instance. Shared ExcelOps HTML export is unavailable in that engine. [Microsoft documentation](https://learn.microsoft.com/en-us/office/vba/api/excel.chart.export)
 
 The optional encoder uses Svg.Skia and SkiaSharp. It needs the native asset for the deployment platform and may require system font configuration. Avalonia also uses platform-specific graphics dependencies. The static renderer and encoder use no UI services. [SkiaSharp packages](https://github.com/mono/SkiaSharp/blob/main/documentation/dev/packages.md) · [Avalonia supported platforms](https://docs.avaloniaui.net/docs/supported-platforms)
 
@@ -169,7 +169,9 @@ With the [Windows image-returning methods](#image-returning-methods-on-windows) 
 
 Use [`ToSkiaBitmap()`](#export-raster-bytes-with-skiasharp) when drawing the chart on a SkiaSharp canvas.
 
-## HTML
+## Charts in HTML
+
+The [ExcelOps HTML media guide](html-export-media.md) describes the worksheet modes, separate asset sinks, limits and chart-sheet selection. Use the same `ChartRendering` options as the encoded chart API.
 
 ```csharp
 var options = new HtmlWorkbookExportOptions
@@ -182,17 +184,9 @@ var options = new HtmlWorkbookExportOptions
 string selfContainedHtml = workbook.ExportWorkbookToHtml(options).ToString();
 
 options.ChartOutputMode = HtmlChartOutputMode.Files;
+options.ChartSheetOutputMode = HtmlChartOutputMode.Files;
 await workbook.ExportWorkbookToHtmlFileAsync("results.html", options);
 ```
-
-| Chart output mode | HTML behavior |
-| --- | --- |
-| `EngineDefault` | Preserves existing behavior. Open XML worksheet HTML includes cells. |
-| `Embed` | Includes chart images as data URLs. Works with in-memory and file exports. |
-| `Files` | Writes images into a fresh sibling directory and links to its contents. Requires an HTML file export overload. Keep that directory with the HTML. Replacing the HTML may leave the previous export's asset directory. |
-| `Omit` | Omits chart images. A selected chart sheet uses the configured empty-sheet placeholder. |
-
-Set `ChartRendering` with `Embed` or `Files`. The workbook sheet-type and visibility filters apply independently. Pass `ExportChartSheets = true` to include chart sheets. Open XML positions embedded worksheet charts above the cell table using their saved drawing anchors, sizes and drawing order. A bounded worksheet export keeps intersecting charts and clips them at the exported range. Chart-bearing tables use saved row heights and column widths. Browser text and table layout can expand rows beyond the saved height. Two-cell anchors use the same column width conversion as structural chart edits and approximate workbooks with other Normal fonts. A worksheet chart whose two-cell anchor has zero width or height is omitted from image and HTML exports. For example, hiding every row spanned by a chart can collapse its height to zero.
 
 ## Coverage
 

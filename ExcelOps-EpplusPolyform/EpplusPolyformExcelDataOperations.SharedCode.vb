@@ -1394,8 +1394,43 @@ Namespace ExcelOps
         End Function
 
         ''' <inheritdoc/>
+        Protected Overrides Function ShouldRenderHtmlWorksheetCharts(worksheetName As String, options As HtmlSheetExportOptions) As Boolean
+            ValidateHtmlExportRange(options)
+            Dim pictures = options.PictureOutputMode = HtmlPictureOutputMode.Embed OrElse options.PictureOutputMode = HtmlPictureOutputMode.Files
+            Dim charts = options.ChartOutputMode = HtmlChartOutputMode.Embed OrElse options.ChartOutputMode = HtmlChartOutputMode.Files
+            For Each item As OfficeOpenXml.Drawing.ExcelDrawing In Me.Workbook.Worksheets(worksheetName).Drawings
+                Dim kind As String
+                If pictures AndAlso TypeOf item Is OfficeOpenXml.Drawing.ExcelPicture Then
+                    kind = "picture"
+                ElseIf charts AndAlso TypeOf item Is OfficeOpenXml.Drawing.Chart.ExcelChart Then
+                    kind = "chart"
+                Else
+                    Continue For
+                End If
+                If item.From IsNot Nothing AndAlso (options.LastRowIndex.HasValue AndAlso item.From.Row > options.LastRowIndex.Value OrElse
+                    options.LastColumnIndex.HasValue AndAlso item.From.Column > options.LastColumnIndex.Value) Then Continue For
+                If item.To IsNot Nothing AndAlso (item.To.Row < options.FirstRowIndex OrElse item.To.Row = options.FirstRowIndex AndAlso item.To.RowOff = 0 OrElse
+                    item.To.Column < options.FirstColumnIndex OrElse item.To.Column = options.FirstColumnIndex AndAlso item.To.ColumnOff = 0) Then Continue For
+                Throw New NotSupportedException($"The {EngineName} engine cannot export {kind} '{item.Name}' from worksheet '{worksheetName}' to HTML.")
+            Next
+            Return False
+        End Function
+
+        ''' <inheritdoc/>
+        Protected Overrides ReadOnly Property DefaultHtmlExportResourceLimits As HtmlExportResourceLimits
+            Get
+                Return HtmlExportResourceLimits.Default
+            End Get
+        End Property
+
+        ''' <inheritdoc/>
         Protected Overrides Sub ExportSheetToHtmlInternal(worksheetName As String, sb As StringBuilder, options As HtmlSheetExportOptions)
-            ExportSheetToHtmlInternal(Me.Workbook.Worksheets(worksheetName), sb, options)
+            RenderWorksheetHtml(worksheetName, CreateHtmlExportWriter(sb, options), options)
+        End Sub
+
+        ''' <inheritdoc/>
+        Protected Overloads Overrides Sub RenderWorksheetHtml(worksheetName As String, output As HtmlExportWriter, options As HtmlSheetExportOptions)
+            RenderWorksheetHtml(Me.Workbook.Worksheets(worksheetName), output, options)
         End Sub
 
     End Class

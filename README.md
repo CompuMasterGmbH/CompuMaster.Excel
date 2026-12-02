@@ -118,9 +118,9 @@ The following known limitations remain:
 
 Use separately owned packages and streams for parallel jobs, with one thread accessing each package at a time. The independent-package regression tests cover selected operations, not every feature. Other lazy initialization paths, the shared `RAND()` seed, and publicly mutable operator/validation objects still require investigation; these code observations are not all demonstrated runtime defects.
 
-## Chart images in HTML
+## Embedded worksheet pictures and charts in HTML
 
-The Open XML engine can render supported worksheet charts and chart sheets as SVG through the encoded chart export API. Select `HtmlChartOutputMode.Embed` or `HtmlChartOutputMode.Files` to include charts in an HTML export. See [chart export options and coverage](ExcelOps-OpenXml/chart-export.md).
+Open XML can include worksheet pictures and rendered charts in the shared HTML export. Select their output modes independently and use `ExportChartSheets` for standalone chart sheets. The [HTML media guide](ExcelOps-OpenXml/html-export-media.md) covers each engine, examples, limits, and the behavior of file and in-memory exports.
 
 ## Reviewing HTML export tests
 
@@ -140,6 +140,32 @@ dotnet test ExcelOpsTest/TestExcelOps.vbproj -f net8.0 --filter FullyQualifiedNa
 
 ## Examples
 
+
+### HTML export resource limits
+
+Open XML, EPPlus 4 FixCalcs and EPPlus Polyform apply these defaults to a worksheet or workbook HTML export.
+
+| Limit | Default |
+| --- | ---: |
+| Grid positions per exported worksheet | 100,000 |
+| Combined grid positions per export | 500,000 |
+| Ordinary HTML in UTF-16 code units | 24,000,000 |
+
+The grid is the exported rectangle after applying the range options. Its size includes blanks and positions covered by merged cells. The ordinary HTML limit includes markup and escaped text. Inline data URLs and other media have [separate limits](ExcelOps-OpenXml/html-export-media.md#resource-limits). An export exceeding a limit throws `HtmlExportLimitExceededException` before creating or replacing a destination file. The exception supplies the limit name, the configured limit and the amount reached when it stopped the export.
+
+Supply `ResourceLimits` on the export options to give a larger trusted export more room. This example raises the worksheet limit and uses the defaults for the other limits.
+
+```csharp
+using CompuMaster.Excel.ExcelOps;
+
+var options = new HtmlWorkbookExportOptions
+{
+    ResourceLimits = new HtmlExportResourceLimits(maxWorksheetCells: 200_000)
+};
+workbook.ExportWorkbookToHtml("report.html", options);
+```
+
+`HtmlSheetExportOptions` accepts the same setting for a single worksheet. Custom renderers that override the legacy HTML renderer hook continue to use that hook. Implement budgeted rendering to accept explicit limits.
 
 ### Missing formula results in HTML
 

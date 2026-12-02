@@ -19,6 +19,11 @@ Namespace ExcelOpsTests.Engines
         End Function
 
         <Test>
+        Public Sub RejectsUnsupportedExcelOpsHtmlExport()
+            CompuMaster.Excel.Test.Data.UnsupportedHtmlExportTest.Verify(CreateInstanceUninitialized())
+        End Sub
+
+        <Test>
         Public Sub SpirePdf_ExportsWorkbookAndWorksheet()
             Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
             Dim workbook = CreateInstance(Nothing, ExcelDataOperationsBase.OpenMode.CreateFile, options)
