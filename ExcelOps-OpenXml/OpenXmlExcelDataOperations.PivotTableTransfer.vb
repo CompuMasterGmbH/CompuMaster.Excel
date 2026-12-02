@@ -1,5 +1,6 @@
 ﻿Imports DocumentFormat.OpenXml.Packaging
 Imports DocumentFormat.OpenXml.Spreadsheet
+Imports ChartXml = DocumentFormat.OpenXml.Drawing.Charts
 
 Namespace ExcelOps
 
@@ -9,14 +10,7 @@ Namespace ExcelOps
                                                move As Boolean) As Dictionary(Of WorksheetPart, PivotTransfer())
             Dim usedNames As New HashSet(Of String)(destination.WorkbookPart.WorksheetParts.SelectMany(Function(part) part.PivotTableParts).
                 Select(Function(part) part.PivotTableDefinition.Name.Value), StringComparer.OrdinalIgnoreCase)
-            For Each reference In WorkbookSheets().Where(Function(sheet) assigned.ContainsKey(sheet.Name.Value))
-                Dim part = WorkbookPart.GetPartById(reference.Id.Value)
-                Dim drawing = If(TryCast(part, WorksheetPart)?.DrawingsPart, TryCast(part, ChartsheetPart)?.DrawingsPart)
-                If drawing IsNot Nothing AndAlso drawing.ChartParts.Any(Function(chart) LocalPivotChartSource(chart).Name IsNot Nothing) Then
-                    Throw UnsupportedOperation("Transferring a worksheet or chart sheet containing a linked PivotChart")
-                End If
-            Next
-            Dim linkedCharts = PivotChartParts(WorkbookPart).Select(AddressOf LocalPivotChartSource).ToArray()
+
             Dim result As New Dictionary(Of WorksheetPart, PivotTransfer())
             For Each reference In WorkbookSheets()
                 Dim name = reference.Name.Value
@@ -36,9 +30,8 @@ Namespace ExcelOps
                         End If
                         Continue For
                     End If
-                    If LinkedPivotControls(cache).Any() OrElse
-                        linkedCharts.Any(Function(chart) SamePivotChartSource(chart, name, definition.Name.Value)) Then
-                        Throw UnsupportedOperation("Transferring a PivotTable bound to a PivotChart, slicer or timeline")
+                    If LinkedPivotControls(cache).Any() Then
+                        Throw UnsupportedOperation("Transferring a PivotTable bound to a slicer or timeline")
                     End If
                     Dim copiedSource As String = Nothing
                     If sourceName Is Nothing OrElse source.Reference Is Nothing OrElse source.Name IsNot Nothing OrElse
@@ -61,9 +54,36 @@ Namespace ExcelOps
                         candidate = original.Substring(0, System.Math.Min(original.Length, 255 - tag.Length)) & tag
                         suffix += 1
                     End While
-                    plans.Add(New PivotTransfer With {.Cache = cache, .Definition = definition, .SourceSheet = copiedSource, .Name = candidate})
+                    plans.Add(New PivotTransfer With {.Cache = cache, .Definition = definition, .OriginalSheet = name,
+                        .SourceSheet = copiedSource, .Name = candidate})
                 Next
                 If plans.Count > 0 Then result.Add(sheet, plans.ToArray())
+            Next
+            Return result
+        End Function
+
+        Private Function PreparePivotChartTransfers(assigned As Dictionary(Of String, String),
+                                                     pivots As Dictionary(Of WorksheetPart, PivotTransfer()),
+                                                     formulaMode As CopyWorksheetFormulaMode) As Dictionary(Of Uri, String)
+            Dim result As New Dictionary(Of Uri, String)
+            For Each reference In WorkbookSheets()
+                Dim transferred = assigned.ContainsKey(reference.Name.Value)
+                Dim sheet = WorkbookPart.GetPartById(reference.Id.Value)
+                Dim drawing = If(TryCast(sheet, WorksheetPart)?.DrawingsPart, TryCast(sheet, ChartsheetPart)?.DrawingsPart)
+                If drawing Is Nothing Then Continue For
+                For Each chart In drawing.ChartParts
+                    If chart.ChartSpace?.GetFirstChild(Of ChartXml.PivotSource)() Is Nothing Then Continue For
+                    Dim source = LocalPivotChartSource(chart)
+                    Dim target = pivots.SelectMany(Function(pair) pair.Value).
+                        SingleOrDefault(Function(plan) SamePivotChartSource(source, plan.OriginalSheet, plan.Definition.Name.Value))
+                    If Not transferred AndAlso target Is Nothing Then Continue For
+                    Dim assignedReport As String = Nothing
+                    If Not transferred OrElse target Is Nothing OrElse source.Sheet Is Nothing OrElse
+                        Not assigned.TryGetValue(source.Sheet, assignedReport) OrElse formulaMode <> CopyWorksheetFormulaMode.ExcelCompatible Then
+                        Throw UnsupportedOperation("Transferring a PivotChart requires its drawing, local PivotTable and source range in the same Excel-compatible operation")
+                    End If
+                    result(chart.Uri) = PivotChartSourceName(assignedReport, target.Name)
+                Next
             Next
             Return result
         End Function
@@ -108,6 +128,7 @@ Namespace ExcelOps
         Private NotInheritable Class PivotTransfer
             Friend Cache As PivotTableCacheDefinitionPart
             Friend Definition As PivotTableDefinition
+            Friend OriginalSheet As String
             Friend SourceSheet As String
             Friend Name As String
         End Class

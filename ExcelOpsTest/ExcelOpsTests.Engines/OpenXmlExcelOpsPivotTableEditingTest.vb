@@ -349,4 +349,39 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
+    <Test>
+    Public Sub PivotChartsKeepTheirSeriesAfterSavingAndRefreshingAnOutlineReport()
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
+        Const cached = FormulaCalculationMode.UseCachedValueOnly
+        Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options),
+              snapshot As New MemoryStream(), saved As New MemoryStream()
+            workbook.AddSheet("Summary")
+            workbook.AddSheet("Charts")
+            workbook.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), MultiAxisPivotRows)
+            Dim layout = MultiAxisPivotLayout()
+            layout.RowLayout = ExcelPivotRowLayout.Outline
+            workbook.AddPivotTable("SourcePivot", New ExcelRange("Sheet1", "A1:G6"),
+                New ExcelCell("Summary", "B5", ExcelCell.ValueTypes.All), layout, cached)
+            workbook.AddPivotChart("Summary", "SourcePivot", New ExcelRange("Charts", "B2:H13"), "Columns", ExcelPivotChartType.Column, cached)
+            workbook.AddPivotChart("Summary", "SourcePivot", New ExcelRange("Charts", "J2:Q13"), "Lines", ExcelPivotChartType.Line, cached)
+            workbook.SaveCopyTo(snapshot, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            AssertWorkbookSchema(snapshot)
+            snapshot.Position = 0
+            Using reopened As New OpenXmlExcelDataOperations(snapshot, options)
+                Assert.That(reopened.GetPivotTableLayout("Summary", "SourcePivot").RowLayout, [Is].EqualTo(ExcelPivotRowLayout.Outline))
+                reopened.WriteCellValue("Sheet1", 1, 4, 29.0)
+                reopened.RefreshPivotTable("Summary", "SourcePivot", cached)
+                Assert.That(reopened.LookupCellValue(Of Double)("Summary", 13, 13, cached), [Is].EqualTo(41))
+                Dim charts = reopened.ExportWorksheetCharts("Charts", New ChartExportOptions With {.UseCurrentWorksheetValues = True})
+                Assert.That(charts.Count, [Is].EqualTo(2))
+                For Each chart In charts
+                    Dim svg = System.Text.Encoding.UTF8.GetString(chart.ToArray())
+                    Assert.That(svg, Does.Contain("Total Actual").And.Contain("West"))
+                Next
+                reopened.SaveCopyTo(saved, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            End Using
+            AssertWorkbookSchema(saved)
+        End Using
+    End Sub
+
 End Class

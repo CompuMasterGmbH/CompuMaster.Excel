@@ -196,7 +196,8 @@ Namespace ExcelOps
 
         Private Sub RefreshSharedWorksheetPivot(existing As PivotTablePart, mode As FormulaCalculationMode,
                                                  Optional revisedControl As PivotControl = Nothing, Optional selection As Object() = Nothing,
-                                                 Optional dateSelection As ExcelPivotDateFilter = Nothing)
+                                                 Optional dateSelection As ExcelPivotDateFilter = Nothing,
+                                                 Optional prepareCharts As Action(Of WorkbookPart) = Nothing)
             Dim cache = existing.PivotTableCacheDefinitionPart
             If cache Is Nothing Then Throw New IO.InvalidDataException("A PivotTable has no cache.")
             Dim controls = LinkedPivotControls(cache)
@@ -215,7 +216,7 @@ Namespace ExcelOps
                 Next
             Next
             If changes.Count = 1 AndAlso controls.Length = 0 Then
-                ApplyPivotChanges(changes)
+                ApplyPivotChanges(changes, prepareCharts:=prepareCharts)
                 Return
             End If
             If changes.Count = 0 Then Throw New IO.InvalidDataException("A PivotTable cache is not attached to any report.")
@@ -259,7 +260,7 @@ Namespace ExcelOps
             Next
             Dim extensions = If(controls.Length = 0, Nothing,
                 cache.PivotCacheDefinition.ChildElements.FirstOrDefault(Function(child) child.LocalName = "extLst"))
-            ApplyPivotChanges(changes, axes, controls, extensions)
+            ApplyPivotChanges(changes, axes, controls, extensions, prepareCharts)
         End Sub
 
         Private Function ResolvePivotTableSource(sourceName As String) As ExcelRange
@@ -393,7 +394,7 @@ Namespace ExcelOps
                 .ShowRowSubtotals = ReadPivotSubtotals(pivotFields, rowIndexes),
                 .ShowColumnSubtotals = ReadPivotSubtotals(pivotFields, columnIndexes),
                 .ShowGrandTotalRow = showBottom, .ShowGrandTotalColumns = If(definition.RowGrandTotals?.Value, True),
-                .TabularRows = CInt(If(definition.Location.FirstDataColumn?.Value, 1UI)) > 1,
+                .RowLayout = ReadPivotRowLayout(definition),
                 .RowCaption = If(DecodeText(definition.RowHeaderCaption?.Value), StoredPivotCaption(sheetName, headerRow, first.ColumnIndex, "Row Labels")),
                 .ColumnCaption = If(DecodeText(PivotAttributeValue(definition, "colHeaderCaption")),
                     If(columnIndexes.Length = 0, "Column Labels", StoredPivotCaption(sheetName, first.RowIndex,
@@ -402,6 +403,15 @@ Namespace ExcelOps
                     If(showBottom, StoredPivotCaption(sheetName, bounds.AddressEnd.RowIndex, first.ColumnIndex, "Grand Total"), "Grand Total")),
                 .StyleName = DecodeText(PivotAttributeValue(definition.GetFirstChild(Of PivotTableStyle)(), "name"))
             }
+        End Function
+
+        Private Shared Function ReadPivotRowLayout(definition As PivotTableDefinition) As ExcelPivotRowLayout
+            If PivotTrue(definition, "outline") Then Return ExcelPivotRowLayout.Outline
+            Dim compact = PivotAttributeValue(definition, "compact")
+            If compact = "0" OrElse compact = "false" OrElse If(definition.Location.FirstDataColumn?.Value, 1UI) > 1UI Then
+                Return ExcelPivotRowLayout.Tabular
+            End If
+            Return ExcelPivotRowLayout.Compact
         End Function
 
         Private Function ReadPivotValueFilters(definition As PivotTableDefinition, fields As String(),

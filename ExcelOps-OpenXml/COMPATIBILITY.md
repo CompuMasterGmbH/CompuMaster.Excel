@@ -667,7 +667,7 @@ workbook.AddPivotTable("ControlPivot", new ExcelRange("Data", "A1:F500"),
     report, layout, FormulaCalculationMode.UseCachedValueOnly);
 ```
 
-Classic reports support nested row and column fields, value columns, compact or tabular rows, optional subtotals and grand totals, report and axis item selections, descending label order, and top or bottom group-count filters. Date grouping supports calendar years, quarters and months with automatic source bounds. Values can show a percentage of the grand, row or column total, or a running total or previous-item difference along a single-field base axis.
+Classic reports support nested row and column fields, value columns, compact, outline or tabular rows, optional subtotals and grand totals, report and axis item selections, descending label order, and top or bottom group-count filters. Date grouping supports calendar years, quarters and months with automatic source bounds. Values can show a percentage of the grand, row or column total, or a running total or previous-item difference along a single-field base axis.
 
 Refreshing a local shared cache updates all of its reports in one workbook change. If a report cannot be rebuilt or expanded safely, the cache and displayed results remain unchanged. You can also ask Excel to refresh on open with `SetPivotTableRefreshOnOpen`.
 
@@ -710,7 +710,16 @@ workbook.SetPivotTimelineSelection("Timeline_Booked", new DateTime(2026, 1, 1),
 
 A slicer field must already be on an editable report axis or in its report filters. Pass an empty selection to clear the slicer filter. Create or change the appearance of controls in Excel. Changing the layout or source of a bound report, removing it, or transferring it to another workbook requires Excel.
 
-Open XML refreshes the data of existing linked classic bar, line, area, pie and doughnut PivotCharts. The updated chart can be exported using the standard chart and HTML/PDF export APIs. HTML and PDF apply the standard `PivotStyleLight16` using the workbook theme and apply custom differential styles for common PivotTable roles. Other built-in PivotTable styles, creating PivotCharts, and transferring reports bound to PivotCharts require Excel.
+Use `AddPivotChart` to create a chart linked to a local classic report. The chart can be placed on a different worksheet from the PivotTable. Open XML creates and refreshes classic column, bar, line, area, pie and doughnut PivotCharts. Pie and doughnut charts use the first visible series. Refreshing a report updates the chart data for the usual SVG, HTML and PDF exports.
+
+```csharp
+workbook.AddPivotChart("Summary", "ControlPivot", new ExcelRange("Dashboard", "B2:L18"),
+    "Actual and Plan", ExcelPivotChartType.Column, FormulaCalculationMode.UseCachedValueOnly);
+```
+
+Include the worksheet with the PivotChart, the report worksheet and the range source worksheet in the same Excel-compatible copy or move. Open XML rewrites the linked report name and chart ranges when the destination assigns new names. This operation rejects partial transfers and reports bound to slicers or timelines.
+
+HTML and PDF apply the standard `PivotStyleLight16` using the workbook theme and apply custom differential styles for common PivotTable roles. Additional built-in PivotTable style presets and interactive field buttons in the exported document require Excel.
 
 This path supports value fields on the column axis, automatic calendar grouping, and built-in field number formats during transfer. Fixed grouping bounds, arbitrary group members, additional value-filter types, external and data-model refresh, and named Excel table sources in a cross-workbook transfer remain Excel operations. [Working with PivotTables in the Open XML SDK](https://learn.microsoft.com/en-us/office/open-xml/spreadsheet/working-with-pivottables) · [Refreshing PivotTables in Excel](https://support.microsoft.com/en-us/excel/refresh-pivottable-data) · [Calculate values in a PivotTable](https://support.microsoft.com/en-us/office/calculate-values-in-a-pivottable-11f41417-da80-435c-a5c6-b0185e59da77)
 

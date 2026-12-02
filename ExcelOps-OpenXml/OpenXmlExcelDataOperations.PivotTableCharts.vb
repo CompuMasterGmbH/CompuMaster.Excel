@@ -1,11 +1,129 @@
 ﻿Imports System.Globalization
 Imports System.Xml.Linq
 Imports DocumentFormat.OpenXml.Packaging
+Imports DocumentFormat.OpenXml.Spreadsheet
+Imports Art = DocumentFormat.OpenXml.Drawing
+Imports Graphic = DocumentFormat.OpenXml.Drawing.Spreadsheet
 Imports ChartXml = DocumentFormat.OpenXml.Drawing.Charts
 
 Namespace ExcelOps
 
     Partial Public Class OpenXmlExcelDataOperations
+
+        ''' <summary>Creates a worksheet chart linked to a local classic PivotTable.</summary>
+        ''' <param name="reportSheetName">Worksheet containing the source PivotTable.</param>
+        ''' <param name="pivotTableName">Name of the source PivotTable.</param>
+        ''' <param name="anchor">Rectangle whose cell edges define the chart position and size.</param>
+        ''' <param name="name">Name displayed for the drawing in Excel.</param>
+        ''' <param name="chartType">Classic chart type to create.</param>
+        ''' <param name="calculationMode">Specifies how missing source formula values are handled during refresh.</param>
+        ''' <returns>The new worksheet drawing identifier.</returns>
+        ''' <remarks>Refreshes the source report and its linked charts in the same workbook operation.</remarks>
+        Public Function AddPivotChart(reportSheetName As String, pivotTableName As String, anchor As ExcelRange, name As String,
+                                      chartType As ExcelPivotChartType, calculationMode As FormulaCalculationMode) As UInteger
+            ValidateDrawingRange(anchor)
+            If String.IsNullOrWhiteSpace(name) Then Throw New ArgumentException("Expected a drawing name.", NameOf(name))
+            Xml.XmlConvert.VerifyXmlChars(name)
+            If Not [Enum].IsDefined(GetType(ExcelPivotChartType), chartType) Then Throw New ArgumentOutOfRangeException(NameOf(chartType))
+            Using LockWorkbookOperation()
+                Dim worksheet = GetWorksheetPart(reportSheetName)
+                Dim pivot = RequireWorksheetPivot(worksheet, pivotTableName)
+                Dim existingName = pivot.PivotTableDefinition.Name.Value
+                Dim target = WorkbookPart.GetIdOfPart(GetWorksheetPart(anchor.SheetName))
+                Dim id As UInteger
+                RefreshSharedWorksheetPivot(pivot, calculationMode, prepareCharts:=
+                    Sub(book)
+                        Dim sheet = DirectCast(book.GetPartById(target), WorksheetPart)
+                        id = AddPivotChartDrawing(sheet, anchor, name, chartType, reportSheetName, existingName)
+                    End Sub)
+                Return id
+            End Using
+        End Function
+
+        Private Shared Function AddPivotChartDrawing(worksheet As WorksheetPart, anchor As ExcelRange, drawingName As String,
+                                                     chartType As ExcelPivotChartType, sourceSheet As String, pivotName As String) As UInteger
+            Dim drawing = worksheet.DrawingsPart
+            If drawing Is Nothing Then
+                drawing = worksheet.AddNewPart(Of DrawingsPart)()
+                drawing.WorksheetDrawing = New Graphic.WorksheetDrawing()
+                worksheet.Worksheet.AddChild(New Drawing With {.Id = worksheet.GetIdOfPart(drawing)})
+            End If
+            Dim id = drawing.WorksheetDrawing.Descendants(Of Graphic.NonVisualDrawingProperties)().
+                Select(Function(item) If(item.Id?.Value, 0UI)).DefaultIfEmpty().Max() + 1UI
+            Dim part = drawing.AddNewPart(Of ChartPart)()
+            part.ChartSpace = New ChartXml.ChartSpace(NewPivotChartSpace(sourceSheet, pivotName, chartType).ToString(SaveOptions.DisableFormatting))
+            part.ChartSpace.Save()
+            Dim frame As New Graphic.GraphicFrame(
+                New Graphic.NonVisualGraphicFrameProperties(New Graphic.NonVisualDrawingProperties With {.Id = id, .Name = drawingName},
+                    New Graphic.NonVisualGraphicFrameDrawingProperties()),
+                New Graphic.Transform(New Art.Offset With {.X = 0L, .Y = 0L}, New Art.Extents With {.Cx = 0L, .Cy = 0L}),
+                New Art.Graphic(New Art.GraphicData(New ChartXml.ChartReference With {.Id = drawing.GetIdOfPart(part)}) With {
+                    .Uri = OpenXmlChartModel.ChartNamespace.NamespaceName}))
+            drawing.WorksheetDrawing.AppendChild(CreateWorksheetObjectAnchor(anchor, frame))
+            drawing.WorksheetDrawing.Save()
+            SaveWorksheet(worksheet.Worksheet, worksheet)
+            Return id
+        End Function
+
+        Private Shared Function NewPivotChartSpace(sourceSheet As String, pivotName As String, chartType As ExcelPivotChartType) As XElement
+            Dim chart = OpenXmlChartModel.ChartNamespace
+            Dim plotType As XElement
+            Select Case chartType
+                Case ExcelPivotChartType.Column, ExcelPivotChartType.Bar
+                    plotType = New XElement(chart + "barChart", PivotChartSetting("barDir", If(chartType = ExcelPivotChartType.Bar, "bar", "col")),
+                        PivotChartSetting("grouping", "clustered"))
+                Case ExcelPivotChartType.Line, ExcelPivotChartType.Area
+                    plotType = New XElement(chart + If(chartType = ExcelPivotChartType.Line, "lineChart", "areaChart"),
+                        PivotChartSetting("grouping", "standard"))
+                Case Else
+                    plotType = New XElement(chart + If(chartType = ExcelPivotChartType.Pie, "pieChart", "doughnutChart"))
+            End Select
+            Dim circular = chartType = ExcelPivotChartType.Pie OrElse chartType = ExcelPivotChartType.Doughnut
+            Dim series As New XElement(chart + "ser", PivotChartSetting("idx", 0), PivotChartSetting("order", 0))
+            If chartType = ExcelPivotChartType.Line Then
+                series.Add(New XElement(chart + "marker", PivotChartSetting("symbol", "none")))
+            End If
+            plotType.Add(PivotChartSetting("varyColors", If(circular, 1, 0)), series)
+            If chartType = ExcelPivotChartType.Line Then plotType.Add(PivotChartSetting("marker", 0))
+            If chartType = ExcelPivotChartType.Doughnut Then plotType.Add(PivotChartSetting("holeSize", 50))
+            Dim plot As New XElement(chart + "plotArea", New XElement(chart + "layout"), plotType)
+            If Not circular Then
+                plotType.Add(PivotChartSetting("axId", 1), PivotChartSetting("axId", 2))
+                Dim horizontal = chartType = ExcelPivotChartType.Bar
+                plot.Add(PivotChartAxis("catAx", 1, 2, If(horizontal, "l", "b")),
+                    PivotChartAxis("valAx", 2, 1, If(horizontal, "b", "l")))
+            End If
+            Dim options As XNamespace = "http://schemas.microsoft.com/office/drawing/2007/8/2/chart"
+            Return New XElement(chart + "chartSpace", New XAttribute(XNamespace.Xmlns + "c", chart.NamespaceName),
+                New XElement(chart + "pivotSource", New XElement(chart + "name", PivotChartSourceName(sourceSheet, pivotName)),
+                    PivotChartSetting("fmtId", 0)),
+                New XElement(chart + "chart", plot, New XElement(chart + "legend", PivotChartSetting("legendPos", "r")),
+                    PivotChartSetting("plotVisOnly", 1), PivotChartSetting("dispBlanksAs", "gap")),
+                New XElement(chart + "extLst", New XElement(chart + "ext",
+                    New XAttribute("uri", "{781A3756-C4B2-4CAC-9D66-4F8BD8637D16}"),
+                    New XAttribute(XNamespace.Xmlns + "c14", options.NamespaceName),
+                    New XElement(options + "pivotOptions",
+                        {"dropZoneFilter", "dropZoneCategories", "dropZoneData", "dropZoneSeries", "dropZonesVisible"}.
+                        Select(Function(setting) New XElement(options + setting, New XAttribute("val", 1)))))))
+        End Function
+
+        Private Shared Function PivotChartSourceName(sheet As String, pivotName As String) As String
+            Return "[Workbook]" & sheet & "!" & pivotName
+        End Function
+
+        Private Shared Function PivotChartSetting(name As String, value As Object) As XElement
+            Return New XElement(OpenXmlChartModel.ChartNamespace + name, New XAttribute("val", value))
+        End Function
+
+        Private Shared Function PivotChartAxis(name As String, id As Integer, other As Integer, position As String) As XElement
+            Dim chart = OpenXmlChartModel.ChartNamespace
+            Dim axis = New XElement(chart + name, PivotChartSetting("axId", id),
+                New XElement(chart + "scaling", PivotChartSetting("orientation", "minMax")), PivotChartSetting("axPos", position))
+            If name = "valAx" Then axis.Add(New XElement(chart + "majorGridlines"))
+            axis.Add(PivotChartSetting("tickLblPos", "nextTo"), PivotChartSetting("crossAx", other), PivotChartSetting("crosses", "autoZero"))
+            If name = "valAx" Then axis.Add(PivotChartSetting("crossBetween", "between"))
+            Return axis
+        End Function
 
         Private Shared Function PivotChartParts(book As WorkbookPart) As IEnumerable(Of ChartPart)
             Dim worksheets = book.WorksheetParts.Select(Function(part) part.DrawingsPart)
@@ -22,7 +140,8 @@ Namespace ExcelOps
             If separator < 0 OrElse separator = name.Length - 1 Then Return (Nothing, Nothing)
             Dim workbook = name.LastIndexOf("]"c, separator)
             Dim sheet = name.Substring(workbook + 1, separator - workbook - 1)
-            Return (sheet.Trim("'"c).Replace("''", "'"), name.Substring(separator + 1).Trim("'"c))
+            If name(0) = "'"c OrElse sheet.StartsWith("'", StringComparison.Ordinal) Then sheet = sheet.Trim("'"c).Replace("''", "'")
+            Return (sheet, name.Substring(separator + 1).Trim("'"c))
         End Function
 
         Private Shared Function SamePivotChartSource(source As (Sheet As String, Name As String), sheetName As String, tableName As String) As Boolean
@@ -53,6 +172,8 @@ Namespace ExcelOps
                     formats.Add(report, entries)
                 End If
                 RefreshPivotChartSeries(types(0), report, chartIndex, entries)
+                Dim format = model.Element(chart + "pivotSource")?.Element(chart + "fmtId")
+                If format IsNot Nothing Then format.SetAttributeValue("val", chartIndex)
                 chartIndexes(report) = chartIndex + 1
                 part.ChartSpace = New ChartXml.ChartSpace(model.ToString(SaveOptions.DisableFormatting))
                 part.ChartSpace.Save()
@@ -132,8 +253,9 @@ Namespace ExcelOps
                         extension.AddBeforeSelf(New XElement(categories), values)
                     End If
                     series.Add(nextSeries)
-                    Dim references = PivotElement("references", New XAttribute("count", group.Band.Path.Length + If(report.Measures.Length > 1, 1, 0)))
-                    If report.Measures.Length > 1 Then references.Add(PivotChartAreaReference(4294967294UI, measureIndex))
+                    Dim includeMeasure = report.Measures.Length > 1 OrElse group.Band.Path.Length = 0
+                    Dim references = PivotElement("references", New XAttribute("count", group.Band.Path.Length + If(includeMeasure, 1, 0)))
+                    If includeMeasure Then references.Add(PivotChartAreaReference(4294967294UI, measureIndex))
                     For level = 0 To group.Band.Path.Length - 1
                         references.Add(PivotChartAreaReference(CUInt(report.ColumnFields(level)), group.Band.Path(level)))
                     Next

@@ -8,7 +8,8 @@ Namespace ExcelOps
         Private Function BuildPivotReport(name As String, source As ExcelRange, sourceName As String, target As ExcelCell,
                                           layout As ExcelPivotTableLayout, mode As FormulaCalculationMode) As PivotReport
             If layout Is Nothing Then Throw New ArgumentNullException(NameOf(layout))
-            If Not [Enum].IsDefined(GetType(ExcelPivotAggregation), layout.Aggregation) Then Throw New ArgumentOutOfRangeException(NameOf(layout))
+            If Not [Enum].IsDefined(GetType(ExcelPivotAggregation), layout.Aggregation) OrElse
+                Not [Enum].IsDefined(GetType(ExcelPivotRowLayout), layout.RowLayout) Then Throw New ArgumentOutOfRangeException(NameOf(layout))
             If Not [Enum].IsDefined(GetType(FormulaCalculationMode), mode) Then Throw New ArgumentOutOfRangeException(NameOf(mode))
             Dim first = source.AddressStart
             Dim last = source.AddressEnd
@@ -405,7 +406,7 @@ Namespace ExcelOps
 
             Friend ReadOnly Property FirstDataColumn As Integer
                 Get
-                    Return If(Layout.TabularRows, RowFields.Length, 1)
+                    Return If(Layout.RowLayout = ExcelPivotRowLayout.Compact, 1, RowFields.Length)
                 End Get
             End Property
         End Class

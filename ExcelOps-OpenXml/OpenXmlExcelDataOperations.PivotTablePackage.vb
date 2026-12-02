@@ -71,7 +71,8 @@ Namespace ExcelOps
         End Sub
 
         Private Sub ApplyPivotChanges(edits As IReadOnlyList(Of PivotChange), Optional sharedAxes As Dictionary(Of Integer, PivotAxis) = Nothing,
-                                      Optional controls As PivotControl() = Nothing, Optional cacheExtensions As OpenXmlElement = Nothing)
+                                      Optional controls As PivotControl() = Nothing, Optional cacheExtensions As OpenXmlElement = Nothing,
+                                      Optional prepareCharts As Action(Of WorkbookPart) = Nothing)
             Dim operations = edits.Select(
                 Function(edit)
                     Dim sheet = edit.Worksheet
@@ -111,6 +112,7 @@ Namespace ExcelOps
                         Next
                         Dim reports = operations.Where(Function(operation) operation.Report IsNot Nothing).
                             Select(Function(operation) operation.Report).ToArray()
+                        prepareCharts?.Invoke(book)
                         RefreshPivotCharts(book, reports)
                         If controls IsNot Nothing AndAlso controls.Length > 0 Then
                             SavePivotControlSelections(book, controls, reports, sharedAxes)
@@ -323,7 +325,10 @@ Namespace ExcelOps
                 New XAttribute("useAutoFormatting", 1), New XAttribute("applyWidthHeightFormats", 1), New XAttribute("indent", 0),
                 New XAttribute("rowGrandTotals", If(layout.ShowGrandTotalColumns, 1, 0)),
                 New XAttribute("colGrandTotals", If(layout.ShowGrandTotalRow, 1, 0)),
-                New XAttribute("compact", If(layout.TabularRows, 0, 1)), New XAttribute("compactData", If(layout.TabularRows, 0, 1)), location)
+                New XAttribute("compact", If(layout.RowLayout = ExcelPivotRowLayout.Compact, 1, 0)),
+                New XAttribute("compactData", If(layout.RowLayout = ExcelPivotRowLayout.Compact, 1, 0)),
+                If(layout.RowLayout = ExcelPivotRowLayout.Outline, New XAttribute("outline", 1), Nothing),
+                If(layout.RowLayout = ExcelPivotRowLayout.Outline, New XAttribute("outlineData", 1), Nothing), location)
             Dim fields = PivotElement("pivotFields", New XAttribute("count", report.Fields.Length))
             For index = 0 To report.Fields.Length - 1
                 Dim fieldIndex = index
@@ -341,7 +346,8 @@ Namespace ExcelOps
                         field.Add(New XAttribute("defaultSubtotal", If(subtotal, 1, 0)))
                         If subtotal AndAlso (columnLevel >= 0 OrElse layout.TabularRows) Then field.Add(New XAttribute("subtotalTop", 0))
                     End If
-                    If layout.TabularRows AndAlso rowLevel >= 0 Then field.Add(New XAttribute("compact", 0), New XAttribute("outline", 0))
+                    If layout.RowLayout <> ExcelPivotRowLayout.Compact Then field.Add(New XAttribute("compact", 0))
+                    If layout.TabularRows AndAlso rowLevel >= 0 Then field.Add(New XAttribute("outline", 0))
                     Dim multiple = filter IsNot Nothing AndAlso filter.Selection.Count > 1
                     If multiple Then field.Add(New XAttribute("multipleItemSelectionAllowed", 1))
                     If report.DescendingFields.Contains(index) Then field.Add(New XAttribute("sortType", "descending"))
@@ -540,7 +546,7 @@ Namespace ExcelOps
             Dim firstColumn = report.Target.ColumnIndex
             Dim firstDataColumn = firstColumn + report.FirstDataColumn
             Dim headerRow = report.FirstDataRow - 1
-            If report.Layout.TabularRows Then
+            If report.Layout.RowLayout <> ExcelPivotRowLayout.Compact Then
                 For level = 0 To report.RowFields.Length - 1
                     WritePivotCell(rows(headerRow), firstColumn + level, report.Fields(report.RowFields(level)))
                 Next
@@ -554,7 +560,17 @@ Namespace ExcelOps
                 Next
             Else
                 If report.Measures.Length = 1 Then WritePivotCell(rows(0), firstColumn, report.Measures(0).Caption)
-                WritePivotCell(rows(0), firstDataColumn, report.Layout.ColumnCaption)
+                If report.Layout.RowLayout = ExcelPivotRowLayout.Outline Then
+                    Dim heading = report.ColumnFields.Select(Function(field) report.Fields(field))
+                    If report.Measures.Length > 1 Then heading = heading.Append("Values")
+                    Dim headingColumn = firstDataColumn
+                    For Each caption In heading.Take(report.Bounds.AddressEnd.ColumnIndex - firstDataColumn + 1)
+                        WritePivotCell(rows(0), headingColumn, caption)
+                        headingColumn += 1
+                    Next
+                Else
+                    WritePivotCell(rows(0), firstDataColumn, report.Layout.ColumnCaption)
+                End If
                 Dim previous As PivotBand = Nothing
                 For index = 0 To report.ColumnBands.Length - 1
                     Dim band = report.ColumnBands(index)
@@ -585,12 +601,12 @@ Namespace ExcelOps
                 Dim row = rows(report.FirstDataRow + index)
                 If band.Path.Length = 0 Then
                     WritePivotCell(row, firstColumn, report.Layout.TotalCaption)
-                ElseIf report.Layout.TabularRows Then
+                ElseIf report.Layout.RowLayout <> ExcelPivotRowLayout.Compact Then
                     Dim sharedDepth = PivotSharedPrefix(previousRow, band)
                     For level = sharedDepth To band.Path.Length - 1
                         WritePivotCell(row, firstColumn + level, PivotBandLabel(report, report.RowFields, band, level))
                     Next
-                    If band.Path.Length < report.RowFields.Length Then
+                    If report.Layout.TabularRows AndAlso band.Path.Length < report.RowFields.Length Then
                         Dim level = band.Path.Length - 1
                         WritePivotCell(row, firstColumn + level, Convert.ToString(PivotBandLabel(report, report.RowFields, band, level),
                             Globalization.CultureInfo.InvariantCulture) & " Total")

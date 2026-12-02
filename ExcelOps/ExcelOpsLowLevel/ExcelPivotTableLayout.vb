@@ -129,8 +129,19 @@
         ''' <summary>Gets or sets whether to show grand totals after the grouped columns.</summary>
         Public Property ShowGrandTotalColumns As Boolean = True
 
-        ''' <summary>Gets or sets whether each row field appears in its own report column.</summary>
+        ''' <summary>Gets or sets how row fields and subtotals are displayed.</summary>
+        Public Property RowLayout As ExcelPivotRowLayout
+
+        ''' <summary>Gets or sets whether the report uses tabular rows.</summary>
+        ''' <remarks>Setting this property to false selects compact rows. Use <see cref="RowLayout"/> to select outline rows.</remarks>
         Public Property TabularRows As Boolean
+            Get
+                Return RowLayout = ExcelPivotRowLayout.Tabular
+            End Get
+            Set(value As Boolean)
+                RowLayout = If(value, ExcelPivotRowLayout.Tabular, ExcelPivotRowLayout.Compact)
+            End Set
+        End Property
 
         ''' <summary>Gets or sets the row header caption.</summary>
         Public Property RowCaption As String = "Row Labels"
