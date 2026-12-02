@@ -640,9 +640,40 @@ workbook.RefreshPivotTable("Summary", "SalesPivot",
 
 Open XML writes an Excel-editable PivotTable, its source cache, and its displayed cells. Excel can open and refresh the created report. Use `AddPivotTableFromExcelTable` to follow the size of an Excel table after adding rows. The range overload keeps the same source boundaries. The source must have unique, nonempty text headers. Both APIs take an explicit formula-result policy for source cells. The engine rejects a source rectangle before changing the report when even empty cache records would exceed the configured XML part limits.
 
-Use `SetPivotTableLayout` to change the grouping or aggregation, `SetPivotTableSourceRange` to replace the worksheet source, and `RemovePivotTable` to clear the report while keeping the source data. The supported layout has one row field, an optional column field, one value field, and grand totals. Aggregations include sum, count, count numbers, average, minimum and maximum. Existing cells outside the old report block growth into their locations. For example, move a note below the report before refreshing a report whose data adds a new group.
+Use `GetPivotTableLayout` to read a supported report configuration before editing it. `SetPivotTableLayout` changes the fields and aggregations. `SetPivotTableSourceRange` replaces its worksheet source. `RemovePivotTable` clears the report while keeping the source data. Existing cells outside the old report block growth into their locations.
 
-Headless refresh replaces the selected report's cache. When multiple reports share the previous cache, the other reports retain it. To request an Excel refresh of a local shared cache, call `SetPivotTableRefreshOnOpen("Summary", "SalesPivot", true)`. Layouts with multiple value fields, nested or grouped axes, report filters or calculated display values require Excel for refresh. Date fields are treated as worksheet serials in this layout. HTML and PDF export the stored report cells and their worksheet styles. The PivotTable's own style is applied by Excel. External and data-model caches are preserved. [Working with PivotTables in the Open XML SDK](https://learn.microsoft.com/en-us/office/open-xml/spreadsheet/working-with-pivottables) · [Refreshing PivotTables in Excel](https://support.microsoft.com/en-us/excel/refresh-pivottable-data)
+```csharp
+var report = new ExcelCell("Summary", "B5", ExcelCell.ValueTypes.All);
+var layout = new ExcelPivotTableLayout(
+    new[] { "Company", "Cost center" },
+    new[]
+    {
+        new ExcelPivotValueField("Actual", caption: "Total Actual"),
+        new ExcelPivotValueField("Plan", caption: "Total Plan"),
+        new ExcelPivotValueField("Actual", caption: "Share of Actual")
+            { Display = ExcelPivotValueDisplay.PercentOfGrandTotal }
+    })
+{
+    ColumnFields = new[] { "Year", "Quarter" },
+    DateGroups = new[]
+    {
+        new ExcelPivotDateGroup("Booked", "Year", ExcelPivotDatePeriod.Year),
+        new ExcelPivotDateGroup("Booked", "Quarter", ExcelPivotDatePeriod.Quarter)
+    },
+    ReportFilters = new[] { new ExcelPivotReportFilter("Status", new object[] { "Approved" }) },
+    ValueFilters = new[] { new ExcelPivotValueFilter("Company", "Total Actual", 10) }
+};
+workbook.AddPivotTable("ControlPivot", new ExcelRange("Data", "A1:F500"),
+    report, layout, FormulaCalculationMode.UseCachedValueOnly);
+```
+
+Classic reports support nested row and column fields, value columns, compact or tabular rows, optional subtotals and grand totals, report and axis item selections, descending label order, and top or bottom group-count filters. Date grouping supports calendar years, quarters and months with automatic source bounds. Values can show a percentage of the grand, row or column total, or a running total or previous-item difference along a single-field base axis.
+
+Refreshing a local shared cache updates all of its reports in one workbook change. If a report cannot be rebuilt or expanded safely, the cache and displayed results remain unchanged. You can also ask Excel to refresh on open with `SetPivotTableRefreshOnOpen`.
+
+Use `CopySheets` or `MoveSheets` with both the report sheet and its source worksheet when transferring a range-based report to another workbook. For example, transfer `Summary` and `Data` together if the report uses `Data!A1:F500`. Transferred reports retain their shared caches and use the destination names assigned to the source sheets. A source worksheet that is still needed by a report in the original workbook cannot be moved on its own.
+
+This path supports value fields on the column axis, automatic calendar grouping, and built-in field number formats during transfer. Fixed date bounds, arbitrary group members, additional value-filter types, external and data-model refresh, and named Excel table sources in a cross-workbook transfer remain Excel operations. [Working with PivotTables in the Open XML SDK](https://learn.microsoft.com/en-us/office/open-xml/spreadsheet/working-with-pivottables) · [Refreshing PivotTables in Excel](https://support.microsoft.com/en-us/excel/refresh-pivottable-data)
 
 ## Functions that require other engines or data sources
 

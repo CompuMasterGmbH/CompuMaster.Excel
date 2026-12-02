@@ -113,4 +113,215 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
+    Friend Shared ReadOnly MultiAxisPivotRows As Object(,) = {
+        {"Company", "Center", "Year", "Quarter", "Actual", "Plan", "Status"},
+        {"West", "A", 2025, "Q1", 9, 10, "OK"},
+        {"East", "B", 2025, "Q2", 4, 7, "OK"},
+        {"West", "B", 2026, "Q1", 3, 5, "OK"},
+        {"West", "A", 2025, "Q1", 5, 4, "OK"},
+        {"East", "A", 2026, "Q2", 11, 10, "Hold"}
+    }
+
+    Friend Shared Function MultiAxisPivotLayout() As ExcelPivotTableLayout
+        Return New ExcelPivotTableLayout({"Company", "Center"}, {
+            New ExcelPivotValueField("Actual", caption:="Total Actual"),
+            New ExcelPivotValueField("Plan", caption:="Total Plan")
+        }) With {.ColumnFields = {"Year", "Quarter"},
+                 .ReportFilters = {New ExcelPivotReportFilter("Status", {"OK"})}}
+    End Function
+
+    <Test>
+    Public Sub MultiAxisPivotTablePreservesSubtotalsAndFilterAcrossRefresh()
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite) With {
+            .DisableInitialCalculation = True, .DisableCalculationEngine = False
+        }
+        Const cached = FormulaCalculationMode.UseCachedValueOnly
+        Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options),
+              snapshot As New MemoryStream()
+            workbook.AddSheet("Summary")
+            workbook.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), MultiAxisPivotRows)
+            workbook.WriteCellValue("Summary", 3, 1, "Keep separator")
+            workbook.AddPivotTable("ControlPivot", New ExcelRange("Sheet1", "A1:G6"),
+                New ExcelCell("Summary", "B5", ExcelCell.ValueTypes.All), MultiAxisPivotLayout(), cached)
+            Assert.That(workbook.GetPivotTables("Summary").Single().Address, [Is].EqualTo("B5:N14"))
+            Assert.That(workbook.LookupCellValue(Of String)("Summary", 2, 1, cached), [Is].EqualTo("Status"))
+            Assert.That(workbook.LookupCellValue(Of String)("Summary", 2, 2, cached), [Is].EqualTo("OK"))
+            Assert.That(workbook.LookupCellValue(Of Double)("Summary", 8, 4, cached), [Is].EqualTo(4))
+            Assert.That(workbook.LookupCellValue(Of Double)("Summary", 13, 12, cached), [Is].EqualTo(21))
+            Assert.That(workbook.LookupCellValue(Of Double)("Summary", 13, 13, cached), [Is].EqualTo(26))
+            workbook.WriteCellFormula("Summary", 0, 0,
+                "GETPIVOTDATA(""Total Actual"",B5,""Company"",""West"",""Center"",""B"",""Year"",2026,""Quarter"",""Q1"")", True)
+            Assert.That(workbook.LookupCellValue(Of Double)("Summary", 0, 0, cached), [Is].EqualTo(3))
+            workbook.SaveCopyTo(snapshot, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            AssertWorkbookSchema(snapshot)
+            snapshot.Position = 0
+
+            Using reopened As New OpenXmlExcelDataOperations(snapshot, options)
+                reopened.WriteCellValue("Sheet1", 1, 4, 19.0)
+                reopened.RefreshPivotTable("Summary", "ControlPivot", cached)
+                Assert.That(reopened.LookupCellValue(Of Double)("Summary", 13, 12, cached), [Is].EqualTo(31))
+                Assert.That(reopened.LookupCellValue(Of String)("Summary", 2, 2, cached), [Is].EqualTo("OK"))
+                Assert.That(reopened.LookupCellValue(Of String)("Summary", 3, 1, cached), [Is].EqualTo("Keep separator"))
+                reopened.RemovePivotTable("Summary", "ControlPivot")
+                Assert.That(reopened.IsEmptyCell(New ExcelCell("Summary", "B3", ExcelCell.ValueTypes.All)), [Is].True)
+                Assert.That(reopened.LookupCellValue(Of String)("Summary", 3, 1, cached), [Is].EqualTo("Keep separator"))
+            End Using
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub SharedPivotCacheRefreshesEveryReportInOneWorkbookChange()
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite) With {.DisableInitialCalculation = True}
+        Const cached = FormulaCalculationMode.UseCachedValueOnly
+        Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options),
+              snapshot As New MemoryStream(), saved As New MemoryStream()
+            workbook.AddSheet("First")
+            workbook.AddSheet("Second")
+            workbook.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), PivotSampleRows)
+            Dim source As New ExcelRange("Sheet1", "A1:C6")
+            workbook.AddPivotTable("FirstPivot", source, New ExcelCell("First", "B3", ExcelCell.ValueTypes.All),
+                New ExcelPivotTableLayout("Region", "Sales"), cached)
+            workbook.AddPivotTable("SecondPivot", source, New ExcelCell("Second", "B3", ExcelCell.ValueTypes.All),
+                New ExcelPivotTableLayout("Region", "Sales") With {.Aggregation = ExcelPivotAggregation.Average}, cached)
+            workbook.SaveCopyTo(snapshot, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            snapshot.Position = 0
+            Using document = SpreadsheetDocument.Open(snapshot, True)
+                Dim book = document.WorkbookPart
+                Dim pivots = book.WorksheetParts.SelectMany(Function(part) part.PivotTableParts).ToArray()
+                Dim first = pivots.Single(Function(part) part.PivotTableDefinition.Name.Value = "FirstPivot")
+                Dim second = pivots.Single(Function(part) part.PivotTableDefinition.Name.Value = "SecondPivot")
+                Dim oldCache = second.PivotTableCacheDefinitionPart
+                Dim oldId = second.PivotTableDefinition.CacheId.Value
+                second.DeletePart(oldCache)
+                second.AddPart(first.PivotTableCacheDefinitionPart)
+                second.PivotTableDefinition.CacheId = first.PivotTableDefinition.CacheId.Value
+                second.PivotTableDefinition.Save()
+                book.DeletePart(oldCache)
+                book.Workbook.PivotCaches.Elements(Of DocumentFormat.OpenXml.Spreadsheet.PivotCache)().
+                    Single(Function(item) item.CacheId.Value = oldId).Remove()
+                book.Workbook.Save()
+            End Using
+            snapshot.Position = 0
+            Using reopened As New OpenXmlExcelDataOperations(snapshot, options)
+                reopened.WriteCellValue("Sheet1", 1, 2, 19.0)
+                reopened.RefreshPivotTable("First", "FirstPivot", cached)
+                Assert.That(reopened.LookupCellValue(Of Double)("First", 5, 2, cached), [Is].EqualTo(42))
+                Assert.That(reopened.LookupCellValue(Of Double)("Second", 5, 2, cached), [Is].EqualTo(8.4))
+                reopened.SaveCopyTo(saved, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            End Using
+            AssertWorkbookSchema(saved)
+            saved.Position = 0
+            Using document = SpreadsheetDocument.Open(saved, False)
+                Assert.That(document.WorkbookPart.PivotTableCacheDefinitionParts.Count(), [Is].EqualTo(1))
+                Dim cacheIds = document.WorkbookPart.WorksheetParts.SelectMany(Function(part) part.PivotTableParts).
+                    Select(Function(part) part.PivotTableDefinition.CacheId.Value).Distinct()
+                Assert.That(cacheIds.Count(), [Is].EqualTo(1))
+            End Using
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub PivotTableCalculatesPercentagesRunningTotalsAndPreviousDifferences()
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
+        Const cached = FormulaCalculationMode.UseCachedValueOnly
+        Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options),
+              output As New MemoryStream()
+            workbook.AddSheet("Summary")
+            workbook.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), PivotSampleRows)
+            Dim layout As New ExcelPivotTableLayout({"Year"}, {
+                New ExcelPivotValueField("Sales", caption:="Sales share") With {.Display = ExcelPivotValueDisplay.PercentOfGrandTotal},
+                New ExcelPivotValueField("Sales", caption:="Running Sales") With {.Display = ExcelPivotValueDisplay.RunningTotal, .BaseField = "Year"},
+                New ExcelPivotValueField("Sales", caption:="Sales change") With {.Display = ExcelPivotValueDisplay.DifferenceFromPrevious, .BaseField = "Year"}
+            })
+            workbook.AddPivotTable("CalcPivot", New ExcelRange("Sheet1", "A1:C6"), New ExcelCell("Summary", "B3", ExcelCell.ValueTypes.All), layout, cached)
+            Assert.That(workbook.LookupCellValue(Of Double)("Summary", 3, 2, cached), [Is].EqualTo(18.0 / 32))
+            Assert.That(workbook.LookupCellValue(Of Double)("Summary", 4, 3, cached), [Is].EqualTo(32))
+            Assert.That(workbook.LookupCellValue(Of Double)("Summary", 4, 4, cached), [Is].EqualTo(-4))
+            Assert.That(workbook.IsEmptyCell(New ExcelCell("Summary", "E4", ExcelCell.ValueTypes.All)), [Is].True)
+            Assert.That(workbook.LookupCellFormat("Summary", 3, 2), Does.Contain("%"))
+            workbook.RefreshPivotTable("Summary", "CalcPivot", cached)
+            workbook.SaveCopyTo(output, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            AssertWorkbookSchema(output)
+        End Using
+    End Sub
+
+    <TestCase(False)>
+    <TestCase(True)>
+    Public Sub PivotTableTransfersWithTheSourceSheetAndMapsItsNewName(move As Boolean)
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
+        Const cached = FormulaCalculationMode.UseCachedValueOnly
+        Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options),
+              target As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options),
+              output As New MemoryStream(), sourceOutput As New MemoryStream()
+            workbook.AddSheet("Summary")
+            workbook.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), PivotSampleRows)
+            workbook.AddPivotTable("SourcePivot", New ExcelRange("Sheet1", "A1:C6"),
+                New ExcelCell("Summary", "B3", ExcelCell.ValueTypes.All), New ExcelPivotTableLayout("Region", "Sales"), cached)
+            Assert.Throws(Of NotSupportedException)(Sub() workbook.CopySheet("Summary", target))
+            Assert.That(target.WorkSheetNames(), [Is].EqualTo({"Sheet1"}))
+            Dim result = If(move, workbook.MoveSheets({"Summary", "Sheet1"}, target), workbook.CopySheets({"Summary", "Sheet1"}, target))
+            Dim summary = result.Single(Function(item) item.TargetSheetName = "Summary").TargetSheetName
+            Dim data = result.Single(Function(item) item.TargetSheetName <> "Summary").TargetSheetName
+            Assert.That(data, [Is].Not.EqualTo("Sheet1"))
+            Assert.That(target.GetPivotTables(summary).Single().SourceSheet, [Is].EqualTo(data))
+            target.WriteCellValue(data, 1, 2, 19.0)
+            target.RefreshPivotTable(summary, "SourcePivot", cached)
+            Assert.That(target.LookupCellValue(Of Double)(summary, 5, 2, cached), [Is].EqualTo(42))
+            target.SaveCopyTo(output, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            AssertWorkbookSchema(output)
+            If move Then
+                workbook.SaveCopyTo(sourceOutput, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+                sourceOutput.Position = 0
+                Using file = SpreadsheetDocument.Open(sourceOutput, False)
+                    Assert.That(file.WorkbookPart.PivotTableCacheDefinitionParts, [Is].Empty)
+                End Using
+            Else
+                Assert.That(workbook.GetPivotTables("Summary").Single().SourceSheet, [Is].EqualTo("Sheet1"))
+            End If
+        End Using
+    End Sub
+
+    Friend Shared ReadOnly PivotDateRows As Object(,) = {
+        {"Booked", "Revenue"}, {New DateTime(2025, 1, 15), 2},
+        {New DateTime(2025, 5, 12), 3}, {New DateTime(2026, 4, 4), 4}
+    }
+
+    Friend Shared Function PivotCalendarLayout() As ExcelPivotTableLayout
+        Return New ExcelPivotTableLayout({"Year", "Quarter", "Month"}, {New ExcelPivotValueField("Revenue", caption:="Total Revenue")}) With {
+            .DateGroups = {New ExcelPivotDateGroup("Booked", "Month", ExcelPivotDatePeriod.Month),
+                New ExcelPivotDateGroup("Booked", "Quarter", ExcelPivotDatePeriod.Quarter),
+                New ExcelPivotDateGroup("Booked", "Year", ExcelPivotDatePeriod.Year)}
+        }
+    End Function
+
+    <Test>
+    Public Sub PivotTableGroupsDatesByYearQuarterAndMonth()
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite) With {
+            .DisableInitialCalculation = True, .DisableCalculationEngine = False
+        }
+        Const cached = FormulaCalculationMode.UseCachedValueOnly
+        Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options),
+              snapshot As New MemoryStream()
+            workbook.AddSheet("Summary")
+            workbook.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), PivotDateRows)
+            workbook.AddPivotTable("CalendarPivot", New ExcelRange("Sheet1", "A1:B4"),
+                New ExcelCell("Summary", "B3", ExcelCell.ValueTypes.All), PivotCalendarLayout(), cached)
+            Assert.That(workbook.GetPivotTables("Summary").Single().Address, [Is].EqualTo("B3:C12"))
+            Assert.That(workbook.LookupCellValue(Of Double)("Summary", 3, 2, cached), [Is].EqualTo(5))
+            Assert.That(workbook.LookupCellValue(Of Double)("Summary", 11, 2, cached), [Is].EqualTo(9))
+            workbook.WriteCellFormula("Summary", 0, 0,
+                "GETPIVOTDATA(""Total Revenue"",B3,""Year"",2025,""Quarter"",""Q2"")", True)
+            Assert.That(workbook.LookupCellValue(Of Double)("Summary", 0, 0, cached), [Is].EqualTo(3))
+            workbook.SaveCopyTo(snapshot, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            AssertWorkbookSchema(snapshot)
+            snapshot.Position = 0
+            Using reopened As New OpenXmlExcelDataOperations(snapshot, options)
+                reopened.WriteCellValue("Sheet1", 1, 1, 12.0)
+                reopened.RefreshPivotTable("Summary", "CalendarPivot", cached)
+                Assert.That(reopened.LookupCellValue(Of Double)("Summary", 3, 2, cached), [Is].EqualTo(15))
+                Assert.That(reopened.LookupCellValue(Of Double)("Summary", 11, 2, cached), [Is].EqualTo(19))
+            End Using
+        End Using
+    End Sub
+
 End Class

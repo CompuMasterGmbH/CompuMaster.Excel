@@ -3,24 +3,123 @@
     ''' <summary>Defines the worksheet fields and appearance of a classic PivotTable.</summary>
     Public NotInheritable Class ExcelPivotTableLayout
 
+        Private _columns As IReadOnlyList(Of String) = Array.Empty(Of String)()
+
         ''' <summary>Creates a layout with one row field and one value field.</summary>
         ''' <param name="rowField">Header of the source field grouped into rows.</param>
         ''' <param name="valueField">Header of the source field to summarize.</param>
         Public Sub New(rowField As String, valueField As String)
-            Me.RowField = rowField
-            Me.ValueField = valueField
+            Me.New({rowField}, {New ExcelPivotValueField(valueField)})
         End Sub
 
-        ''' <summary>Gets the source field grouped into rows.</summary>
+        ''' <summary>Creates a layout with ordered row fields and value fields.</summary>
+        ''' <param name="rowFields">Source headers ordered from the outer to the inner row field.</param>
+        ''' <param name="valueFields">The values displayed in report order.</param>
+        Public Sub New(rowFields As IEnumerable(Of String), valueFields As IEnumerable(Of ExcelPivotValueField))
+            If rowFields Is Nothing Then Throw New ArgumentNullException(NameOf(rowFields))
+            If valueFields Is Nothing Then Throw New ArgumentNullException(NameOf(valueFields))
+            Me.RowFields = Array.AsReadOnly(rowFields.ToArray())
+            Me.ValueFields = Array.AsReadOnly(valueFields.ToArray())
+            ReportFilters = Array.Empty(Of ExcelPivotReportFilter)()
+            AxisFilters = Array.Empty(Of ExcelPivotReportFilter)()
+            DescendingFields = Array.Empty(Of String)()
+            ValueFilters = Array.Empty(Of ExcelPivotValueFilter)()
+            DateGroups = Array.Empty(Of ExcelPivotDateGroup)()
+            If Me.RowFields.Count = 0 OrElse Me.ValueFields.Count = 0 OrElse Me.ValueFields.Any(Function(item) item Is Nothing) Then
+                Throw New ArgumentException("Expected at least one row field and one value field.")
+            End If
+        End Sub
+
+        ''' <summary>Gets the outermost source field grouped into rows.</summary>
         Public ReadOnly Property RowField As String
-        ''' <summary>Gets the source field to summarize.</summary>
+            Get
+                Return RowFields(0)
+            End Get
+        End Property
+
+        ''' <summary>Gets the ordered source fields grouped into rows.</summary>
+        Public ReadOnly Property RowFields As IReadOnlyList(Of String)
+
+        ''' <summary>Gets the first source field to summarize.</summary>
         Public ReadOnly Property ValueField As String
-        ''' <summary>Gets or sets the optional source field grouped into columns.</summary>
+            Get
+                Return ValueFields(0).Field
+            End Get
+        End Property
+
+        ''' <summary>Gets the ordered summaries displayed in the report.</summary>
+        Public ReadOnly Property ValueFields As IReadOnlyList(Of ExcelPivotValueField)
+
+        ''' <summary>Gets the outermost column field or replaces the column fields with one field.</summary>
         Public Property ColumnField As String
-        ''' <summary>Gets or sets how values are summarized.</summary>
+            Get
+                Return _columns.FirstOrDefault()
+            End Get
+            Set(value As String)
+                _columns = Array.AsReadOnly(If(value Is Nothing, Array.Empty(Of String)(), {value}))
+            End Set
+        End Property
+
+        ''' <summary>Gets or sets the source fields grouped into columns, from outermost to innermost.</summary>
+        Public Property ColumnFields As IReadOnlyList(Of String)
+            Get
+                Return _columns
+            End Get
+            Set(value As IReadOnlyList(Of String))
+                _columns = Array.AsReadOnly(If(value?.ToArray(), Array.Empty(Of String)()))
+            End Set
+        End Property
+
+        ''' <summary>Gets or sets how the first value field is summarized.</summary>
         Public Property Aggregation As ExcelPivotAggregation
-        ''' <summary>Gets or sets the value caption. Null uses an aggregation label followed by the field name.</summary>
+            Get
+                Return ValueFields(0).Aggregation
+            End Get
+            Set(value As ExcelPivotAggregation)
+                ValueFields(0).Aggregation = value
+            End Set
+        End Property
+
+        ''' <summary>Gets or sets the caption of the first value field.</summary>
         Public Property ValueCaption As String
+            Get
+                Return ValueFields(0).Caption
+            End Get
+            Set(value As String)
+                ValueFields(0).Caption = value
+            End Set
+        End Property
+
+        ''' <summary>Gets or sets the selections applied in the report filter area above the PivotTable.</summary>
+        Public Property ReportFilters As IReadOnlyList(Of ExcelPivotReportFilter)
+
+        ''' <summary>Gets or sets the visible item selections for row and column fields.</summary>
+        Public Property AxisFilters As IReadOnlyList(Of ExcelPivotReportFilter)
+
+        ''' <summary>Gets or sets the row or column fields ordered by decreasing labels.</summary>
+        Public Property DescendingFields As IReadOnlyList(Of String)
+
+        ''' <summary>Gets or sets the top and bottom group-count filters, in application order.</summary>
+        Public Property ValueFilters As IReadOnlyList(Of ExcelPivotValueFilter)
+
+        ''' <summary>Gets or sets the derived calendar fields available to the report.</summary>
+        Public Property DateGroups As IReadOnlyList(Of ExcelPivotDateGroup)
+
+        ''' <summary>Gets or sets whether to show intermediate row groups with their subtotals.</summary>
+        Public Property ShowRowSubtotals As Boolean = True
+
+        ''' <summary>Gets or sets whether to show intermediate column groups with their subtotals.</summary>
+        Public Property ShowColumnSubtotals As Boolean = True
+
+        ''' <summary>Gets or sets whether to show the bottom grand total row.</summary>
+        Public Property ShowGrandTotalRow As Boolean = True
+
+        ''' <summary>Gets or sets whether to show grand totals after the grouped columns.</summary>
+        Public Property ShowGrandTotalColumns As Boolean = True
+
+        ''' <summary>Gets or sets whether each row field appears in its own report column.</summary>
+        Public Property TabularRows As Boolean
+
         ''' <summary>Gets or sets the row header caption.</summary>
         Public Property RowCaption As String = "Row Labels"
         ''' <summary>Gets or sets the header caption for an optional column field.</summary>

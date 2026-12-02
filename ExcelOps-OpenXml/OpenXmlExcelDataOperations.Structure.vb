@@ -469,9 +469,10 @@ Namespace ExcelOps
             End Select
         End Function
 
-        Private Sub ValidateWorkbookStructure(Optional allowChartSheets As Boolean = False, Optional allowSpillMetadata As Boolean = False)
+        Private Sub ValidateWorkbookStructure(Optional allowChartSheets As Boolean = False, Optional allowSpillMetadata As Boolean = False,
+                                              Optional allowPivotCaches As Boolean = False)
             For Each child In WorkbookPart.Workbook.ChildElements
-                If TypeOf child Is ExternalReferences Then Continue For
+                If TypeOf child Is ExternalReferences OrElse (allowPivotCaches AndAlso TypeOf child Is PivotCaches) Then Continue For
                 If Not IsReferenceFreeWorkbookMetadata(child) AndAlso
                    (TypeOf child Is OpenXmlUnknownElement OrElse Not StandardWorkbookElements.Contains(child.LocalName)) Then
                     Throw UnsupportedOperation("Updating references in a workbook with " & child.LocalName)
@@ -480,6 +481,7 @@ Namespace ExcelOps
             For Each relationship In WorkbookPart.Parts
                 Dim part = relationship.OpenXmlPart
                 If allowChartSheets AndAlso TypeOf part Is ChartsheetPart Then Continue For
+                If allowPivotCaches AndAlso TypeOf part Is PivotTableCacheDefinitionPart Then Continue For
                 If allowSpillMetadata AndAlso TypeOf part Is CellMetadataPart Then Continue For
                 Dim externalPart = TryCast(part, ExternalWorkbookPart)
                 Dim externalBookId = externalPart?.ExternalLink?.GetFirstChild(Of ExternalBook)()?.Id?.Value
@@ -496,7 +498,8 @@ Namespace ExcelOps
         Private Sub ValidateWorksheetStructure(part As WorksheetPart, shift As StructuralShift, Optional allowSpills As Boolean = False,
                                                Optional allowConditionalFormatting As Boolean = False,
                                                Optional replaceConditionalFormatting As Boolean = False,
-                                               Optional clearFormulaGroups As Boolean = False)
+                                               Optional clearFormulaGroups As Boolean = False,
+                                               Optional allowPivotTables As Boolean = False)
             Dim worksheet = part.Worksheet
             For Each child In worksheet.ChildElements
                 If replaceConditionalFormatting AndAlso IsConditionalFormattingContainer(child) Then Continue For
@@ -516,7 +519,8 @@ Namespace ExcelOps
 
             For Each relationship In part.Parts
                 If TypeOf relationship.OpenXmlPart Is SpreadsheetPrinterSettingsPart OrElse
-                   TypeOf relationship.OpenXmlPart Is TableDefinitionPart Then Continue For
+                   TypeOf relationship.OpenXmlPart Is TableDefinitionPart OrElse
+                   (allowPivotTables AndAlso TypeOf relationship.OpenXmlPart Is PivotTablePart) Then Continue For
                 If TypeOf relationship.OpenXmlPart Is DrawingsPart OrElse IsSupportedLegacyWorksheetPart(part, relationship) Then Continue For
                 Throw UnsupportedOperation("Updating references in a worksheet with " & relationship.OpenXmlPart.GetType().Name)
             Next
