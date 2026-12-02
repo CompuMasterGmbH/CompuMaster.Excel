@@ -45,6 +45,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="PdfPig" Version="0.1.13" />
     <Reference Include="Microsoft.Office.Interop.Excel">
       <HintPath>../ExcelOps-MicrosoftExcel/libs-NonWindowsPlatforms/Microsoft.Office.Interop.Excel.dll</HintPath>
     </Reference>
