@@ -93,9 +93,12 @@ Namespace ExcelOps
                 Dim face As SKTypeface = Nothing
                 If Not _typefaces.TryGetValue(key, face) Then
                     Dim style = If(bold, If(italic, SKFontStyle.BoldItalic, SKFontStyle.Bold), If(italic, SKFontStyle.Italic, SKFontStyle.Normal))
-                    face = SKFontManager.Default.MatchFamily(family, style)
+                    Dim fonts = SKFontManager.Default
+                    face = fonts.MatchFamily(family, style)
                     If face Is Nothing OrElse Not String.Equals(face.FamilyName, family, StringComparison.OrdinalIgnoreCase) Then
-                        If face Is Nothing Then face = SKFontManager.Default.MatchFamily(Nothing, style)
+                        If face Is Nothing Then face = fonts.MatchFamily(Nothing, style)
+                        If face Is Nothing Then face = fonts.MatchFamily("Arial", style)
+                        If face Is Nothing AndAlso fonts.FontFamilyCount > 0 Then face = fonts.MatchFamily(fonts.GetFamilyName(0), style)
                         If face Is Nothing Then Throw New InvalidOperationException("No usable font is installed for PDF export.")
                         _settings.Report($"Sheet '{_name}' substituted font '{family}' with '{face.FamilyName}'.")
                     End If

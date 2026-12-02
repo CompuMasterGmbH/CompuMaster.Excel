@@ -10,16 +10,17 @@ Namespace ExcelOps
 
         Private NotInheritable Partial Class PdfWorksheet
 
-            Private Sub DrawHeaderFooter(canvas As SKCanvas, header As String, footer As String, index As Integer, total As Integer, scale As Double)
+            Private Sub DrawHeaderFooter(canvas As SKCanvas, header As String, footer As String, index As Integer, sheetPage As Integer, total As Integer, scale As Double)
                 Dim settings = _part.Worksheet.GetFirstChild(Of HeaderFooter)()
                 Dim pageSetup = _part.Worksheet.GetFirstChild(Of PageSetup)()
-                Dim firstPage = If(If(pageSetup?.UseFirstPageNumber?.Value, False), CInt(If(pageSetup?.FirstPageNumber?.Value, 1UI)), 1)
+                Dim pageNumber = If(If(pageSetup?.UseFirstPageNumber?.Value, False),
+                    CInt(If(pageSetup?.FirstPageNumber?.Value, 1UI)) + sheetPage, index + 1)
                 Dim margins = _layout.Margins
                 Dim left = If(If(settings?.AlignWithMargins?.Value, True), margins.Left, 0)
                 Dim right = _layout.PaperWidth - If(If(settings?.AlignWithMargins?.Value, True), margins.Right, 0)
                 Dim textScale = If(If(settings?.ScaleWithDoc?.Value, True), scale, 1)
-                DrawHeaderFooterText(canvas, header, left, right, margins.Header, textScale, index + firstPage, total, bottom:=False)
-                DrawHeaderFooterText(canvas, footer, left, right, _layout.PaperHeight - margins.Footer, textScale, index + firstPage, total, bottom:=True)
+                DrawHeaderFooterText(canvas, header, left, right, margins.Header, textScale, pageNumber, total, bottom:=False)
+                DrawHeaderFooterText(canvas, footer, left, right, _layout.PaperHeight - margins.Footer, textScale, pageNumber, total, bottom:=True)
             End Sub
 
             Private Sub DrawHeaderFooterText(canvas As SKCanvas, value As String, left As Double, right As Double, edge As Double,
@@ -78,7 +79,13 @@ Namespace ExcelOps
                             copy.Append(number.ToString(_settings.Culture))
                         Case "A"c : copy.Append(_name)
                         Case "F"c : copy.Append(Path.GetFileName(_owner.WorkbookFilePath))
-                        Case "Z"c : copy.Append(Path.GetDirectoryName(_owner.WorkbookFilePath))
+                        Case "Z"c
+                            Dim directory = Path.GetDirectoryName(_owner.WorkbookFilePath)
+                            If Not String.IsNullOrEmpty(directory) Then
+                                copy.Append(directory)
+                                Dim last = directory(directory.Length - 1)
+                                If last <> Path.DirectorySeparatorChar AndAlso last <> Path.AltDirectorySeparatorChar Then copy.Append(Path.DirectorySeparatorChar)
+                            End If
                         Case "D"c : copy.Append(_settings.Timestamp.ToString("d", _settings.Culture))
                         Case "T"c : copy.Append(_settings.Timestamp.ToString("t", _settings.Culture))
                         Case "B"c, "I"c, "U"c, "E"c, "S"c
@@ -129,7 +136,7 @@ Namespace ExcelOps
                         Dim y = CSng(If(bottom, edge - lineHeights.Sum(), edge))
                         For lineIndex = 0 To lines.Count - 1
                             Dim line = lines(lineIndex)
-                            Dim width As Single
+                            Dim width As Single = 0
                             For Each run In line
                                 Using font = CreateFont(run.Style.Family, CSng(run.Style.Size * scale), run.Style.Bold, run.Style.Italic)
                                     width += font.MeasureText(run.Text)

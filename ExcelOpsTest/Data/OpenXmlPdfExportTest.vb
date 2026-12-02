@@ -122,6 +122,47 @@ Public Class OpenXmlPdfExportTest
         End Using
     End Sub
 
+    <Test>
+    Public Sub ExportPdf_UpdatesHeaderAndFooterFieldsOnSelectedPages()
+        Dim source = Path.Combine(Path.GetTempPath(), "PdfHdr-" & Guid.NewGuid().ToString("N").Substring(0, 8) & ".xlsx")
+        Try
+            Using contents = PdfBook()
+                File.WriteAllBytes(source, contents.ToArray())
+            End Using
+            Using document = SpreadsheetDocument.Open(source, True)
+                Dim book = document.WorkbookPart
+                Dim definition = book.Workbook.Sheets.Elements(Of Sheet)().First()
+                definition.Name = "Renamed"
+                For Each name In book.Workbook.DefinedNames.Elements(Of DefinedName)()
+                    name.Text = name.Text.Replace("First!", "Renamed!")
+                Next
+                Dim sheet = DirectCast(book.GetPartById(definition.Id.Value), WorksheetPart).Worksheet
+                Dim setup = sheet.GetFirstChild(Of PageSetup)()
+                setup.FirstPageNumber = 8UI
+                setup.UseFirstPageNumber = True
+                sheet.GetFirstChild(Of HeaderFooter)().Remove()
+                sheet.AddChild(New HeaderFooter(
+                    New FirstHeader("&LFirstVariant &A&RNumber &P"),
+                    New EvenHeader("&LEvenVariant &A&RNumber &P"),
+                    New EvenFooter("&LFile &F&C&08Folder &Z&RTotal &N Offset &P+2 &&")) With {
+                        .DifferentFirst = True, .DifferentOddEven = True})
+            End Using
+            Dim loadOptions As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {.DisableInitialCalculation = True}
+            Using workbook As New OpenXmlExcelDataOperations(source, ExcelDataOperationsBase.OpenMode.OpenExistingFile, loadOptions),
+                  output As New MemoryStream()
+                workbook.ExportSheetToPdfStream("Renamed", output, New ExcelPdfExportOptions With {.FromPageIndex = 1, .ToPageIndex = 1})
+                Using pdf = PdfDocument.Open(output.ToArray())
+                    Assert.That(pdf.NumberOfPages, [Is].EqualTo(1))
+                    Dim content = PageText(pdf, 1)
+                    Assert.That(content, Does.Contain("EvenVariant Renamed").And.Contain("Number 9").And.Contain("Total 2 Offset 11 &"))
+                    Assert.That(content, Does.Contain("File " & Path.GetFileName(source)).And.Contain("Folder " & Path.GetTempPath()))
+                End Using
+            End Using
+        Finally
+            File.Delete(source)
+        End Try
+    End Sub
+
     Private Shared Function FileBytes(path As String) As Byte()
         Return IO.File.ReadAllBytes(path)
     End Function

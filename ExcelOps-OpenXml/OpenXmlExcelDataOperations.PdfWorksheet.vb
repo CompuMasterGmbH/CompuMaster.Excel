@@ -94,8 +94,8 @@ Namespace ExcelOps
                     Next
                 Next
                 canvas.Restore()
-                Dim headerFooter = _layout.HeaderFooterForPage(sheetPage)
-                DrawHeaderFooter(canvas, headerFooter.Header, headerFooter.Footer, index, total, scale)
+                Dim headerFooter = _layout.HeaderFooterForPage(index)
+                DrawHeaderFooter(canvas, headerFooter.Header, headerFooter.Footer, index, sheetPage, total, scale)
             End Sub
 
             Private Shared Function PageBands(content As OpenXmlPrintPagination.Band, repeated As OpenXmlPrintPagination.Band?, positions As Double()) As PdfPageBand()
