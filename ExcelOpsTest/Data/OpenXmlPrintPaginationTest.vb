@@ -15,6 +15,15 @@ Public Class OpenXmlPrintPaginationTest
         Assert.That(plan.Pages.All(Function(page) page.RepeatedRows.HasValue AndAlso page.RepeatedRows.Value.First = 0), [Is].True)
     End Sub
 
+    <TestCase(75, 1)>
+    <TestCase(125, 4)>
+    Public Sub ScalesPrintedHeadingsBeforeSplittingColumns(zoom As Integer, expectedPages As Integer)
+        Dim rows As New Pagination.Axis({10.0}, New Pagination.Band(0, 1), Nothing, Array.Empty(Of Integer)())
+        Dim columns As New Pagination.Axis({20.0, 20.0, 20.0, 20.0}, New Pagination.Band(0, 4), Nothing, Array.Empty(Of Integer)(), headingLength:=26.0)
+        Dim plan = Pagination.Plan(rows, columns, 80, 60, zoom, Nothing, Nothing, False)
+        Assert.That(plan.Pages.Count, [Is].EqualTo(expectedPages))
+    End Sub
+
     <Test>
     Public Sub FitsTheColumnsAndIgnoresManualBreaks()
         Dim rows As New Pagination.Axis({10.0, 10.0, 10.0, 10.0}, New Pagination.Band(0, 4), Nothing, {2})

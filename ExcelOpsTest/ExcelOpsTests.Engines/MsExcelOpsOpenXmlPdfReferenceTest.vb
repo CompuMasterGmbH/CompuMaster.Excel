@@ -138,7 +138,13 @@ Namespace ExcelOpsTests.Engines
                         Assert.That(text, Does.Not.Contain("HiddenMarker").And.Not.Contain(If(number = 1, "PageTwoMarker", "PageOneMarker")))
                         If number = 1 Then
                             Assert.That(text, Does.Contain("FirstChart").And.Contain("12" & culture.NumberFormat.NumberDecimalSeparator & "5%"))
-                            Assert.That(rendered.GetImages().Any(), [Is].True)
+                            Dim referenceImage = baseline.GetImages().Single().Bounds
+                            Dim renderedImage = rendered.GetImages().Single().Bounds
+                            Assert.That(renderedImage.Left, [Is].EqualTo(referenceImage.Left).Within(1.5), "cropped picture left")
+                            Assert.That(renderedImage.Width, [Is].EqualTo(referenceImage.Width).Within(1), "cropped picture width")
+                            Assert.That(rendered.Height - renderedImage.Top,
+                                        [Is].EqualTo(baseline.Height - referenceImage.Top).Within(3), "cropped picture top")
+                            Assert.That(renderedImage.Height, [Is].EqualTo(referenceImage.Height).Within(3), "cropped picture height")
                         End If
                     Next
                 End Using

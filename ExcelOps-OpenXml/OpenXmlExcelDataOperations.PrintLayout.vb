@@ -7,26 +7,28 @@ Imports SkiaSharp
 Namespace ExcelOps
 
     Partial Public Class OpenXmlExcelDataOperations
+        Private Const PrintedRowHeadingWidth As Double = 26.0
+        Private Const PrintedColumnHeadingHeight As Double = 15.0
 
         Friend NotInheritable Class WorksheetPrintLayout
             Friend ReadOnly PaperWidth As Double
             Friend ReadOnly PaperHeight As Double
             Friend ReadOnly Margins As (Left As Double, Top As Double, Right As Double, Bottom As Double, Header As Double, Footer As Double)
             Friend ReadOnly Sections As IReadOnlyList(Of OpenXmlPrintPagination)
-            Friend ReadOnly DigitWidth As Integer
+            Friend ReadOnly DigitAdvance As Double?
             Friend ReadOnly RowPositions As Double()
             Friend ReadOnly ColumnPositions As Double()
             Private ReadOnly _headerFooter As HeaderFooter
 
             Friend Sub New(paper As (Width As Double, Height As Double),
                            margins As (Left As Double, Top As Double, Right As Double, Bottom As Double, Header As Double, Footer As Double),
-                           sections As IReadOnlyList(Of OpenXmlPrintPagination), headerFooter As HeaderFooter, rows As Double(), columns As Double(), digitWidth As Integer)
+                           sections As IReadOnlyList(Of OpenXmlPrintPagination), headerFooter As HeaderFooter, rows As Double(), columns As Double(), digitAdvance As Double?)
                 PaperWidth = paper.Width
                 PaperHeight = paper.Height
                 Me.Margins = margins
                 Me.Sections = sections
                 _headerFooter = headerFooter
-                Me.DigitWidth = digitWidth
+                Me.DigitAdvance = digitAdvance
                 RowPositions = PrintPositions(rows)
                 ColumnPositions = PrintPositions(columns)
             End Sub
@@ -50,17 +52,17 @@ Namespace ExcelOps
                 Dim sheet = worksheet.Worksheet
                 Dim sheetIndex = WorkbookSheets().FindIndex(Function(entry) String.Equals(entry.Name?.Value, sheetName, StringComparison.OrdinalIgnoreCase))
                 Dim areaName = If(ignorePrintAreas, Nothing, LookupPrintName(sheetIndex, "_xlnm.Print_Area"))
-                Dim digitWidth = ReadPrintDigitWidth(sheetName, reportDiagnostic)
+                Dim digitAdvance = ReadPrintDigitAdvance(sheetName, reportDiagnostic)
                 Dim areas As ExcelRange()
                 If String.IsNullOrWhiteSpace(areaName) Then
-                    Dim last = ReadPrintLastCell(sheetName, worksheet, digitWidth)
+                    Dim last = ReadPrintLastCell(sheetName, worksheet, digitAdvance)
                     areas = {New ExcelRange(New ExcelCell(sheetName, 0, 0, ExcelCell.ValueTypes.All), last)}
                 Else
                     areas = SplitPrintReferences(areaName, sheetName).Select(Function(text) New ExcelRange(sheetName, text.Replace("$", String.Empty))).ToArray()
                 End If
                 Dim titles = ReadPrintTitles(LookupPrintName(sheetIndex, "_xlnm.Print_Titles"), sheetName)
                 Dim rows = ReadPrintRowSizes(sheet, areas.Max(Function(area) area.AddressEnd.RowIndex) + 1, titles.Rows)
-                Dim columns = ReadPrintColumnSizes(sheet, areas.Max(Function(area) area.AddressEnd.ColumnIndex) + 1, titles.Columns, digitWidth)
+                Dim columns = ReadPrintColumnSizes(sheet, areas.Max(Function(area) area.AddressEnd.ColumnIndex) + 1, titles.Columns, digitAdvance)
                 Dim rowBreaks = sheet.GetFirstChild(Of RowBreaks)()?.Elements(Of Break)().
                     Where(Function(item) If(item.ManualPageBreak?.Value, False)).Select(Function(item) CInt(item.Id.Value)).ToArray()
                 Dim columnBreaks = sheet.GetFirstChild(Of ColumnBreaks)()?.Elements(Of Break)().
@@ -81,22 +83,22 @@ Namespace ExcelOps
                 Dim plans As New List(Of OpenXmlPrintPagination)
                 For Each area In areas
                     Dim rowAxis As New OpenXmlPrintPagination.Axis(rows, New OpenXmlPrintPagination.Band(area.AddressStart.RowIndex, area.AddressEnd.RowIndex + 1),
-                                                                  titles.Rows, If(rowBreaks, Array.Empty(Of Integer)()))
+                                                                  titles.Rows, If(rowBreaks, Array.Empty(Of Integer)()), If(headings, PrintedColumnHeadingHeight, 0.0))
                     Dim columnAxis As New OpenXmlPrintPagination.Axis(columns, New OpenXmlPrintPagination.Band(area.AddressStart.ColumnIndex, area.AddressEnd.ColumnIndex + 1),
-                                                                     titles.Columns, If(columnBreaks, Array.Empty(Of Integer)()))
-                    plans.Add(OpenXmlPrintPagination.Plan(rowAxis, columnAxis, paper.Width - margins.Left - margins.Right - If(headings, 26.0, 0.0),
-                                                         paper.Height - margins.Top - margins.Bottom - If(headings, 15.0, 0.0), CInt(If(setup?.Scale?.Value, 100UI)),
+                                                                     titles.Columns, If(columnBreaks, Array.Empty(Of Integer)()), If(headings, PrintedRowHeadingWidth, 0.0))
+                    plans.Add(OpenXmlPrintPagination.Plan(rowAxis, columnAxis, paper.Width - margins.Left - margins.Right,
+                                                         paper.Height - margins.Top - margins.Bottom, CInt(If(setup?.Scale?.Value, 100UI)),
                                                          fitWidth, fitHeight, If(setup?.PageOrder?.Value, PageOrderValues.DownThenOver) = PageOrderValues.OverThenDown))
                 Next
-                Return New WorksheetPrintLayout(paper, margins, plans, TryCast(sheet.GetFirstChild(Of HeaderFooter)()?.CloneNode(True), HeaderFooter), rows, columns, digitWidth)
+                Return New WorksheetPrintLayout(paper, margins, plans, TryCast(sheet.GetFirstChild(Of HeaderFooter)()?.CloneNode(True), HeaderFooter), rows, columns, digitAdvance)
             End SyncLock
         End Function
 
-        Private Function ReadPrintLastCell(sheetName As String, worksheet As WorksheetPart, digitWidth As Integer) As ExcelCell
+        Private Function ReadPrintLastCell(sheetName As String, worksheet As WorksheetPart, digitAdvance As Double?) As ExcelCell
             Dim last = LookupLastCell(sheetName)
             Dim drawing = worksheet.DrawingsPart
             If drawing Is Nothing Then Return last
-            Dim grid As New ChartGrid(worksheet, digitWidth, useExactRowPoints:=True)
+            Dim grid = CreatePrintDrawingGrid(worksheet, digitAdvance)
             Dim row = last.RowIndex
             Dim column = last.ColumnIndex
             For Each anchor In ReadWorksheetDrawing(drawing).Elements()
@@ -106,6 +108,14 @@ Namespace ExcelOps
                 column = Math.Max(column, PrintAnchorEndCell(bounds.Value.Right, grid.Columns.Value))
             Next
             Return New ExcelCell(sheetName, row, column, ExcelCell.ValueTypes.All)
+        End Function
+
+        Private Shared Function CreatePrintDrawingGrid(worksheet As WorksheetPart, digitAdvance As Double?) As ChartGrid
+            Return New ChartGrid(worksheet, useExactRowPoints:=True,
+                readColumnPositions:=Function()
+                                         Dim sizes = ReadPrintColumnSizes(worksheet.Worksheet, ColumnCount, Nothing, digitAdvance)
+                                         Return PrintPositions(sizes).Select(Function(point) CLng(Math.Round(point * 12700))).ToArray()
+                                     End Function)
         End Function
 
         Private Shared Function PrintAnchorEndCell(pixel As Double, positions As Long()) As Integer
@@ -186,38 +196,47 @@ Namespace ExcelOps
             Return sizes
         End Function
 
-        Private Shared Function ReadPrintColumnSizes(sheet As Worksheet, count As Integer, titles As OpenXmlPrintPagination.Band?, maximumDigitWidth As Integer) As Double()
+        Private Shared Function ReadPrintColumnSizes(sheet As Worksheet, count As Integer, titles As OpenXmlPrintPagination.Band?, digitAdvance As Double?) As Double()
             count = Math.Max(count, If(titles?.AfterLast, 0))
-
-            Dim defaultPixels = DefaultChartColumnWidth(sheet.GetFirstChild(Of SheetFormatProperties)(), maximumDigitWidth)
-            Dim sizes = Enumerable.Repeat(defaultPixels * 0.75, count).ToArray()
+            Dim format = sheet.GetFirstChild(Of SheetFormatProperties)()
+            Dim digitWidthInPixels = If(digitAdvance.HasValue, Math.Max(1, CInt(Math.Round(digitAdvance.GetValueOrDefault() / 0.75))), 7)
+            Dim defaultWidth = If(format?.DefaultColumnWidth Is Nothing,
+                DefaultChartColumnWidth(format, digitWidthInPixels) * 0.75, PrintColumnWidth(format.DefaultColumnWidth.Value, digitAdvance))
+            Dim sizes = Enumerable.Repeat(defaultWidth, count).ToArray()
             Dim columnSettings = sheet.GetFirstChild(Of Columns)()
             If columnSettings IsNot Nothing Then
                 For Each column In columnSettings.Elements(Of Column)()
-                    Dim pixels = If(If(column.Hidden?.Value, False), 0L,
-                                    If(column.Width Is Nothing, defaultPixels, ColumnWidthInPixels(column.Width.Value, maximumDigitWidth)))
+                    Dim width = If(If(column.Hidden?.Value, False), 0.0,
+                                   If(column.Width Is Nothing, defaultWidth, PrintColumnWidth(column.Width.Value, digitAdvance)))
                     For index = CInt(column.Min.Value) - 1 To Math.Min(count, CInt(column.Max.Value)) - 1
-                        sizes(index) = pixels * 0.75
+                        sizes(index) = width
                     Next
                 Next
             End If
             Return sizes
         End Function
 
-        Private Function ReadPrintDigitWidth(sheetName As String, reportDiagnostic As Action(Of String)) As Integer
+        Private Shared Function PrintColumnWidth(width As Double, digitAdvance As Double?) As Double
+            ' Use the font's precision in print units. Screen rounding accumulates across worksheet columns.
+            Return If(digitAdvance.HasValue, width * digitAdvance.Value, ColumnWidthInPixels(width, 7) * 0.75)
+        End Function
+
+        Private Function ReadPrintDigitAdvance(sheetName As String, reportDiagnostic As Action(Of String)) As Double?
             Dim styles = CurrentStyles
             Dim normal = styles?.CellStyles?.Elements(Of CellStyle)().FirstOrDefault(Function(style) If(style.BuiltinId?.Value, UInteger.MaxValue) = 0UI)
             Dim normalFormat = styles?.CellStyleFormats?.Elements(Of CellFormat)().ElementAtOrDefault(CInt(If(normal?.FormatId?.Value, 0UI)))
             Dim font = styles?.Fonts?.Elements(Of Font)().ElementAtOrDefault(CInt(If(normalFormat?.FontId?.Value, 0UI)))
             Dim family = font?.FontName?.Val?.Value
-            If String.IsNullOrEmpty(family) Then Return 7
+            If String.IsNullOrEmpty(family) Then Return Nothing
             Using face = SKFontManager.Default.MatchFamily(family, SKFontStyle.Normal)
                 If face Is Nothing OrElse Not String.Equals(face.FamilyName, family, StringComparison.OrdinalIgnoreCase) Then
                     reportDiagnostic?.Invoke($"Sheet '{sheetName}' uses the fallback column-width metric because Normal font '{family}' is unavailable.")
-                    Return 7
+                    Return Nothing
                 End If
-                Using digitFont As New SKFont(face, CSng(Math.Max(1, Math.Min(409, If(font?.FontSize?.Val?.Value, 11.0))) / 0.75))
-                    Return Math.Max(1, CInt(Math.Round("0123456789".Max(Function(digit) digitFont.MeasureText(digit.ToString())), MidpointRounding.AwayFromZero)))
+                Using digitFont As New SKFont(face, CSng(Math.Max(1, Math.Min(409, If(font?.FontSize?.Val?.Value, 11.0))))) With {
+                    .LinearMetrics = True, .Subpixel = True, .Hinting = SKFontHinting.None}
+                    Dim advance = "0123456789".Max(Function(digit) digitFont.MeasureText(digit.ToString()))
+                    Return If(advance > 0, CType(advance, Double?), Nothing)
                 End Using
             End Using
         End Function

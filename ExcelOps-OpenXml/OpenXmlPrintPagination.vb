@@ -19,12 +19,15 @@
             Friend ReadOnly Content As Band
             Friend ReadOnly Titles As Band?
             Friend ReadOnly ManualBreaks As IReadOnlyCollection(Of Integer)
+            Friend ReadOnly HeadingLength As Double
 
-            Friend Sub New(sizes As IReadOnlyList(Of Double), content As Band, titles As Band?, manualBreaks As IReadOnlyCollection(Of Integer))
+            Friend Sub New(sizes As IReadOnlyList(Of Double), content As Band, titles As Band?, manualBreaks As IReadOnlyCollection(Of Integer),
+                           Optional headingLength As Double = 0)
                 Me.Sizes = sizes
                 Me.Content = content
                 Me.Titles = titles
                 Me.ManualBreaks = manualBreaks
+                Me.HeadingLength = headingLength
             End Sub
         End Class
 
@@ -91,7 +94,7 @@
             Dim result As New List(Of (Content As Band, Repeated As Band?))
             Dim breaks As New HashSet(Of Integer)(If(useManualBreaks, axis.ManualBreaks, Array.Empty(Of Integer)()))
             Dim position = axis.Content.First
-            Dim unscaledLength = pageLength * 100.0 / scalePercent
+            Dim unscaledLength = pageLength * 100.0 / scalePercent - axis.HeadingLength
             While position < axis.Content.AfterLast
                 Dim start = position
                 Dim visibleLength As Double = 0

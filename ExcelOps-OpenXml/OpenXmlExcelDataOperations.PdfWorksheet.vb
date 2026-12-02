@@ -69,8 +69,8 @@ Namespace ExcelOps
                 Dim rows = PageBands(page.Rows, page.RepeatedRows, _layout.RowPositions)
                 Dim columns = PageBands(page.Columns, page.RepeatedColumns, _layout.ColumnPositions)
                 Dim headings = If(_printOptions?.Headings?.Value, False)
-                Dim headingWidth = If(headings, 26.0, 0.0)
-                Dim headingHeight = If(headings, 15.0, 0.0)
+                Dim headingWidth = If(headings, PrintedRowHeadingWidth, 0.0)
+                Dim headingHeight = If(headings, PrintedColumnHeadingHeight, 0.0)
                 Dim x = margins.Left
                 Dim y = margins.Top
                 Dim gridWidth = (headingWidth + columns.Sum(Function(band) band.Length)) * scale

@@ -93,7 +93,7 @@ Namespace ExcelOps
                 Dim key = (rows.First, rows.AfterLast, columns.First, columns.AfterLast)
                 Dim drawings As List(Of PdfDrawing) = Nothing
                 If Not _drawings.TryGetValue(key, drawings) Then
-                    If _drawingGrid Is Nothing Then _drawingGrid = New ChartGrid(_part, _layout.DigitWidth, useExactRowPoints:=True)
+                    If _drawingGrid Is Nothing Then _drawingGrid = CreatePrintDrawingGrid(_part, _layout.DigitAdvance)
                     Const pointsPerPixel As Double = 0.75
                     Dim left = _layout.ColumnPositions(columns.First)
                     Dim top = _layout.RowPositions(rows.First)

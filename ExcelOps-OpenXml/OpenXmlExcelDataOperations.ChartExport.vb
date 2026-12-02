@@ -213,11 +213,12 @@ Namespace ExcelOps
             Friend ReadOnly Rows As Lazy(Of Long())
             Friend ReadOnly Columns As Lazy(Of Long())
 
-            Friend Sub New(worksheet As WorksheetPart, Optional digitWidth As Integer = 7, Optional useExactRowPoints As Boolean = False)
+            Friend Sub New(worksheet As WorksheetPart, Optional useExactRowPoints As Boolean = False,
+                           Optional readColumnPositions As Func(Of Long()) = Nothing)
                 Dim format = worksheet.Worksheet.GetFirstChild(Of SheetFormatProperties)()
                 Rows = New Lazy(Of Long())(Function() ReadChartRowPositions(GetSheetData(worksheet), format, useExactRowPoints))
-                Columns = New Lazy(Of Long())(Function() ReadChartColumnPositions(
-                    worksheet.Worksheet.GetFirstChild(Of Columns)(), DefaultChartColumnWidth(format, digitWidth), digitWidth))
+                Columns = New Lazy(Of Long())(If(readColumnPositions, Function() ReadChartColumnPositions(
+                    worksheet.Worksheet.GetFirstChild(Of Columns)(), DefaultChartColumnWidth(format), 7)))
             End Sub
 
             Friend Function Rectangle(firstRow As Integer, lastRow As Integer, firstColumn As Integer, lastColumn As Integer) As ChartRectangle

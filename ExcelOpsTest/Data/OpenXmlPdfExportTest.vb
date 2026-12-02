@@ -163,6 +163,73 @@ Public Class OpenXmlPdfExportTest
         End Try
     End Sub
 
+    <TestCase(1UI, 612, 792)>
+    <TestCase(5UI, 612, 1008)>
+    <TestCase(8UI, 842, 1191)>
+    <TestCase(9UI, 595, 842)>
+    <TestCase(11UI, 420, 595)>
+    Public Sub ExportPdf_UsesTheSavedPaperSizeInLandscape(paperSize As UInteger, portraitWidth As Integer, portraitHeight As Integer)
+        Using source = PdfBook()
+            Using document = SpreadsheetDocument.Open(source, True)
+                Dim sheet = document.WorkbookPart.WorksheetParts.ElementAt(1).Worksheet
+                sheet.GetFirstChild(Of PageSetup)().PaperSize = paperSize
+            End Using
+            source.Position = 0
+            Using workbook = OpenPdfBook(source), output As New MemoryStream()
+                workbook.ExportSheetToPdfStream("Second", output)
+                Using pdf = PdfDocument.Open(output.ToArray())
+                    Assert.That(pdf.NumberOfPages, [Is].EqualTo(1))
+                    Assert.That(pdf.GetPage(1).Width, [Is].EqualTo(portraitHeight).Within(1))
+                    Assert.That(pdf.GetPage(1).Height, [Is].EqualTo(portraitWidth).Within(1))
+                End Using
+            End Using
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub ExportPdf_UsesPrintedHeadingsAndGridlinesWithZoom()
+        Using source = PdfBook()
+            Using document = SpreadsheetDocument.Open(source, True)
+                Dim sheet = document.WorkbookPart.WorksheetParts.ElementAt(1).Worksheet
+                sheet.AddChild(New PrintOptions With {.Headings = True, .GridLines = True})
+                sheet.GetFirstChild(Of PageSetup)().Scale = 125UI
+            End Using
+            source.Position = 0
+            Using workbook = OpenPdfBook(source), output As New MemoryStream()
+                workbook.ExportSheetToPdfStream("Second", output)
+                Using pdf = PdfDocument.Open(output.ToArray())
+                    Assert.That(pdf.NumberOfPages, [Is].EqualTo(1))
+                    Dim page = pdf.GetPage(1)
+                    Dim words = page.GetWords().Select(Function(word) word.Text).ToArray()
+                    Assert.That(words, Does.Contain("A").And.Contain("1").And.Contain("SecondMarker"))
+                    Assert.That(page.Paths.Any(Function(path) path.IsStroked), [Is].True, "printed grid lines")
+                End Using
+            End Using
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub ExportPdf_ReportsAnUnsupportedHeaderImageField()
+        Using source = PdfBook()
+            Using document = SpreadsheetDocument.Open(source, True)
+                Dim sheet = document.WorkbookPart.WorksheetParts.ElementAt(1).Worksheet
+                sheet.AddChild(New HeaderFooter(New OddHeader("&C&G")))
+            End Using
+            source.Position = 0
+            Using workbook = OpenPdfBook(source), output As New MemoryStream()
+                Dim failure = Assert.Throws(Of NotSupportedException)(Sub() workbook.ExportSheetToPdfStream("Second", output))
+                Assert.That(failure.Message, Does.Contain("&G"))
+                Assert.That(output.Length, [Is].Zero)
+                Dim messages As New List(Of String)
+                workbook.ExportSheetToPdfStream("Second", output, New ExcelPdfExportOptions With {.ReportDiagnostic = AddressOf messages.Add})
+                Assert.That(messages.Single(), Does.Contain("&G"))
+                Using pdf = PdfDocument.Open(output.ToArray())
+                    Assert.That(PageText(pdf, 1), Does.Contain("SecondMarker"))
+                End Using
+            End Using
+        End Using
+    End Sub
+
     Private Shared Function FileBytes(path As String) As Byte()
         Return IO.File.ReadAllBytes(path)
     End Function
