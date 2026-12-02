@@ -190,6 +190,16 @@ Namespace ExcelOps
                                       ResolvePivotTableSource(sourceName)))
             Dim report = BuildPivotReport(existing.PivotTableDefinition.Name.Value, range, sourceName, oldBounds.AddressStart, layout, mode)
             report.RefreshOnOpen = If(cache.RefreshOnLoad?.Value, False)
+            Dim fields = cache.CacheFields.Elements(Of CacheField)().Select(Function(field) DecodeText(field.Name.Value)).ToArray()
+            For Each stored In existing.PivotTableDefinition.DataFields.Elements(Of DataField)()
+                Dim numberFormat = stored.NumberFormatId?.Value
+                If Not numberFormat.HasValue OrElse numberFormat.Value < 164UI Then Continue For
+                Dim caption = DecodeText(stored.Name?.Value)
+                Dim fieldName = fields(PivotStoredFieldIndex(fields, PivotAttributeValue(stored, "fld")))
+                Dim measure = report.Measures.SingleOrDefault(Function(item) String.Equals(item.Caption, caption, StringComparison.OrdinalIgnoreCase) AndAlso
+                    String.Equals(report.Fields(item.Field), fieldName, StringComparison.OrdinalIgnoreCase))
+                If measure IsNot Nothing Then measure.CustomNumberFormatId = numberFormat
+            Next
             ValidatePivotReportArea(worksheet, report, oldBounds, existing)
             Return New PivotChange(worksheet, existing, oldBounds, report)
         End Function

@@ -391,7 +391,7 @@ Namespace ExcelOps
                     New XAttribute("baseField", System.Math.Max(measure.BaseField, 0)),
                     New XAttribute("baseItem", If(measure.Display = ExcelPivotValueDisplay.DifferenceFromPrevious, 1048828, 0)),
                     If(measure.Display = ExcelPivotValueDisplay.Normal, Nothing, New XAttribute("showDataAs", PivotDisplayToken(measure.Display))),
-                    If(IsPivotPercentage(measure.Display), New XAttribute("numFmtId", 10), Nothing)))))
+                    If(PivotValueNumberFormat(measure).HasValue, New XAttribute("numFmtId", PivotValueNumberFormat(measure).Value), Nothing)))))
             If layout.StyleName IsNot Nothing Then
                 definition.Add(PivotElement("pivotTableStyleInfo", New XAttribute("name", EncodeText(layout.StyleName)),
                     New XAttribute("showRowHeaders", 1), New XAttribute("showColHeaders", 1),
@@ -473,6 +473,10 @@ Namespace ExcelOps
                 display = ExcelPivotValueDisplay.PercentOfColumnTotal
         End Function
 
+        Private Shared Function PivotValueNumberFormat(measure As PivotMeasure) As UInteger?
+            Return If(measure.CustomNumberFormatId, If(IsPivotPercentage(measure.Display), CType(10UI, UInteger?), Nothing))
+        End Function
+
         Private Shared Function PivotAggregationToken(aggregation As ExcelPivotAggregation) As String
             Select Case aggregation
                 Case ExcelPivotAggregation.CountNumbers : Return "countNums"
@@ -520,7 +524,7 @@ Namespace ExcelOps
             Dim displayColumns = report.ColumnBands.Select(Function(band, index) (Band:=band, Offset:=index)).
                 ToDictionary(Function(item) item.Band, Function(item) first.ColumnIndex + report.FirstDataColumn + item.Offset * report.Measures.Length)
             Dim styles As Stylesheet = Nothing
-            Dim percentageStyles As New Dictionary(Of UInteger, UInteger)
+            Dim valueStyles As New Dictionary(Of (Style As UInteger, Format As UInteger), UInteger)
             For Each entry In PivotDisplayEntries(report)
                 Dim row As Integer
                 Dim column As Integer
@@ -528,7 +532,8 @@ Namespace ExcelOps
                 Dim measure = report.Measures(entry.Key.Measure)
                 Dim value = PivotDisplayedValue(report, entry.Key.Row, entry.Key.Column, entry.Key.Measure, entry.Value)
                 Dim cell = WritePivotCell(rows(row), column + entry.Key.Measure, value)
-                If Not IsPivotPercentage(measure.Display) Then Continue For
+                Dim numberFormat = PivotValueNumberFormat(measure)
+                If Not numberFormat.HasValue Then Continue For
                 If styles Is Nothing Then
                     Dim part = If(book.WorkbookStylesPart, book.AddNewPart(Of WorkbookStylesPart)())
                     If part.Stylesheet Is Nothing Then part.Stylesheet = New Stylesheet()
@@ -537,12 +542,13 @@ Namespace ExcelOps
                 End If
                 Dim original = If(cell.StyleIndex?.Value, 0UI)
                 Dim index As UInteger
-                If Not percentageStyles.TryGetValue(original, index) Then
+                Dim key = (Style:=original, Format:=numberFormat.Value)
+                If Not valueStyles.TryGetValue(key, index) Then
                     Dim format = DirectCast(styles.CellFormats.Elements(Of CellFormat)().ElementAt(CInt(original)).CloneNode(True), CellFormat)
-                    format.NumberFormatId = 10UI
+                    format.NumberFormatId = key.Format
                     format.ApplyNumberFormat = True
                     index = WorksheetStyleTransfer.AppendStyleRecord(styles.CellFormats, format)
-                    percentageStyles.Add(original, index)
+                    valueStyles.Add(key, index)
                 End If
                 cell.StyleIndex = index
             Next

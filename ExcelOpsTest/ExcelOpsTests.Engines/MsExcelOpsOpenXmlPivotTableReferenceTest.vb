@@ -784,7 +784,12 @@ Namespace ExcelOpsTests.Engines
                       target As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
                     target.WriteCellValue("Sheet1", 0, 0, 42.0)
                     target.ApplyCellFormatting(New ExcelRange("Sheet1", "A1"), New ExcelCellFormatting With {.NumberFormat = targetFormat})
+                    Dim valueCell As New ExcelCell("Summary", "C6", ExcelCell.ValueTypes.All)
+                    Dim storedFormat = source.GetCellFormatting(valueCell).NumberFormat
+                    Assert.That(storedFormat, Does.Contain("source"))
                     source.CopySheets({"Sheet1", "Summary"}, target)
+                    target.RefreshPivotTable("Summary", "SalesPivot", cached)
+                    Assert.That(target.GetCellFormatting(valueCell).NumberFormat, [Is].EqualTo(storedFormat))
                     target.SaveCopyAs(output, SaveOptionsForDisabledCalculationEngines.NoReset)
                 End Using
                 excel = CreateInstance(output, OpenMode.OpenExistingFile, options)

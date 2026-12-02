@@ -417,6 +417,7 @@ Namespace ExcelOps
             Friend Aggregation As ExcelPivotAggregation
             Friend Display As ExcelPivotValueDisplay
             Friend BaseField As Integer
+            Friend CustomNumberFormatId As UInteger?
         End Class
 
         Private NotInheritable Class PivotFilter
