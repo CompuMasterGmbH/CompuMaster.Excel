@@ -12,7 +12,7 @@ Namespace ExcelOps
         Private Function WorksheetThemesDiffer(destination As WorkbookPart) As Boolean
             Dim destinationTheme = destination.ThemePart?.Theme
             Return destinationTheme IsNot Nothing AndAlso
-                Not String.Equals(WorkbookPart.ThemePart?.Theme?.OuterXml, destinationTheme.OuterXml, StringComparison.Ordinal)
+                Not String.Equals(CurrentTheme?.OuterXml, destinationTheme.OuterXml, StringComparison.Ordinal)
         End Function
 
         Private Sub TransferWorksheetStyles(destination As WorkbookPart, worksheets As IEnumerable(Of Worksheet))
@@ -28,7 +28,7 @@ Namespace ExcelOps
             If Not materializeTheme AndAlso sourceStyles.OuterXml = targetPart.Stylesheet.OuterXml Then Return
 
             Dim transfer As New WorksheetStyleTransfer(sourceStyles, targetPart.Stylesheet,
-                If(materializeTheme, GetThemePalette(), Nothing), WorkbookPart.ThemePart?.Theme)
+                If(materializeTheme, GetThemePalette(), Nothing), CurrentTheme)
             For Each worksheet In worksheets
                 transfer.Apply(worksheet)
             Next
@@ -93,7 +93,7 @@ Namespace ExcelOps
                 Next
             End Sub
 
-            Private Function MapCellFormat(index As UInteger) As UInteger
+            Friend Function MapCellFormat(index As UInteger) As UInteger
                 Dim mapped As UInteger
                 If _formats.TryGetValue(index, mapped) Then Return mapped
                 Dim format = ReadStyleRecord(Of CellFormat)(_source.CellFormats, index)

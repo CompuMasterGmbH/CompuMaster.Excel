@@ -24,26 +24,21 @@ Namespace ExcelOps
         Public Sub ApplyCellFormatting(range As ExcelRange, formatting As ExcelCellFormatting) Implements IExcelWorksheetFormatting.ApplyCellFormatting
             If range Is Nothing Then Throw New ArgumentNullException(NameOf(range))
             If formatting Is Nothing Then Throw New ArgumentNullException(NameOf(formatting))
+            ValidateFormattingRange(range)
             Dim first = range.AddressStart
             Dim last = range.AddressEnd
-            ValidateAddress(first)
-            ValidateAddress(last)
-            ValidateCoordinates(first.RowIndex, first.ColumnIndex)
-            ValidateCoordinates(last.RowIndex, last.ColumnIndex)
-            If Not String.Equals(first.SheetName, last.SheetName, StringComparison.OrdinalIgnoreCase) OrElse
-               first.RowIndex > last.RowIndex OrElse first.ColumnIndex > last.ColumnIndex Then
-                Throw New ArgumentException("Expected a rectangular range on one worksheet.", NameOf(range))
-            End If
             ValidateCellFormatting(formatting)
             Dim changesFont = formatting.FontName IsNot Nothing OrElse formatting.FontSize.HasValue OrElse
-                formatting.Bold.HasValue OrElse formatting.Italic.HasValue OrElse formatting.FontColor.HasValue
-            Dim changesAlignment = formatting.HorizontalAlignment.HasValue OrElse formatting.VerticalAlignment.HasValue OrElse formatting.WrapText.HasValue
-            Dim changesBorders = formatting.OutsideBorder IsNot Nothing OrElse formatting.InsideBorder IsNot Nothing
+                formatting.Bold.HasValue OrElse formatting.Italic.HasValue OrElse formatting.FontColor.HasValue OrElse
+                formatting.FontStyleColor IsNot Nothing OrElse formatting.Underline.HasValue OrElse formatting.Strikethrough.HasValue
+            Dim changesAlignment = formatting.HorizontalAlignment.HasValue OrElse formatting.VerticalAlignment.HasValue OrElse formatting.WrapText.HasValue OrElse
+                formatting.TextRotation.HasValue OrElse formatting.Indent.HasValue OrElse formatting.ShrinkToFit.HasValue
+            Dim changesBorders = FormattingBorders(formatting).Any(Function(item) item IsNot Nothing) OrElse formatting.DiagonalUp.HasValue OrElse formatting.DiagonalDown.HasValue
 
             Using LockWorkbookOperation()
                 Dim part = GetWorksheetPart(first.SheetName)
                 If Not (changesFont OrElse changesAlignment OrElse changesBorders OrElse
-                        formatting.FillColor.HasValue OrElse formatting.NumberFormat IsNot Nothing) Then Return
+                        formatting.FillColor.HasValue OrElse formatting.FillStyleColor IsNot Nothing OrElse formatting.NumberFormat IsNot Nothing) Then Return
 
                 Dim styles = If(DirectCast(CurrentStyles?.CloneNode(True), Stylesheet), New Stylesheet())
                 InitializeCellFormats(styles)
@@ -127,7 +122,38 @@ Namespace ExcelOps
             End Using
         End Sub
 
+        Private Shared Sub ValidateFormattingRange(range As ExcelRange)
+            If range Is Nothing Then Throw New ArgumentNullException(NameOf(range))
+            Dim first = range.AddressStart
+            Dim last = range.AddressEnd
+            ValidateAddress(first)
+            ValidateAddress(last)
+            ValidateCoordinates(first.RowIndex, first.ColumnIndex)
+            ValidateCoordinates(last.RowIndex, last.ColumnIndex)
+            If Not String.Equals(first.SheetName, last.SheetName, StringComparison.OrdinalIgnoreCase) OrElse
+               first.RowIndex > last.RowIndex OrElse first.ColumnIndex > last.ColumnIndex Then
+                Throw New ArgumentException("Expected a rectangular range on one worksheet.", NameOf(range))
+            End If
+        End Sub
+
+        Private Shared Function FormattingBorders(formatting As ExcelCellFormatting) As ExcelCellBorder()
+            Return {formatting.OutsideBorder, formatting.InsideBorder, formatting.LeftBorder, formatting.RightBorder,
+                    formatting.TopBorder, formatting.BottomBorder, formatting.HorizontalInsideBorder,
+                    formatting.VerticalInsideBorder, formatting.DiagonalBorder}
+        End Function
+
         Private Shared Sub ValidateCellFormatting(formatting As ExcelCellFormatting)
+            If (formatting.FontColor.HasValue AndAlso formatting.FontStyleColor IsNot Nothing) OrElse
+                (formatting.FillColor.HasValue AndAlso formatting.FillStyleColor IsNot Nothing) Then
+                Throw New ArgumentException("Supply only one color representation for each style property.", NameOf(formatting))
+            End If
+            If formatting.TextRotation.HasValue AndAlso formatting.TextRotation.Value <> 255 AndAlso
+                (formatting.TextRotation.Value < -90 OrElse formatting.TextRotation.Value > 90) Then
+                Throw New ArgumentOutOfRangeException(NameOf(formatting), "Expected text rotation from -90 through 90, or 255.")
+            End If
+            If formatting.Indent.HasValue AndAlso (formatting.Indent.Value < 0 OrElse formatting.Indent.Value > 250) Then
+                Throw New ArgumentOutOfRangeException(NameOf(formatting), "Expected an indent from 0 through 250.")
+            End If
             If formatting.NumberFormat IsNot Nothing Then
                 If Not New ExcelNumberFormat.NumberFormat(formatting.NumberFormat).IsValid Then
                     Throw New ArgumentException("Expected an Excel number format code.", NameOf(formatting))
@@ -144,8 +170,8 @@ Namespace ExcelOps
             End If
             If (formatting.HorizontalAlignment.HasValue AndAlso Not [Enum].IsDefined(GetType(ExcelHorizontalAlignment), formatting.HorizontalAlignment.Value)) OrElse
                (formatting.VerticalAlignment.HasValue AndAlso Not [Enum].IsDefined(GetType(ExcelVerticalAlignment), formatting.VerticalAlignment.Value)) OrElse
-               (formatting.OutsideBorder IsNot Nothing AndAlso Not [Enum].IsDefined(GetType(ExcelBorderLineStyle), formatting.OutsideBorder.Style)) OrElse
-               (formatting.InsideBorder IsNot Nothing AndAlso Not [Enum].IsDefined(GetType(ExcelBorderLineStyle), formatting.InsideBorder.Style)) Then
+               (formatting.Underline.HasValue AndAlso Not [Enum].IsDefined(GetType(ExcelFontUnderline), formatting.Underline.Value)) OrElse
+               FormattingBorders(formatting).Any(Function(item) item IsNot Nothing AndAlso Not [Enum].IsDefined(GetType(ExcelBorderLineStyle), item.Style)) Then
                 Throw New ArgumentException("The requested alignment or border style is invalid.", NameOf(formatting))
             End If
         End Sub
@@ -184,17 +210,24 @@ Namespace ExcelOps
                 If formatting.FontSize.HasValue Then font.FontSize = New FontSize With {.Val = formatting.FontSize.Value}
                 If formatting.Bold.HasValue Then font.Bold = New Bold With {.Val = formatting.Bold.Value}
                 If formatting.Italic.HasValue Then font.Italic = New Italic With {.Val = formatting.Italic.Value}
-                If formatting.FontColor.HasValue Then
+                If formatting.Underline.HasValue Then
+                    font.Underline = New Underline With {.Val = New UnderlineValues(ExcelStyleToken(formatting.Underline.Value.ToString()))}
+                End If
+                If formatting.Strikethrough.HasValue Then font.Strike = New Strike With {.Val = formatting.Strikethrough.Value}
+                If formatting.FontStyleColor IsNot Nothing Then
+                    font.Color = WriteStyleColor(New Color(), formatting.FontStyleColor)
+                ElseIf formatting.FontColor.HasValue Then
                     Dim color = formatting.FontColor.Value
                     font.Color = If(color.IsEmpty, New Color With {.Auto = True}, New Color With {.Rgb = ToSpreadsheetRgb(color)})
                 End If
                 format.FontId = WorksheetStyleTransfer.AppendStyleRecord(styles.Fonts, font)
                 format.ApplyFont = True
             End If
-            If formatting.FillColor.HasValue Then
-                Dim color = formatting.FillColor.Value
-                Dim pattern As New PatternFill With {.PatternType = If(color.IsEmpty, PatternValues.None, PatternValues.Solid)}
-                If Not color.IsEmpty Then pattern.ForegroundColor = New ForegroundColor With {.Rgb = ToSpreadsheetRgb(color)}
+            If formatting.FillStyleColor IsNot Nothing OrElse formatting.FillColor.HasValue Then
+                Dim color = formatting.FillColor.GetValueOrDefault()
+                Dim detailedColor = If(formatting.FillStyleColor, If(color.IsEmpty, Nothing, New ExcelStyleColor(color)))
+                Dim pattern As New PatternFill With {.PatternType = If(detailedColor Is Nothing, PatternValues.None, PatternValues.Solid)}
+                If detailedColor IsNot Nothing Then pattern.ForegroundColor = WriteStyleColor(New ForegroundColor(), detailedColor)
                 format.FillId = WorksheetStyleTransfer.AppendStyleRecord(styles.Fills, New Fill(pattern))
                 format.ApplyFill = True
             End If
@@ -208,6 +241,12 @@ Namespace ExcelOps
                     alignment.Vertical = New VerticalAlignmentValues(formatting.VerticalAlignment.Value.ToString().ToLowerInvariant())
                 End If
                 If formatting.WrapText.HasValue Then alignment.WrapText = formatting.WrapText.Value
+                If formatting.ShrinkToFit.HasValue Then alignment.ShrinkToFit = formatting.ShrinkToFit.Value
+                If formatting.Indent.HasValue Then alignment.Indent = CUInt(formatting.Indent.Value)
+                If formatting.TextRotation.HasValue Then
+                    Dim degrees = formatting.TextRotation.Value
+                    alignment.TextRotation = CUInt(If(degrees < 0, 90 - degrees, degrees))
+                End If
                 format.Alignment = alignment
                 format.ApplyAlignment = True
             End If
@@ -219,10 +258,13 @@ Namespace ExcelOps
             Dim borderId = If(If(format.ApplyBorder?.Value, True), format.BorderId?.Value, Nothing)
             Dim original = styles.Borders.Elements(Of Border)().ElementAtOrDefault(CInt(If(borderId, If(baseFormat?.BorderId?.Value, 0UI))))
             Dim border = If(DirectCast(original?.CloneNode(True), Border), New Border())
-            UpdateBorderEdge(border, New LeftBorder(), If((edges And RangeEdges.Left) <> 0, formatting.OutsideBorder, formatting.InsideBorder))
-            UpdateBorderEdge(border, New RightBorder(), If((edges And RangeEdges.Right) <> 0, formatting.OutsideBorder, formatting.InsideBorder))
-            UpdateBorderEdge(border, New TopBorder(), If((edges And RangeEdges.Top) <> 0, formatting.OutsideBorder, formatting.InsideBorder))
-            UpdateBorderEdge(border, New BottomBorder(), If((edges And RangeEdges.Bottom) <> 0, formatting.OutsideBorder, formatting.InsideBorder))
+            UpdateBorderEdge(border, New LeftBorder(), If((edges And RangeEdges.Left) <> 0, If(formatting.LeftBorder, formatting.OutsideBorder), If(formatting.VerticalInsideBorder, formatting.InsideBorder)))
+            UpdateBorderEdge(border, New RightBorder(), If((edges And RangeEdges.Right) <> 0, If(formatting.RightBorder, formatting.OutsideBorder), If(formatting.VerticalInsideBorder, formatting.InsideBorder)))
+            UpdateBorderEdge(border, New TopBorder(), If((edges And RangeEdges.Top) <> 0, If(formatting.TopBorder, formatting.OutsideBorder), If(formatting.HorizontalInsideBorder, formatting.InsideBorder)))
+            UpdateBorderEdge(border, New BottomBorder(), If((edges And RangeEdges.Bottom) <> 0, If(formatting.BottomBorder, formatting.OutsideBorder), If(formatting.HorizontalInsideBorder, formatting.InsideBorder)))
+            UpdateBorderEdge(border, New DiagonalBorder(), formatting.DiagonalBorder)
+            If formatting.DiagonalUp.HasValue Then border.DiagonalUp = formatting.DiagonalUp.Value
+            If formatting.DiagonalDown.HasValue Then border.DiagonalDown = formatting.DiagonalDown.Value
             format.BorderId = WorksheetStyleTransfer.AppendStyleRecord(styles.Borders, border)
             format.ApplyBorder = True
         End Sub
@@ -232,12 +274,15 @@ Namespace ExcelOps
             Dim previous = border.GetFirstChild(Of T)()
             If previous IsNot Nothing Then previous.Remove()
             If change.Style <> ExcelBorderLineStyle.None Then
-                edge.Style = New BorderStyleValues(change.Style.ToString().ToLowerInvariant())
-                Dim color = change.Color.GetValueOrDefault()
-                edge.Color = If(color.IsEmpty, New Color With {.Auto = True}, New Color With {.Rgb = ToSpreadsheetRgb(color)})
+                edge.Style = New BorderStyleValues(ExcelStyleToken(change.Style.ToString()))
+                edge.Color = WriteStyleColor(New Color(), change.StyleColor)
             End If
             border.AddChild(edge)
         End Sub
+
+        Private Shared Function ExcelStyleToken(value As String) As String
+            Return Char.ToLowerInvariant(value(0)) & value.Substring(1)
+        End Function
 
         Private Shared Function ToSpreadsheetRgb(color As System.Drawing.Color) As String
             Return "FF" & (color.ToArgb() And &HFFFFFF).ToString("X6", CultureInfo.InvariantCulture)

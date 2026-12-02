@@ -12,6 +12,8 @@
 
 ### Changes
 
+- `CompuMaster.Excel.OpenXml` adds workbook editing APIs for stored cell styles, named styles, workbook design colors, sheet views and print settings, worksheet rules, tables, filtering, sorting, drawings, hyperlinks and notes. It also adds rectangular value writes and workbook output to caller-provided streams. `CompuMaster.Excel.ExcelOps` supplies the shared editing data types and the conditional HTML option.
+
 - `CompuMaster.Excel.OpenXml` preserves supported cell styles, sheet geometry, print settings, conditional formatting, data validation, notes and hyperlinks when importing Excel 2002/2003 XML Spreadsheet. `CompuMaster.Excel.ExcelOps` exposes the legacy header/footer culture option.
 - `CompuMaster.Excel.OpenXml` opens historical Agile cipher variants and adds RSA certificate encryption. `CompuMaster.Excel.ExcelOps` exposes the opening certificate option and the Office extensible provider contract used by `CompuMaster.Excel.OpenXml`.
 - `CompuMaster.Excel.OpenXml` adds XLAM package support and imports Excel 2002/2003 XML Spreadsheet and Flat OPC into editable workbooks for saving as Open XML packages.

@@ -113,6 +113,9 @@ Namespace ExcelOps
             Dim rowsByIndex = EnumerateWorksheetRows(data).ToDictionary(Function(item) item.Index, Function(item) item.Value)
             Dim stylesheet = CurrentStyles
             Dim palette = GetThemePalette()
+            Dim conditionalRules = If(options.RenderConditionalFormatting, ReadConditionalDisplayRules(part.Worksheet, worksheetName),
+                                      Array.Empty(Of ConditionalDisplayRule)())
+            Dim conditionalCalculation As FormulaCalculation = Nothing
             Dim styleCache As New Dictionary(Of UInteger, String)
             Dim formatCache As New Dictionary(Of UInteger, NumberFormat)
             sb.Append("<table class=""").Append(WebUtility.HtmlEncode(options.TableCssClassName)).Append(""""c)
@@ -154,6 +157,20 @@ Namespace ExcelOps
                         rowCells.TryGetValue(columnIndex, cell)
                         Dim index = WorksheetCellStyleIndex(part.Worksheet, row, cell, columnIndex)
                         Dim format = GetCachedNumberFormat(stylesheet, index, formatCache)
+                        Dim displayed As ExcelCellFormatting = Nothing
+                        Dim conditional As ConditionalAppearance = Nothing
+                        If conditionalRules.Length > 0 Then
+                            Dim address As New ExcelCell(worksheetName, rowIndex, columnIndex, ExcelCell.ValueTypes.All)
+                            conditional = ResolveConditionalAppearance(conditionalRules, address,
+                                options.FormulaCalculationMode = FormulaCalculationMode.CalculateIfMissing, conditionalCalculation, palette)
+                            If conditional.Styles.Count > 0 Then
+                                displayed = New ExcelCellFormatting()
+                                For matchIndex = conditional.Styles.Count - 1 To 0 Step -1
+                                    OverlayRuleStyle(displayed, conditional.Styles(matchIndex))
+                                Next
+                                If displayed.NumberFormat IsNot Nothing Then format = New NumberFormat(displayed.NumberFormat)
+                            End If
+                        End If
                         Dim content As String
                         If IsMissingFormulaResult(cell) Then
                             Dim currentColumn = columnIndex
@@ -163,7 +180,10 @@ Namespace ExcelOps
                             content = ReadHtmlCellText(worksheetName, currentRow, columnIndex, cell, format)
                         End If
                         If Not styleCache.ContainsKey(index) Then styleCache.Add(index, HtmlCellStyle(stylesheet, index, palette))
-                        AppendHtmlCell(sb, tag, merge, styleCache(index), content)
+                        Dim cellCss = styleCache(index) & ConditionalHtmlStyle(displayed, palette)
+                        If conditional?.BarColor IsNot Nothing Then cellCss &= ConditionalDataBarCss(conditional)
+                        If conditional IsNot Nothing AndAlso Not conditional.ShowValue Then content = ""
+                        AppendHtmlCell(sb, tag, merge, cellCss, content, ConditionalIconMarkup(conditional))
                     End If
                     columnIndex = If(merge Is Nothing, columnIndex + 1, merge.AddressEnd.ColumnIndex + 1)
                 End While
@@ -179,7 +199,7 @@ Namespace ExcelOps
             Return FormatCellValue(value, format)
         End Function
 
-        Private Shared Sub AppendHtmlCell(sb As StringBuilder, tag As String, merge As ExcelRange, style As String, content As String)
+        Private Shared Sub AppendHtmlCell(sb As StringBuilder, tag As String, merge As ExcelRange, style As String, content As String, Optional indicator As String = Nothing)
             sb.Append("<").Append(tag)
             If merge IsNot Nothing Then
                 Dim rows = merge.AddressEnd.RowIndex - merge.AddressStart.RowIndex + 1
@@ -188,14 +208,19 @@ Namespace ExcelOps
                 If columns > 1 Then sb.Append(" colspan=""").Append(columns).Append(""""c)
             End If
             sb.Append(" style=""").Append(style).Append(""">")
+            If indicator IsNot Nothing Then sb.Append(indicator)
             sb.Append(WebUtility.HtmlEncode(If(String.IsNullOrEmpty(content), " ", content)))
             sb.Append("</").Append(tag).Append(">"c)
         End Sub
 
         Private Function GetThemePalette() As String()
             Dim part = WorkbookPart.ThemePart
-            If part Is Nothing Then Return ReadThemeColorPalette(Nothing)
+            If part Is Nothing AndAlso _editedTheme Is Nothing Then Return ReadThemeColorPalette(Nothing)
             Dim xml As New XmlDocument With {.XmlResolver = Nothing}
+            If _editedTheme IsNot Nothing Then
+                xml.LoadXml(_editedTheme.OuterXml)
+                Return ReadThemeColorPalette(xml)
+            End If
             Using input = part.GetStream(IO.FileMode.Open, IO.FileAccess.Read),
                   reader = XmlReader.Create(input, PackageXmlReaderSettings())
                 xml.Load(reader)
@@ -235,6 +260,64 @@ Namespace ExcelOps
             End If
             If If(alignment?.WrapText?.Value, False) Then css.Add("white-space:pre-wrap")
             Return String.Join(";", css)
+        End Function
+
+        Private Shared Function ConditionalDataBarCss(appearance As ConditionalAppearance) As String
+            If appearance.BarStart >= appearance.BarEnd Then Return ""
+            Dim first = appearance.BarStart.ToString("0.####", CultureInfo.InvariantCulture) & "%"
+            Dim last = appearance.BarEnd.ToString("0.####", CultureInfo.InvariantCulture) & "%"
+            Return ";background-image:linear-gradient(to right,transparent " & first & "," & appearance.BarColor & " " &
+                first & "," & appearance.BarColor & " " & last & ",transparent " & last & ")"
+        End Function
+
+        Private Shared Function ConditionalIconMarkup(appearance As ConditionalAppearance) As String
+            Dim name = appearance?.IconSet
+            If name Is Nothing Then Return Nothing
+            Dim size = AscW(name(0)) - AscW("0"c)
+            Dim index = appearance.IconIndex
+            Dim color = If(index = 0, "#C00000", If(index = size - 1, "#008000", "#A86400"))
+            Dim glyph = "&#9679;"
+            If name.Contains("Arrows") Then
+                glyph = If(size = 3, {"&#8595;", "&#8594;", "&#8593;"}(index),
+                    If(size = 4, {"&#8595;", "&#8600;", "&#8599;", "&#8593;"}(index),
+                       {"&#8595;", "&#8600;", "&#8594;", "&#8599;", "&#8593;"}(index)))
+            ElseIf name.Contains("Flags") Then
+                glyph = "&#9873;"
+            ElseIf name.Contains("Symbols") Then
+                glyph = {"&#10007;", "!", "&#10003;"}(index)
+            ElseIf name.Contains("Signs") Then
+                glyph = {"&#9670;", "&#9650;", "&#9679;"}(index)
+            ElseIf name.Contains("Rating") Then
+                glyph = New String("■"c, index + 1)
+            ElseIf name.Contains("Quarters") Then
+                glyph = {"&#9675;", "&#9684;", "&#9681;", "&#9685;", "&#9679;"}(index)
+            End If
+            If name.EndsWith("Gray", StringComparison.Ordinal) OrElse name.Contains("RedToBlack") OrElse name.Contains("Quarters") Then
+                color = "#555555"
+            End If
+            Return "<span class=""excel-conditional-icon"" aria-hidden=""true"" style=""color:" & color & """>" & glyph & "</span> "
+        End Function
+
+        Private Shared Function ConditionalHtmlStyle(style As ExcelCellFormatting, palette As String()) As String
+            If style Is Nothing Then Return ""
+            Dim css As New StringBuilder()
+            If style.Bold.HasValue Then css.Append(";font-weight:").Append(If(style.Bold.Value, "bold", "normal"))
+            If style.Italic.HasValue Then css.Append(";font-style:").Append(If(style.Italic.Value, "italic", "normal"))
+            If style.Underline.HasValue OrElse style.Strikethrough.HasValue Then
+                Dim decoration As New List(Of String)
+                If style.Underline.HasValue AndAlso style.Underline.Value <> ExcelFontUnderline.None Then decoration.Add("underline")
+                If style.Strikethrough.GetValueOrDefault() Then decoration.Add("line-through")
+                css.Append(";text-decoration:").Append(If(decoration.Count = 0, "none", String.Join(" ", decoration)))
+            End If
+            If style.FontStyleColor IsNot Nothing Then
+                css.Append(";color:").Append(If(ResolveColor(WriteStyleColor(New Color(), style.FontStyleColor), palette), "inherit"))
+            End If
+            If style.FillStyleColor IsNot Nothing Then
+                css.Append(";background-color:").Append(If(ResolveColor(WriteStyleColor(New Color(), style.FillStyleColor), palette), "transparent"))
+            ElseIf style.FillColor.HasValue Then
+                css.Append(";background-color:transparent")
+            End If
+            Return css.ToString()
         End Function
 
         Private Shared Function ResolveColor(color As ColorType, palette As String()) As String
@@ -278,7 +361,10 @@ Namespace ExcelOps
         }
 
         Private Shared Function NumberFormatCode(stylesheet As Stylesheet, styleIndex As UInteger) As String
-            Dim id = If(GetCellFormat(stylesheet, styleIndex)?.NumberFormatId?.Value, 0UI)
+            Return WorkbookNumberFormatCode(stylesheet, If(GetCellFormat(stylesheet, styleIndex)?.NumberFormatId?.Value, 0UI))
+        End Function
+
+        Private Shared Function WorkbookNumberFormatCode(stylesheet As Stylesheet, id As UInteger) As String
             Dim custom = stylesheet?.NumberingFormats?.Elements(Of NumberingFormat)().
                 FirstOrDefault(Function(item) item.NumberFormatId IsNot Nothing AndAlso item.NumberFormatId.Value = id)?.FormatCode?.Value
             If custom IsNot Nothing Then Return custom
