@@ -14,15 +14,15 @@ Namespace ExcelOps
             End If
             Dim field = PivotFieldIndex(report.Fields, definitions(0).Field)
             Dim sourceAxis As PivotAxis = Nothing
-            If report.RowFields.Length <> 1 OrElse report.ColumnFields.Length > 1 OrElse
-                Not report.RowFields.Concat(report.ColumnFields).Contains(field) OrElse Not report.Axes.TryGetValue(field, sourceAxis) OrElse
-                report.DateGroups.Fields.ContainsKey(field) OrElse report.CalculatedFields.Count > 0 OrElse
+            If Not report.RowFields.Concat(report.ColumnFields).Contains(field) OrElse Not report.Axes.TryGetValue(field, sourceAxis) OrElse
+                report.DateGroups.Fields.Count > 0 OrElse report.CalculatedFields.Count > 0 OrElse
                 If(report.Layout.ValueFilters?.Count, 0) > 0 OrElse report.VisibleItems.ContainsKey(field) OrElse
                 report.Measures.Any(Function(item) item.Aggregation <> ExcelPivotAggregation.Sum OrElse item.Display <> ExcelPivotValueDisplay.Normal) Then
-                Throw UnsupportedOperation("Using calculated items outside a single-level, unfiltered axis with normal Sum values")
+                Throw UnsupportedOperation("Using calculated items with calendar groups, ranked or filtered items on the calculated field, or values other than normal Sum values")
             End If
             Dim labels As New HashSet(Of String)(sourceAxis.Items.OfType(Of String)(), StringComparer.OrdinalIgnoreCase)
             Dim result As New List(Of PivotCalculatedItem)
+            Dim earlier As New Dictionary(Of String, Integer)(StringComparer.OrdinalIgnoreCase)
             For Each definition In definitions
                 If PivotFieldIndex(report.Fields, definition.Field) <> field Then
                     Throw UnsupportedOperation("Using calculated PivotTable items on more than one axis")
@@ -38,12 +38,13 @@ Namespace ExcelOps
                     Function(fieldName, itemName)
                         Dim index As Integer
                         If Not String.Equals(report.Fields(field), fieldName, StringComparison.OrdinalIgnoreCase) OrElse
-                            Not sourceAxis.TryIndexOf(itemName, index) Then
-                            Throw UnsupportedOperation("Referencing an existing item outside the calculated item's source field")
+                            Not (sourceAxis.TryIndexOf(itemName, index) OrElse earlier.TryGetValue(itemName, index)) Then
+                            Throw UnsupportedOperation("Using an item reference other than a source item or an earlier calculated item in the same field")
                         End If
                         Return Function(evaluator, cell) item.ReadValue(index)
                     End Function)
                 result.Add(item)
+                earlier.Add(definition.Item, item.Index)
             Next
             report.Axes(field) = New PivotAxis(report.Values, field, culture, descending:=report.DescendingFields.Contains(field),
                 calculated:=definitions.Select(Function(item) item.Item).ToArray())
@@ -53,42 +54,104 @@ Namespace ExcelOps
         Private Sub ApplyPivotCalculatedItems(report As PivotReport)
             If report.CalculatedItems.Length = 0 Then Return
             Dim field = report.CalculatedItems(0).Field
-            Dim byRow = report.RowFields(0) = field
+            Dim byRow = report.RowFields.Contains(field)
             Dim primary = If(byRow, report.AllRows, report.AllColumns)
-            Dim other = If(byRow, report.AllColumns, report.AllRows)
+            Dim opposite = If(byRow, report.AllColumns, report.AllRows)
+            Dim primaryFields = If(byRow, report.RowFields, report.ColumnFields)
+            Dim oppositeFields = If(byRow, report.ColumnFields, report.RowFields)
+            Dim fieldPosition = Array.IndexOf(primaryFields, field)
             If primary.Root.Children.Count = 0 Then Return
-            Dim leaves As IEnumerable(Of PivotBand) = If(other.Root.Children.Count = 0, {other.Root}.AsEnumerable(), other.Root.Children.Values)
+
+            ' Calculated items display the combinations that have no source rows, too.
+            Dim primaryMembers = PivotCalculatedAxisMembers(report, primaryFields, fieldPosition)
+            Dim oppositeMembers = PivotCalculatedAxisMembers(report, oppositeFields, -1)
+            ValidateCalculatedPivotGrid(report, byRow, primaryMembers, oppositeMembers)
+            Dim oppositePaths = PivotCalculatedPaths(oppositeMembers).Select(Function(path) opposite.AddPath(path)).ToArray()
             Dim evaluator As New FormulaCalculation(Me)
             For Each item In report.CalculatedItems
-                Dim band = primary.AddPath({item.Index})(1)
-                For Each leaf In leaves
-                    For measureIndex = 0 To report.Measures.Length - 1
-                        Dim index = measureIndex
-                        item.ReadValue =
-                            Function(member)
-                                Dim existing As PivotBand = Nothing
-                                Dim aggregate As PivotAggregate = Nothing
-                                If primary.Root.Children.TryGetValue(member, existing) Then
-                                    report.Results.TryGetValue((If(byRow, existing, leaf), If(byRow, leaf, existing), index), aggregate)
-                                End If
-                                Return If(aggregate?.Value(ExcelPivotAggregation.Sum), 0.0)
-                            End Function
-                        Dim value As Object
-                        Try
-                            value = evaluator.EvaluateExpression(item.Expression, report.Target)
-                        Finally
-                            item.ReadValue = Nothing
-                        End Try
-                        AddPivotResult(report.Results, If(byRow, band, leaf), If(byRow, leaf, band), index, value)
-                        If leaf IsNot other.Root Then
-                            AddPivotResult(report.Results, If(byRow, band, other.Root), If(byRow, other.Root, band), index, value)
-                            AddPivotResult(report.Results, If(byRow, primary.Root, leaf), If(byRow, leaf, primary.Root), index, value)
-                        End If
-                        AddPivotResult(report.Results, report.AllRows.Root, report.AllColumns.Root, index, value)
+                primaryMembers(fieldPosition) = {item.Index}
+                For Each path In PivotCalculatedPaths(primaryMembers)
+                    Dim bands = primary.AddPath(path)
+                    For Each otherBands In oppositePaths
+                        Dim otherLeaf = otherBands(otherBands.Length - 1)
+                        For measureIndex = 0 To report.Measures.Length - 1
+                            Dim index = measureIndex
+                            item.ReadValue =
+                                Function(member)
+                                    Dim existing = FindCalculatedPivotSourceBand(primary.Root, path, fieldPosition, member)
+                                    Dim aggregate As PivotAggregate = Nothing
+                                    If existing IsNot Nothing Then
+                                        report.Results.TryGetValue((If(byRow, existing, otherLeaf), If(byRow, otherLeaf, existing), index), aggregate)
+                                    End If
+                                    Return If(aggregate?.Value(ExcelPivotAggregation.Sum), 0.0)
+                                End Function
+                            Dim value As Object
+                            Try
+                                value = evaluator.EvaluateExpression(item.Expression, report.Target)
+                            Finally
+                                item.ReadValue = Nothing
+                            End Try
+                            For Each band In bands
+                                For Each otherBand In otherBands
+                                    AddPivotResult(report.Results, If(byRow, band, otherBand), If(byRow, otherBand, band), index, value)
+                                Next
+                            Next
+                        Next
                     Next
                 Next
             Next
         End Sub
+
+        Private Shared Function PivotCalculatedAxisMembers(report As PivotReport, fields As Integer(), skipPosition As Integer) As Integer()()
+            Return fields.Select(
+                Function(field, index)
+                    If index = skipPosition Then Return Enumerable.Range(0, report.CalculatedItems.Length).ToArray()
+                    Dim filter As PivotFilter = Nothing
+                    Dim order = report.Axes(field).Order
+                    If Not report.VisibleItems.TryGetValue(field, filter) Then Return order
+                    Return order.Where(Function(member) filter.Selection.Contains(member)).ToArray()
+                End Function).ToArray()
+        End Function
+
+        Private Sub ValidateCalculatedPivotGrid(report As PivotReport, byRow As Boolean, primary As Integer()(), opposite As Integer()())
+            Dim rows = CalculatedPivotAxisSize(If(byRow, primary, opposite), 1048576L - report.Target.RowIndex - report.FirstDataRow)
+            Dim columns = CalculatedPivotAxisSize(If(byRow, opposite, primary),
+                (16384L - report.Target.ColumnIndex - report.FirstDataColumn) \ report.Measures.Length)
+            Dim limit = System.Math.Min(PackageLoadLimits.MaxXmlPartBytes, PackageLoadLimits.MaxXmlPartCharacters)
+            If rows * columns * report.Measures.Length > limit \ 14L Then
+                Throw New IO.InvalidDataException("Calculated PivotTable items exceed the worksheet part size limit.")
+            End If
+        End Sub
+
+        Private Shared Function CalculatedPivotAxisSize(members As Integer()(), maximum As Long) As Long
+            Dim count = 1L
+            If members.Any(Function(items) items.Length = 0) Then Return 0L
+            For Each level In members
+                If count > maximum \ level.Length Then Throw New ArgumentException("Calculated PivotTable groups do not fit on the worksheet.")
+                count *= level.Length
+            Next
+            Return count
+        End Function
+
+        Private Shared Function PivotCalculatedPaths(members As Integer()()) As IEnumerable(Of Integer())
+            Dim paths As IEnumerable(Of Integer()) = {Array.Empty(Of Integer)()}
+            For Each level In members
+                Dim values = level
+                paths = paths.SelectMany(Function(path) values, Function(path, value) path.Append(value).ToArray())
+            Next
+            Return paths
+        End Function
+
+        Private Shared Function FindCalculatedPivotSourceBand(root As PivotBand, path As Integer(), fieldPosition As Integer,
+                                                              value As Integer) As PivotBand
+            Dim band = root
+            For depth = 0 To path.Length - 1
+                Dim child As PivotBand = Nothing
+                If Not band.Children.TryGetValue(If(depth = fieldPosition, value, path(depth)), child) Then Return Nothing
+                band = child
+            Next
+            Return band
+        End Function
 
         Private Function ReadPivotCalculatedItems(cache As PivotCacheDefinition, fields As CacheField()) As ExcelPivotCalculatedItem()
             Dim collection = cache.ChildElements.FirstOrDefault(Function(child) child.LocalName = "calculatedItems")

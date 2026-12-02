@@ -218,14 +218,18 @@ Namespace ExcelOpsTests.Engines
                 Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
                     workbook.AddSheet("Summary")
                     workbook.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), OpenXmlExcelOpsTest.MultiAxisPivotRows)
-                    Dim layout As New ExcelPivotTableLayout("Company", "Delta") With {
-                        .ValueCaption = "Actual vs Plan",
-                        .CalculatedFields = {New ExcelPivotCalculatedField("Delta", "=Actual-Plan")},
+                    Dim layout As New ExcelPivotTableLayout({"Company"}, {
+                        New ExcelPivotValueField("Delta", caption:="Actual vs Plan"),
+                        New ExcelPivotValueField("Variance", caption:="Variance Rate")
+                    }) With {
+                        .CalculatedFields = {New ExcelPivotCalculatedField("Delta", "=Actual-Plan"),
+                            New ExcelPivotCalculatedField("Variance", "=Delta/Plan")},
                         .ReportFilters = {New ExcelPivotReportFilter("Status", {"OK"})}
                     }
                     workbook.AddPivotTable("FormulaPivot", New ExcelRange("Sheet1", "A1:G6"),
                         New ExcelCell("Summary", "B4", ExcelCell.ValueTypes.All), layout, cached)
                     Assert.That(workbook.LookupCellValue(Of Double)("Summary", 6, 2, cached), [Is].EqualTo(-5))
+                    Assert.That(workbook.LookupCellValue(Of Double)("Summary", 6, 3, cached), [Is].EqualTo(-5.0 / 26.0))
                     workbook.SaveCopyAs(output, SaveOptionsForDisabledCalculationEngines.NoReset)
                 End Using
                 excel = CreateInstance(output, OpenMode.OpenExistingFile, options)
@@ -235,11 +239,13 @@ Namespace ExcelOpsTests.Engines
                 data.Range("E2").Value2 = 19.0
                 Assert.That(pivot.RefreshTable(), [Is].True)
                 Assert.That(CDbl(summary.Range("C7").Value2), [Is].EqualTo(5))
+                Assert.That(CDbl(summary.Range("D7").Value2), [Is].EqualTo(5.0 / 26.0).Within(0.000000000001))
                 excel.Workbook.SaveCopyAs(copied)
                 Using reopened As New OpenXmlExcelDataOperations(copied, OpenMode.OpenExistingFile, options)
                     reopened.WriteCellValue("Sheet1", 1, 4, 29.0)
                     reopened.RefreshPivotTable("Summary", "FormulaPivot", cached)
                     Assert.That(reopened.LookupCellValue(Of Double)("Summary", 6, 2, cached), [Is].EqualTo(15))
+                    Assert.That(reopened.LookupCellValue(Of Double)("Summary", 6, 3, cached), [Is].EqualTo(15.0 / 26.0))
                 End Using
             Finally
                 If excel IsNot Nothing AndAlso Not excel.IsClosed Then excel.Close()
@@ -334,11 +340,13 @@ Namespace ExcelOpsTests.Engines
                     })
                     Dim layout As New ExcelPivotTableLayout("Company", "Sales") With {
                         .ColumnField = "Year", .ValueCaption = "Total Sales",
-                        .CalculatedItems = {New ExcelPivotCalculatedItem("Company", "Ratio", "=Company[West]/Company[East]")}
+                        .CalculatedItems = {New ExcelPivotCalculatedItem("Company", "Ratio", "=Company[West]/Company[East]"),
+                            New ExcelPivotCalculatedItem("Company", "Combined", "=Company[Ratio]+Company[East]")}
                     }
                     workbook.AddPivotTable("FormulaPivot", New ExcelRange("Sheet1", "A1:C6"),
                         New ExcelCell("Summary", "B5", ExcelCell.ValueTypes.All), layout, cached)
                     Assert.That(workbook.LookupCellValue(Of Double)("Summary", 8, 4, cached), [Is].EqualTo(3.5 + 3.0 / 11.0).Within(0.000000000001))
+                    Assert.That(workbook.LookupCellValue(Of Double)("Summary", 9, 4, cached), [Is].EqualTo(18.5 + 3.0 / 11.0).Within(0.000000000001))
                     workbook.SaveCopyAs(output, SaveOptionsForDisabledCalculationEngines.NoReset)
                 End Using
                 excel = CreateInstance(output, OpenMode.OpenExistingFile, options)
@@ -349,12 +357,14 @@ Namespace ExcelOpsTests.Engines
                 Assert.That(pivot.RefreshTable(), [Is].True)
                 Assert.That(CStr(summary.Range("B9").Value2), [Is].EqualTo("Ratio"))
                 Assert.That(CDbl(summary.Range("E9").Value2), [Is].EqualTo(6 + 3.0 / 11.0).Within(0.000000000001))
-                Assert.That(CDbl(summary.Range("E10").Value2), [Is].EqualTo(42 + 6 + 3.0 / 11.0).Within(0.000000000001))
+                Assert.That(CDbl(summary.Range("E10").Value2), [Is].EqualTo(21 + 3.0 / 11.0).Within(0.000000000001))
+                Assert.That(CDbl(summary.Range("E11").Value2), [Is].EqualTo(69 + 6.0 / 11.0).Within(0.000000000001))
                 excel.Workbook.SaveCopyAs(copied)
                 Using reopened As New OpenXmlExcelDataOperations(copied, OpenMode.OpenExistingFile, options)
                     reopened.WriteCellValue("Sheet1", 1, 2, 29.0)
                     reopened.RefreshPivotTable("Summary", "FormulaPivot", cached)
                     Assert.That(reopened.LookupCellValue(Of Double)("Summary", 8, 4, cached), [Is].EqualTo(8.5 + 3.0 / 11.0).Within(0.000000000001))
+                    Assert.That(reopened.LookupCellValue(Of Double)("Summary", 9, 4, cached), [Is].EqualTo(23.5 + 3.0 / 11.0).Within(0.000000000001))
                 End Using
             Finally
                 If excel IsNot Nothing AndAlso Not excel.IsClosed Then excel.Close()
@@ -450,6 +460,98 @@ Namespace ExcelOpsTests.Engines
             Finally
                 If excel IsNot Nothing AndAlso Not excel.IsClosed Then excel.Close()
                 File.Delete(output)
+            End Try
+        End Sub
+
+        <Test>
+        Public Sub ExcelRecognizesOpenXmlPivotSlicers()
+            Dim output = Path.Combine(Path.GetTempPath(), "ExcelOps-authored-slicers-" & Guid.NewGuid().ToString("N") & ".xlsx")
+            Dim updated = Path.Combine(Path.GetTempPath(), "ExcelOps-updated-slicers-" & Guid.NewGuid().ToString("N") & ".xlsx")
+            Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {.DisableInitialCalculation = True}
+            Const cached = FormulaCalculationMode.UseCachedValueOnly
+            Dim excel As MsExcelDataOperations = Nothing
+            Try
+                Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+                    workbook.AddSheet("Summary")
+                    workbook.AddSheet("Dashboard")
+                    workbook.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), OpenXmlExcelOpsTest.MultiAxisPivotRows)
+                    Dim layout = OpenXmlExcelOpsTest.MultiAxisPivotLayout()
+                    layout.AxisFilters = {New ExcelPivotReportFilter("Company", {"West"})}
+                    workbook.AddPivotTable("ControlPivot", New ExcelRange("Sheet1", "A1:G6"),
+                        New ExcelCell("Summary", "B5", ExcelCell.ValueTypes.All), layout, cached)
+                    workbook.AddPivotSlicer("Summary", "ControlPivot", "Company", New ExcelRange("Dashboard", "B2:E14"), "CompanyFilter", "Company")
+                    workbook.AddPivotSlicer("Summary", "ControlPivot", "Status", New ExcelRange("Dashboard", "G2:J14"), "StatusFilter")
+                    Assert.That(workbook.GetPivotControls().Select(Function(item) item.Name), [Is].EquivalentTo({"CompanyFilter", "StatusFilter"}))
+                    workbook.SaveCopyAs(output, SaveOptionsForDisabledCalculationEngines.NoReset)
+                End Using
+                excel = CreateInstance(output, OpenMode.OpenExistingFile, options)
+                Dim company = excel.Workbook.SlicerCaches.Item("CompanyFilter")
+                Dim status = excel.Workbook.SlicerCaches.Item("StatusFilter")
+                Assert.That(company.Slicers.Count, [Is].EqualTo(1))
+                Assert.That(DirectCast(company.Slicers.Item(1).Shape.Parent, NativeExcel.Worksheet).Name, [Is].EqualTo("Dashboard"))
+                Assert.That(company.SlicerItems.Item("West").Selected, [Is].True)
+                Assert.That(company.SlicerItems.Item("East").Selected, [Is].False)
+                Assert.That(status.SlicerItems.Item("Hold").Selected, [Is].False)
+                excel.Close()
+                excel = Nothing
+                Using workbook As New OpenXmlExcelDataOperations(output, OpenMode.OpenExistingFile, options)
+                    workbook.SetPivotSlicerSelection("CompanyFilter", {"East"}, cached)
+                    workbook.SaveCopyAs(updated, SaveOptionsForDisabledCalculationEngines.NoReset)
+                End Using
+                excel = CreateInstance(updated, OpenMode.OpenExistingFile, options)
+                company = excel.Workbook.SlicerCaches.Item("CompanyFilter")
+                Assert.That(company.PivotTables.Count, [Is].EqualTo(1))
+                Assert.That(company.SlicerItems.Item("East").Selected, [Is].True)
+                Assert.That(company.SlicerItems.Item("West").Selected, [Is].False)
+            Finally
+                If excel IsNot Nothing AndAlso Not excel.IsClosed Then excel.Close()
+                File.Delete(output)
+                File.Delete(updated)
+            End Try
+        End Sub
+
+        <TestCase(False)>
+        <TestCase(True)>
+        Public Sub ExcelRefreshesOpenXmlNestedPivotTableCalculatedItem(innerField As Boolean)
+            Dim output = Path.Combine(Path.GetTempPath(), "ExcelOps-nested-calcitem-" & Guid.NewGuid().ToString("N") & ".xlsx")
+            Dim copied = Path.Combine(Path.GetTempPath(), "ExcelOps-nested-calcitem-native-" & Guid.NewGuid().ToString("N") & ".xlsx")
+            Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {.DisableInitialCalculation = True}
+            Const cached = FormulaCalculationMode.UseCachedValueOnly
+            Dim excel As MsExcelDataOperations = Nothing
+            Dim totalRow = If(innerField, 15, 16)
+            Try
+                Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+                    workbook.AddSheet("Summary")
+                    workbook.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), OpenXmlExcelOpsTest.MultiAxisPivotRows)
+                    Dim field = If(innerField, "Center", "Company")
+                    Dim layout As New ExcelPivotTableLayout({"Company", "Center"}, {New ExcelPivotValueField("Actual", caption:="Total Actual")}) With {
+                        .ColumnFields = {"Year", "Quarter"},
+                        .ReportFilters = {New ExcelPivotReportFilter("Status", {"OK"})},
+                        .CalculatedItems = {New ExcelPivotCalculatedItem(field, "Delta", If(innerField, "=Center[A]-Center[B]", "=Company[West]-Company[East]"))}
+                    }
+                    workbook.AddPivotTable("FormulaPivot", New ExcelRange("Sheet1", "A1:G6"),
+                        New ExcelCell("Summary", "B5", ExcelCell.ValueTypes.All), layout, cached)
+                    Assert.That(workbook.LookupCellValue(Of Double)("Summary", totalRow - 1, 8, cached), [Is].EqualTo(If(innerField, 28, 34)))
+                    workbook.SaveCopyAs(output, SaveOptionsForDisabledCalculationEngines.NoReset)
+                End Using
+                excel = CreateInstance(output, OpenMode.OpenExistingFile, options)
+                Dim summary = DirectCast(excel.Workbook.Worksheets.Item("Summary"), NativeExcel.Worksheet)
+                Dim data = DirectCast(excel.Workbook.Worksheets.Item("Sheet1"), NativeExcel.Worksheet)
+                Dim pivot = DirectCast(summary.PivotTables("FormulaPivot"), NativeExcel.PivotTable)
+                data.Range("E2").Value2 = 19.0
+                Assert.That(pivot.RefreshTable(), [Is].True)
+                Assert.That(pivot.TableRange1.Address(False, False), [Is].EqualTo("B5:I" & totalRow.ToString(Globalization.CultureInfo.InvariantCulture)))
+                Assert.That(CDbl(summary.Range("I" & totalRow.ToString(Globalization.CultureInfo.InvariantCulture)).Value2), [Is].EqualTo(If(innerField, 48, 54)))
+                excel.Workbook.SaveCopyAs(copied)
+                Using reopened As New OpenXmlExcelDataOperations(copied, OpenMode.OpenExistingFile, options)
+                    reopened.WriteCellValue("Sheet1", 1, 4, 29.0)
+                    reopened.RefreshPivotTable("Summary", "FormulaPivot", cached)
+                    Assert.That(reopened.LookupCellValue(Of Double)("Summary", totalRow - 1, 8, cached), [Is].EqualTo(If(innerField, 68, 74)))
+                End Using
+            Finally
+                If excel IsNot Nothing AndAlso Not excel.IsClosed Then excel.Close()
+                File.Delete(output)
+                File.Delete(copied)
             End Try
         End Sub
 

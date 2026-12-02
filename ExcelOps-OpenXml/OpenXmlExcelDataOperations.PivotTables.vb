@@ -215,8 +215,11 @@ Namespace ExcelOps
                     changes.Add(PrepareWorksheetPivot(worksheet, name, part, layout, mode))
                 Next
             Next
-            If changes.Count = 1 AndAlso controls.Length = 0 Then
-                ApplyPivotChanges(changes, prepareCharts:=prepareCharts)
+            Dim extensions = If(controls.Length = 0, Nothing,
+                cache.PivotCacheDefinition.ChildElements.FirstOrDefault(Function(child) child.LocalName = "extLst"))
+            If changes.Count = 1 Then
+                Dim singleCacheAxes = If(controls.Length = 0, Nothing, changes(0).Report.Axes)
+                ApplyPivotChanges(changes, singleCacheAxes, controls, extensions, prepareCharts)
                 Return
             End If
             If changes.Count = 0 Then Throw New IO.InvalidDataException("A PivotTable cache is not attached to any report.")
@@ -234,7 +237,7 @@ Namespace ExcelOps
             Next
             Dim reports = changes.Select(Function(change) change.Report).ToArray()
             If reports.Any(Function(report) report.CalculatedItems.Length > 0) Then
-                Throw UnsupportedOperation("Refreshing calculated PivotTable items in a shared cache or with bound slicers or timelines")
+                Throw UnsupportedOperation("Refreshing calculated PivotTable items in a cache shared by multiple reports")
             End If
             Dim axes As New Dictionary(Of Integer, PivotAxis)
             For Each field In reports.SelectMany(Function(report) report.Axes.Keys).Distinct().ToArray()
@@ -258,8 +261,6 @@ Namespace ExcelOps
                         New PivotAxis(report.Values, field, LoadOptions.FormulaEvaluationCulture.CompareInfo, selected, descending:=True), axis)
                 Next
             Next
-            Dim extensions = If(controls.Length = 0, Nothing,
-                cache.PivotCacheDefinition.ChildElements.FirstOrDefault(Function(child) child.LocalName = "extLst"))
             ApplyPivotChanges(changes, axes, controls, extensions, prepareCharts)
         End Sub
 

@@ -618,6 +618,28 @@ result.SetCellHyperlink(noteCell, new ExcelCellHyperlink
 
 The drawing editing API uses top-level objects and stable drawing identifiers within a sheet. New pictures accept PNG, JPEG and GIF bytes. A move sets the object's two-cell anchor from the requested rectangle. Chart title and series edits target classic charts. Use a single row or column for series ranges. Worksheet notes use legacy Excel notes. Threaded comments are retained as a separate stored feature.
 
+## Open and save workbooks using streams
+
+Pass a readable stream positioned at the first package byte to the stream constructor. The engine copies the remaining bytes into an internal snapshot, including when the stream cannot seek. The caller owns the input stream and can close it after the constructor returns. File encryption options, formula evaluation culture, and package load limits apply as they do for a path-based open.
+
+```csharp
+using CompuMaster.Excel.ExcelOps;
+using static CompuMaster.Excel.ExcelOps.ExcelDataOperationsBase;
+
+using Stream input = File.OpenRead("template.xlsx");
+using var workbook = new OpenXmlExcelDataOperations(input,
+    new ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly));
+workbook.WriteCellValue("Inputs", 0, 0, "Example");
+
+using var output = new MemoryStream();
+workbook.SaveCopyTo(output, SaveOptionsForDisabledCalculationEngines.NoReset);
+output.Position = 0;
+using var reopened = new OpenXmlExcelDataOperations(output,
+    new ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly));
+```
+
+`SaveCopyTo` leaves the output stream open at the end of the bytes it wrote. Rewind a seekable output stream before reopening it. For a streamed workbook attached to a formula session, set `FormulaWorkbookName` in the options to give it a session identity.
+
 ## Create and refresh classic PivotTables
 
 Use `GetPivotTables(sheetName)` to read the report range, source type and stored field names. Existing reports, including reports with external or data-model sources, can be inspected through this API.
@@ -673,13 +695,18 @@ Refreshing a local shared cache updates all of its reports in one workbook chang
 
 Use `CopySheets` or `MoveSheets` with both the report sheet and its source worksheet when transferring a range-based report to another workbook. For example, transfer `Summary` and `Data` together if the report uses `Data!A1:F500`. Transferred reports retain their shared caches and use the destination names assigned to the source sheets. A source worksheet that is still needed by a report in the original workbook cannot be moved on its own.
 
-A calculated field uses the source-field sums for each displayed group, subtotal or grand total. For example, the following layout shows the difference between the Actual and Plan sums by company. Calculated fields support arithmetic and source-field names.
+A calculated field uses source-field sums for each displayed group, subtotal or grand total. Its arithmetic expression can also refer to an earlier calculated field in the layout. For example, the following layout shows a variance and a variance rate by company.
 
 ```csharp
-var layout = new ExcelPivotTableLayout("Company", "Variance")
+var layout = new ExcelPivotTableLayout(new[] { "Company" }, new[] {
+    new ExcelPivotValueField("Variance", caption: "Actual vs Plan"),
+    new ExcelPivotValueField("VarianceRate", caption: "Relative Variance")
+})
 {
-    ValueCaption = "Actual vs Plan",
-    CalculatedFields = new[] { new ExcelPivotCalculatedField("Variance", "=Actual-Plan") },
+    CalculatedFields = new[] {
+        new ExcelPivotCalculatedField("Variance", "=Actual-Plan"),
+        new ExcelPivotCalculatedField("VarianceRate", "=Variance/Plan")
+    },
     DateFilters = new[] { new ExcelPivotDateFilter("Booked",
         new DateTime(2026, 1, 1), new DateTime(2026, 12, 31)) }
 };
@@ -697,18 +724,20 @@ var layout = new ExcelPivotTableLayout("Company", "Sales")
 };
 ```
 
-Calculated items support arithmetic on stored text items in one field, with single-level axes and normal Sum values. Nested axes, manual selections on the calculated axis, calculated-field combinations, ranking filters, dependencies on other calculated items and refresh with a shared or control-bound cache require Excel.
+Calculated items support arithmetic on stored text items and earlier calculated items in one field. That field may be on an inner or outer level of either axis. The engine includes empty source combinations when evaluating the calculated item and sums its leaf results into the displayed subtotals and totals. Normal Sum values are required. Manual item selections on the calculated field, calendar grouping, calculated-field combinations, ranking filters and refresh through a cache shared by multiple reports require Excel.
 
-Use `GetPivotControls()` to list the slicer and timeline caches already in a workbook. For example, set the company slicer to East and West, or narrow a timeline to the first quarter. Both operations update the connected local reports and their shared cache together.
+Use `AddPivotSlicer` to place a slicer for an existing ungrouped row, column or report-filter field. The slicer can be on a dashboard worksheet and starts with the report's current item selection. Use `GetPivotControls()` to list slicer and timeline cache names. Changing a selection updates the connected local reports and their cache together. [Microsoft slicer view specification](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/69c0e0f9-d014-4bd5-9f2d-2f554c715083)
 
 ```csharp
+workbook.AddPivotSlicer("Summary", "ControlPivot", "Company",
+    new ExcelRange("Dashboard", "B2:E14"), "Slicer_Company", caption: "Company");
 workbook.SetPivotSlicerSelection("Slicer_Company", new object[] { "East", "West" },
     FormulaCalculationMode.UseCachedValueOnly);
 workbook.SetPivotTimelineSelection("Timeline_Booked", new DateTime(2026, 1, 1),
     new DateTime(2026, 3, 31), FormulaCalculationMode.UseCachedValueOnly);
 ```
 
-A slicer field must already be on an editable report axis or in its report filters. Pass an empty selection to clear the slicer filter. Create or change the appearance of controls in Excel. Changing the layout or source of a bound report, removing it, or transferring it to another workbook requires Excel.
+Pass an empty selection to clear a slicer filter. New slicers use the workbook's default style. Use Excel for custom slicer appearances, creating timelines, or managing a slicer on the same field as a calculated item. Changing the layout or source of a bound report, removing it, or transferring it to another workbook requires Excel.
 
 Use `AddPivotChart` to create a chart linked to a local classic report. The chart can be placed on a different worksheet from the PivotTable. Open XML creates and refreshes classic column, bar, line, area, pie and doughnut PivotCharts. Pie and doughnut charts use the first visible series. Refreshing a report updates the chart data for the usual SVG, HTML and PDF exports.
 

@@ -237,7 +237,7 @@ Namespace ExcelOps
                     For index = 0 To plotRows.Length - 1
                         Dim aggregate As PivotAggregate = Nothing
                         If Not report.Results.TryGetValue((plotRows(index), group.Band, measureIndex), aggregate) AndAlso
-                            measure.Display = ExcelPivotValueDisplay.Normal Then Continue For
+                            measure.Display = ExcelPivotValueDisplay.Normal AndAlso Not report.CalculatedFields.ContainsKey(measure.Field) Then Continue For
                         Dim value = PivotDisplayedValue(report, plotRows(index), group.Band, measureIndex, aggregate)
                         If value IsNot Nothing AndAlso Not TypeOf value Is FormulaError Then
                             cache.Add(PivotChartPoint(index, Convert.ToString(value, CultureInfo.InvariantCulture)))

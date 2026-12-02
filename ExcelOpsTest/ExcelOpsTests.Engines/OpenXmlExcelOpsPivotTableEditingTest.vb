@@ -384,4 +384,39 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
+    <Test>
+    Public Sub SlicerOnAnotherFieldRefreshesNestedCalculatedItemsAfterStreamOpen()
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite) With {
+            .DisableInitialCalculation = True
+        }
+        Const cached = FormulaCalculationMode.UseCachedValueOnly
+        Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options),
+              snapshot As New MemoryStream()
+            workbook.AddSheet("Summary")
+            workbook.AddSheet("Dashboard")
+            workbook.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), MultiAxisPivotRows)
+            Dim layout As New ExcelPivotTableLayout({"Company", "Center"}, {New ExcelPivotValueField("Actual", caption:="Total Actual")}) With {
+                .ColumnFields = {"Year", "Quarter"},
+                .ReportFilters = {New ExcelPivotReportFilter("Status", {"OK"})},
+                .CalculatedItems = {New ExcelPivotCalculatedItem("Company", "Delta", "=Company[West]-Company[East]")}
+            }
+            workbook.AddPivotTable("FormulaPivot", New ExcelRange("Sheet1", "A1:G6"),
+                New ExcelCell("Summary", "B5", ExcelCell.ValueTypes.All), layout, cached)
+            workbook.AddPivotSlicer("Summary", "FormulaPivot", "Status", New ExcelRange("Dashboard", "B2:E14"), "StatusFilter")
+            workbook.SaveCopyTo(snapshot, SaveOptionsForDisabledCalculationEngines.NoReset)
+            AssertWorkbookSchema(snapshot)
+            snapshot.Position = 0
+            Using reopened As New OpenXmlExcelDataOperations(snapshot, options)
+                Assert.That(reopened.GetPivotControls().Single().SourceField, [Is].EqualTo("Status"))
+                reopened.SetPivotSlicerSelection("StatusFilter", {"Hold"}, cached)
+                Dim bounds As New ExcelRange("Summary", reopened.GetPivotTables("Summary").Single().Address)
+                Dim total = bounds.AddressEnd
+                Assert.That(reopened.LookupCellValue(Of Double)(total.SheetName, total.RowIndex, total.ColumnIndex, cached), [Is].Zero)
+                reopened.SetPivotSlicerSelection("StatusFilter", {"OK"}, cached)
+                Assert.That(reopened.LookupCellValue(Of Double)("Summary", 15, 8, cached), [Is].EqualTo(34))
+            End Using
+            Assert.That(snapshot.CanRead, [Is].True)
+        End Using
+    End Sub
+
 End Class

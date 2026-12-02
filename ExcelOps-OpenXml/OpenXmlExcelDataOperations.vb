@@ -65,8 +65,9 @@ Namespace ExcelOps
         End Sub
 
         ''' <summary>Opens an Open XML workbook or template from a stream.</summary>
-        ''' <param name="data">Stream positioned at the start of the package. The caller retains ownership.</param>
+        ''' <param name="data">Readable stream positioned at the first package byte. The caller retains ownership.</param>
         ''' <param name="options">File and engine options.</param>
+        ''' <remarks>Copies the package from the current input position and supports streams that cannot seek. The input may be disposed after opening.</remarks>
         Public Sub New(data As Stream, options As ExcelDataOperationsOptions)
             Me.New(data, options, formulaEvaluationCulture:=Nothing)
         End Sub
