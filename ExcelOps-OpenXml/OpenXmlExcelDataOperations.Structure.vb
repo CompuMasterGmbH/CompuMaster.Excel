@@ -898,18 +898,8 @@ Namespace ExcelOps
             For Each index In cells.Keys
                 If Not rows.ContainsKey(index) Then rows.Add(index, New Row())
             Next
-            Dim precedingRow As Row = Nothing
-            If shift.Vertical AndAlso shift.WholeAxis AndAlso shift.Inserting AndAlso
-               rows.TryGetValue(shift.Start - 1, precedingRow) AndAlso If(precedingRow.Height?.Value, 0.0) > 0 Then
-                For index = shift.Start To shift.Start + shift.Count - 1
-                    Dim inserted As Row = Nothing
-                    If Not rows.TryGetValue(index, inserted) Then
-                        inserted = New Row()
-                        rows.Add(index, inserted)
-                    End If
-                    inserted.Height = precedingRow.Height.Value
-                    inserted.CustomHeight = True
-                Next
+            If shift.Vertical AndAlso shift.WholeAxis AndAlso shift.Inserting Then
+                InheritInsertedRowLayout(rows, shift.Start, shift.Count)
             End If
             Dim result = DirectCast(source.CloneNode(False), SheetData)
             For Each entry In rows
@@ -938,6 +928,28 @@ Namespace ExcelOps
             End If
             Return result
         End Function
+
+        Private Shared Sub InheritInsertedRowLayout(rows As SortedDictionary(Of Integer, Row), first As Integer, count As Integer)
+            Dim preceding As Row = Nothing
+            If Not rows.TryGetValue(first - 1, preceding) Then Return
+            Dim following As Row = Nothing
+            rows.TryGetValue(first + count, following)
+            Dim height = If(preceding.Height?.Value, 0.0)
+            Dim level = System.Math.Min(If(preceding.OutlineLevel?.Value, CByte(0)), If(following?.OutlineLevel?.Value, CByte(0)))
+            If height <= 0 AndAlso level = 0 Then Return
+            For index = first To first + count - 1
+                Dim inserted As Row = Nothing
+                If Not rows.TryGetValue(index, inserted) Then
+                    inserted = New Row()
+                    rows.Add(index, inserted)
+                End If
+                If height > 0 Then
+                    inserted.Height = height
+                    inserted.CustomHeight = True
+                End If
+                If level > 0 Then inserted.OutlineLevel = level
+            Next
+        End Sub
 
     End Class
 

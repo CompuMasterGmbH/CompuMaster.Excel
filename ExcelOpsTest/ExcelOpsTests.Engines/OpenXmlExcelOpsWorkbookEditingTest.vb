@@ -378,11 +378,14 @@ Partial Public Class OpenXmlExcelOpsTest
     <Test>
     Public Sub TableSortKeepsTheTotalRowAndStructuredFormula()
         Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
-        Dim range As New ExcelRange("Sheet1", "A1:B5")
+        Dim range As New ExcelRange("Sheet1", "A1:C5")
         Using source As New MemoryStream(), output As New MemoryStream()
             Using book As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
-                book.WriteRangeValues(range.AddressStart, New Object(,) {{"Name", "Value"}, {"c", 30}, {"a", 10}, {"b", 20}, {"Total", Nothing}})
+                book.WriteRangeValues(range.AddressStart, New Object(,) {{"Name", "Value", "Calculated"}, {"c", 30, Nothing}, {"a", 10, Nothing}, {"b", 20, Nothing}, {"Total", Nothing, Nothing}})
                 book.AddExcelTable(range, "Sales")
+                For row = 1 To 3
+                    book.WriteCellFormula("Sheet1", row, 2, "[@Value]*2", False)
+                Next
                 book.WriteCellFormula("Sheet1", 4, 1, "SUBTOTAL(109,Sales[Value])", False)
                 book.SaveCopyTo(source, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
             End Using
@@ -391,7 +394,8 @@ Partial Public Class OpenXmlExcelOpsTest
                 Dim table = file.WorkbookPart.WorksheetParts.Single().TableDefinitionParts.Single().Table
                 table.TotalsRowCount = 1UI
                 table.TotalsRowShown = True
-                table.GetFirstChild(Of AutoFilter)().Reference = "A1:B4"
+                table.GetFirstChild(Of AutoFilter)().Reference = "A1:C4"
+                table.TableColumns.Elements(Of TableColumn)().Last().CalculatedColumnFormula = New CalculatedColumnFormula("[@Value]*2")
                 table.Save()
             End Using
             source.Position = 0
@@ -400,14 +404,18 @@ Partial Public Class OpenXmlExcelOpsTest
                 Assert.That(book.ReadRangeValues(New ExcelRange("Sheet1", "A1:A5"), FormulaCalculationMode.UseCachedValueOnly).Cast(Of Object)(),
                             [Is].EqualTo({"Name", "c", "b", "a", "Total"}))
                 Assert.That(book.LookupCellFormula("Sheet1", 4, 1), [Is].EqualTo("SUBTOTAL(109,Sales[Value])"))
+                For row = 1 To 3
+                    Assert.That(book.LookupCellFormula("Sheet1", row, 2), [Is].EqualTo("[@Value]*2"))
+                Next
                 book.SaveCopyTo(output, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
             End Using
             AssertWorkbookSchema(output)
             output.Position = 0
             Using file = SpreadsheetDocument.Open(output, False)
                 Dim table = file.WorkbookPart.WorksheetParts.Single().TableDefinitionParts.Single().Table
-                Assert.That(table.Reference.Value, [Is].EqualTo("A1:B5"))
-                Assert.That(table.GetFirstChild(Of SortState)().Reference.Value, [Is].EqualTo("A2:B4"))
+                Assert.That(table.Reference.Value, [Is].EqualTo("A1:C5"))
+                Assert.That(table.GetFirstChild(Of SortState)().Reference.Value, [Is].EqualTo("A2:C4"))
+                Assert.That(table.TableColumns.Elements(Of TableColumn)().Last().CalculatedColumnFormula.Text, [Is].EqualTo("[@Value]*2"))
             End Using
         End Using
     End Sub

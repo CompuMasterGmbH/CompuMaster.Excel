@@ -454,7 +454,9 @@ Namespace ExcelOps
                     Dim rowIndex = If(leftToRight, perpendicular + field.Offset, index)
                     Dim column = If(leftToRight, index, perpendicular + field.Offset)
                     If field.Key.Criterion = ExcelSortCriterion.Value Then
-                        Dim value = ReadCellValue(range.SheetName, rowIndex, column, cells(field.Offset))
+                        Dim cell = cells(field.Offset)
+                        Dim value = ReadCellValue(range.SheetName, rowIndex, column, cell)
+                        If Not valuesOnly AndAlso cell?.DataType?.Value = CellValues.Error Then value = New FormulaError(CStr(value))
                         If Not valuesOnly AndAlso TypeOf value Is DateTime Then
                             Dim dateValue = DirectCast(value, DateTime)
                             Dim serial = dateValue.ToOADate()
@@ -468,8 +470,15 @@ Namespace ExcelOps
                 Next
                 records.Add((index, cells, values))
             Next
-            If records.Count < 2 Then Return Nothing
+            If records.Count < 2 AndAlso (valuesOnly OrElse start > finish) Then Return Nothing
             RejectSortedAnnotations(part, range)
+            Dim styles As Stylesheet = Nothing
+            Dim state = If(valuesOnly, Nothing, CreateRangeSortState(start, finish, perpendicular, width, leftToRight, matchCase, fields, styles))
+            If records.Count < 2 Then
+                If styles IsNot Nothing Then _editedStyles = styles
+                _changedSheets.Add(part)
+                Return state
+            End If
             Dim comparer = culture.CompareInfo
             records.Sort(
                 Function(left, right)
@@ -479,8 +488,6 @@ Namespace ExcelOps
                     Next
                     Return left.Position.CompareTo(right.Position)
                 End Function)
-            Dim styles As Stylesheet = Nothing
-            Dim state As SortState = If(valuesOnly, Nothing, CreateRangeSortState(start, finish, perpendicular, width, leftToRight, matchCase, fields, styles))
             ' Translate and validate every moved formula before changing any worksheet cell.
             Dim tableNames As HashSet(Of String) = Nothing
             For index = 0 To records.Count - 1
