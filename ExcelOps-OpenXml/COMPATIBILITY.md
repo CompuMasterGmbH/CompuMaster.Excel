@@ -737,7 +737,7 @@ workbook.SetPivotTimelineSelection("Timeline_Booked", new DateTime(2026, 1, 1),
     new DateTime(2026, 3, 31), FormulaCalculationMode.UseCachedValueOnly);
 ```
 
-Pass an empty selection to clear a slicer filter. New slicers use the workbook's default style. Use Excel for custom slicer appearances, creating timelines, or managing a slicer on the same field as a calculated item. Changing the layout or source of a bound report, or removing it, requires Excel. To transfer a classic worksheet-backed slicer, copy or move all sheets containing its views, all connected PivotTables and their range sources in one Excel-compatible operation. The destination must have available cache and view names. Timeline transfers require Excel.
+Pass an empty selection to clear a slicer filter. New slicers use the workbook's default style. Use Excel for custom slicer appearances, creating timelines, or managing a slicer on the same field as a calculated item. Changing the layout or source of a bound report, or removing it, requires Excel. To transfer a classic worksheet-backed slicer or timeline, copy or move all sheets containing its views, all connected PivotTables and their range sources in one Excel-compatible operation. The destination must have available cache and view names. The copied timeline retains its selected dates and can be filtered with `SetPivotTimelineSelection`. Creating a timeline and transferring reports that use a data model or an external data source require Excel.
 
 ```csharp
 source.MoveSheets(new[] { "Data", "Summary", "Dashboard" }, destination);
@@ -750,11 +750,11 @@ workbook.AddPivotChart("Summary", "ControlPivot", new ExcelRange("Dashboard", "B
     "Actual and Plan", ExcelPivotChartType.Column, FormulaCalculationMode.UseCachedValueOnly);
 ```
 
-Include the worksheet with the PivotChart, the report worksheet and the range source worksheet in the same Excel-compatible copy or move. Open XML rewrites the linked report name and chart ranges when the destination assigns new names. Include all related slicer views in the same operation. Partial transfers and reports bound to timelines require Excel.
+Include the worksheet with the PivotChart, the report worksheet and the range source worksheet in the same Excel-compatible copy or move. Open XML rewrites the linked report name and chart ranges when the destination assigns new names. Include all related slicer and timeline views in the same operation. Partial transfers require Excel.
 
 HTML and PDF apply the standard `PivotStyleLight16` using the workbook theme and apply custom differential styles for common PivotTable roles. Additional built-in PivotTable style presets and interactive field buttons in the exported document require Excel.
 
-This path supports value fields on the column axis, automatic calendar grouping, and built-in field number formats during transfer. Fixed grouping bounds, arbitrary group members, additional value-filter types, external and data-model refresh, and named Excel table sources in a cross-workbook transfer remain Excel operations. [Working with PivotTables in the Open XML SDK](https://learn.microsoft.com/en-us/office/open-xml/spreadsheet/working-with-pivottables) · [Refreshing PivotTables in Excel](https://support.microsoft.com/en-us/excel/refresh-pivottable-data) · [Calculate values in a PivotTable](https://support.microsoft.com/en-us/office/calculate-values-in-a-pivottable-11f41417-da80-435c-a5c6-b0185e59da77)
+This path supports value fields on the column axis and automatic calendar grouping. During transfer, Open XML remaps custom PivotTable field number formats to the destination workbook so that existing destination formats keep their own definitions. Fixed grouping bounds, arbitrary group members, additional value-filter types, external and data-model refresh, and named Excel table sources in a cross-workbook transfer remain Excel operations. [Working with PivotTables in the Open XML SDK](https://learn.microsoft.com/en-us/office/open-xml/spreadsheet/working-with-pivottables) · [Refreshing PivotTables in Excel](https://support.microsoft.com/en-us/excel/refresh-pivottable-data) · [Calculate values in a PivotTable](https://support.microsoft.com/en-us/office/calculate-values-in-a-pivottable-11f41417-da80-435c-a5c6-b0185e59da77)
 
 ## Functions that require other engines or data sources
 

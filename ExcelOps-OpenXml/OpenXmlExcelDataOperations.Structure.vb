@@ -434,7 +434,7 @@ Namespace ExcelOps
         }
 
         ' Modern Excel adds these workbook metadata elements even to a new, empty workbook.
-        Private Shared Function IsReferenceFreeWorkbookMetadata(element As OpenXmlElement, Optional allowSlicers As Boolean = False) As Boolean
+        Private Shared Function IsReferenceFreeWorkbookMetadata(element As OpenXmlElement, Optional allowPivotControls As Boolean = False) As Boolean
             Select Case element.LocalName
                 Case "revisionPtr"
                     Return element.NamespaceUri = "http://schemas.microsoft.com/office/spreadsheetml/2014/revision" AndAlso Not element.HasChildren
@@ -447,7 +447,7 @@ Namespace ExcelOps
                 Case "extLst"
                     If element.NamespaceUri <> "http://schemas.openxmlformats.org/spreadsheetml/2006/main" Then Return False
                     Return element.ChildElements.All(Function(extension) IsReferenceFreeWorkbookExtension(extension) OrElse
-                        (allowSlicers AndAlso IsSlicerWorkbookExtension(extension)))
+                        (allowPivotControls AndAlso IsPivotControlWorkbookExtension(extension)))
                 Case Else
                     Return False
             End Select
@@ -471,10 +471,10 @@ Namespace ExcelOps
         End Function
 
         Private Sub ValidateWorkbookStructure(Optional allowChartSheets As Boolean = False, Optional allowSpillMetadata As Boolean = False,
-                                              Optional allowPivotCaches As Boolean = False, Optional allowSlicers As Boolean = False)
+                                              Optional allowPivotCaches As Boolean = False, Optional allowPivotControls As Boolean = False)
             For Each child In WorkbookPart.Workbook.ChildElements
                 If TypeOf child Is ExternalReferences OrElse (allowPivotCaches AndAlso TypeOf child Is PivotCaches) Then Continue For
-                If Not IsReferenceFreeWorkbookMetadata(child, allowSlicers) AndAlso
+                If Not IsReferenceFreeWorkbookMetadata(child, allowPivotControls) AndAlso
                    (TypeOf child Is OpenXmlUnknownElement OrElse Not StandardWorkbookElements.Contains(child.LocalName)) Then
                     Throw UnsupportedOperation("Updating references in a workbook with " & child.LocalName)
                 End If
@@ -483,7 +483,7 @@ Namespace ExcelOps
                 Dim part = relationship.OpenXmlPart
                 If allowChartSheets AndAlso TypeOf part Is ChartsheetPart Then Continue For
                 If allowPivotCaches AndAlso TypeOf part Is PivotTableCacheDefinitionPart Then Continue For
-                If allowSlicers AndAlso TypeOf part Is SlicerCachePart Then Continue For
+                If allowPivotControls AndAlso (TypeOf part Is SlicerCachePart OrElse TypeOf part Is TimeLineCachePart) Then Continue For
                 If allowSpillMetadata AndAlso TypeOf part Is CellMetadataPart Then Continue For
                 Dim externalPart = TryCast(part, ExternalWorkbookPart)
                 Dim externalBookId = externalPart?.ExternalLink?.GetFirstChild(Of ExternalBook)()?.Id?.Value
@@ -501,12 +501,12 @@ Namespace ExcelOps
                                                Optional allowConditionalFormatting As Boolean = False,
                                                Optional replaceConditionalFormatting As Boolean = False,
                                                Optional clearFormulaGroups As Boolean = False,
-                                               Optional allowPivotTables As Boolean = False, Optional allowSlicers As Boolean = False)
+                                               Optional allowPivotTables As Boolean = False, Optional allowPivotControls As Boolean = False)
             Dim worksheet = part.Worksheet
             For Each child In worksheet.ChildElements
                 If replaceConditionalFormatting AndAlso IsConditionalFormattingContainer(child) Then Continue For
                 If allowConditionalFormatting AndAlso IsSupportedWorksheetConditionalFormatting(child) Then Continue For
-                If allowSlicers AndAlso IsSlicerWorksheetExtensionList(child) Then Continue For
+                If allowPivotControls AndAlso IsPivotControlWorksheetExtensionList(child) Then Continue For
                 If TypeOf child Is OpenXmlUnknownElement OrElse
                    Not (StandardWorksheetElements.Contains(child.LocalName) OrElse
                         (shift Is Nothing AndAlso LocalWorksheetReferences.Contains(child.LocalName))) Then
@@ -524,7 +524,7 @@ Namespace ExcelOps
                 If TypeOf relationship.OpenXmlPart Is SpreadsheetPrinterSettingsPart OrElse
                    TypeOf relationship.OpenXmlPart Is TableDefinitionPart OrElse
                    (allowPivotTables AndAlso TypeOf relationship.OpenXmlPart Is PivotTablePart) OrElse
-                   (allowSlicers AndAlso TypeOf relationship.OpenXmlPart Is SlicersPart) Then Continue For
+                   (allowPivotControls AndAlso IsPivotControlViewPart(relationship.OpenXmlPart)) Then Continue For
                 If TypeOf relationship.OpenXmlPart Is DrawingsPart OrElse IsSupportedLegacyWorksheetPart(part, relationship) Then Continue For
                 Throw UnsupportedOperation("Updating references in a worksheet with " & relationship.OpenXmlPart.GetType().Name)
             Next

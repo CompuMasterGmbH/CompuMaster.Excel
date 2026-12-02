@@ -1,4 +1,5 @@
-﻿Imports DocumentFormat.OpenXml.Packaging
+﻿Imports DocumentFormat.OpenXml
+Imports DocumentFormat.OpenXml.Packaging
 Imports DocumentFormat.OpenXml.Spreadsheet
 Imports ChartXml = DocumentFormat.OpenXml.Drawing.Charts
 
@@ -7,7 +8,7 @@ Namespace ExcelOps
     Partial Public Class OpenXmlExcelDataOperations
 
         Private Function PreparePivotTransfers(assigned As Dictionary(Of String, String), destination As OpenXmlExcelDataOperations,
-                                               move As Boolean, slicerNames As HashSet(Of String)) As Dictionary(Of WorksheetPart, PivotTransfer())
+                                               move As Boolean, pivotControlNames As HashSet(Of String)) As Dictionary(Of WorksheetPart, PivotTransfer())
             Dim usedNames As New HashSet(Of String)(destination.WorkbookPart.WorksheetParts.SelectMany(Function(part) part.PivotTableParts).
                 Select(Function(part) part.PivotTableDefinition.Name.Value), StringComparer.OrdinalIgnoreCase)
 
@@ -30,7 +31,7 @@ Namespace ExcelOps
                         End If
                         Continue For
                     End If
-                    If LinkedPivotControls(cache).Any(Function(control) control.IsTimeline OrElse Not slicerNames.Contains(control.Name)) Then
+                    If LinkedPivotControls(cache).Any(Function(control) Not pivotControlNames.Contains(control.Name)) Then
                         Throw UnsupportedOperation("Transferring a PivotTable bound to a slicer or timeline")
                     End If
                     Dim copiedSource As String = Nothing
@@ -42,9 +43,6 @@ Namespace ExcelOps
                         cache.Parts.Any(Function(item) Not TypeOf item.OpenXmlPart Is PivotTableCacheRecordsPart) OrElse
                         cache.ExternalRelationships.Any() Then
                         Throw UnsupportedOperation("Transferring a PivotTable with additional cache or report relationships")
-                    End If
-                    If HasCustomPivotNumberFormats(definition) OrElse HasCustomPivotNumberFormats(cache.PivotCacheDefinition) Then
-                        Throw UnsupportedOperation("Transferring a PivotTable with custom field number formats")
                     End If
                     Dim original = definition.Name.Value
                     Dim candidate = original
@@ -88,16 +86,19 @@ Namespace ExcelOps
             Return result
         End Function
 
-        Private Shared Function HasCustomPivotNumberFormats(root As DocumentFormat.OpenXml.OpenXmlElement) As Boolean
-            Return root.Descendants().Any(
-                Function(item)
-                    Dim number As UInteger
-                    Return UInteger.TryParse(PivotAttributeValue(item, "numFmtId"), number) AndAlso number >= 164UI
-                End Function)
-        End Function
+        Private Shared Sub RemapPivotNumberFormats(root As OpenXmlElement, styles As WorksheetStyleTransfer)
+            If styles Is Nothing Then Return
+            For Each item In root.Descendants()
+                Dim id As UInteger
+                If Not UInteger.TryParse(PivotAttributeValue(item, "numFmtId"), id) OrElse id < 164UI Then Continue For
+                Dim mapped = styles.MapNumberFormat(id).ToString(Globalization.CultureInfo.InvariantCulture)
+                item.SetAttribute(New OpenXmlAttribute("numFmtId", String.Empty, mapped))
+            Next
+        End Sub
 
         Private Shared Sub TransferWorksheetPivots(book As WorkbookPart, sheet As WorksheetPart, plans As PivotTransfer(),
-                                                   attached As Dictionary(Of Uri, (Id As UInteger, Part As PivotTableCacheDefinitionPart)))
+                                                   attached As Dictionary(Of Uri, (Id As UInteger, Part As PivotTableCacheDefinitionPart)),
+                                                   styles As WorksheetStyleTransfer)
             For Each plan In plans
                 Dim cache As (Id As UInteger, Part As PivotTableCacheDefinitionPart)
                 If Not attached.TryGetValue(plan.Cache.Uri, cache) Then
@@ -110,6 +111,7 @@ Namespace ExcelOps
                     Dim copied = book.AddPart(plan.Cache)
                     Dim source = copied.PivotCacheDefinition.CacheSource.GetFirstChild(Of WorksheetSource)()
                     source.Sheet = plan.SourceSheet
+                    RemapPivotNumberFormats(copied.PivotCacheDefinition, styles)
                     copied.PivotCacheDefinition.Save()
                     references.AppendChild(New PivotCache With {.CacheId = id, .Id = book.GetIdOfPart(copied)})
                     cache = (id, copied)
@@ -118,6 +120,7 @@ Namespace ExcelOps
                 Dim definition = DirectCast(plan.Definition.CloneNode(True), PivotTableDefinition)
                 definition.CacheId = cache.Id
                 definition.Name = plan.Name
+                RemapPivotNumberFormats(definition, styles)
                 Dim part = sheet.AddNewPart(Of PivotTablePart)()
                 part.AddPart(cache.Part)
                 part.PivotTableDefinition = definition

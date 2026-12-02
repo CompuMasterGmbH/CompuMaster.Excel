@@ -90,7 +90,7 @@ Namespace ExcelOps
                         Sub(book)
                             Dim report = DirectCast(book.GetPartById(reportId), WorksheetPart)
                             Dim pivotCache = DirectCast(report.GetPartById(pivotId), PivotTablePart).PivotTableCacheDefinitionPart.PivotCacheDefinition
-                            Dim compatibilityId = EnsureSlicerPivotCacheId(book, pivotCache)
+                            Dim compatibilityId = EnsurePivotControlCacheId(book, pivotCache)
                             WriteNewSlicerCache(book, name, fieldName, sheetId, reportName, compatibilityId, items)
                             Dim viewSheet = DirectCast(book.GetPartById(targetId), WorksheetPart)
                             WriteSlicerView(viewSheet, name, If(caption, fieldName))
@@ -102,7 +102,7 @@ Namespace ExcelOps
             End Using
         End Sub
 
-        Private Shared Function EnsureSlicerPivotCacheId(book As WorkbookPart, cache As PivotCacheDefinition,
+        Private Shared Function EnsurePivotControlCacheId(book As WorkbookPart, cache As PivotCacheDefinition,
                                                          Optional replaceExisting As Boolean = False) As UInteger
             Dim existing As UInteger
             If Not replaceExisting AndAlso UInteger.TryParse(PivotCompatibilityCacheId(cache), NumberStyles.None,
@@ -144,33 +144,7 @@ Namespace ExcelOps
             Dim part = book.AddNewPart(Of SlicerCachePart)()
             part.SlicerCacheDefinition = New X14.SlicerCacheDefinition(root.ToString(SaveOptions.DisableFormatting))
             part.SlicerCacheDefinition.Save()
-            RegisterSlicerCache(book, part, name)
-        End Sub
-
-        Private Shared Sub RegisterSlicerCache(book As WorkbookPart, part As SlicerCachePart, name As String)
-            Dim workbook = book.Workbook
-            Dim extensions = workbook.GetFirstChild(Of WorkbookExtensionList)()
-            If extensions Is Nothing Then
-                extensions = New WorkbookExtensionList()
-                workbook.AddChild(extensions)
-            End If
-            Dim extension = extensions.Elements(Of WorkbookExtension)().
-                FirstOrDefault(Function(item) String.Equals(item.Uri?.Value, SlicerWorkbookExtensionUri, StringComparison.OrdinalIgnoreCase))
-            If extension Is Nothing Then
-                extension = New WorkbookExtension With {.Uri = SlicerWorkbookExtensionUri}
-                extensions.AppendChild(extension)
-            End If
-            Dim list = extension.GetFirstChild(Of X14.SlicerCaches)()
-            If list Is Nothing Then list = extension.AppendChild(New X14.SlicerCaches())
-            list.AppendChild(New X14.SlicerCache With {.Id = book.GetIdOfPart(part)})
-            If workbook.DefinedNames Is Nothing Then workbook.AddChild(New DefinedNames())
-            Dim existing = workbook.DefinedNames.Elements(Of DefinedName)().FirstOrDefault(
-                Function(item) item.LocalSheetId Is Nothing AndAlso String.Equals(item.Name?.Value, name, StringComparison.OrdinalIgnoreCase))
-            If existing Is Nothing Then
-                workbook.DefinedNames.AppendChild(New DefinedName("#N/A") With {.Name = name})
-            ElseIf existing.Text <> "#N/A" Then
-                Throw New ArgumentException("The slicer cache name conflicts with a workbook defined name.", NameOf(name))
-            End If
+            RegisterPivotControlCache(book, part, name, timeline:=False)
         End Sub
 
         Private Shared Sub WriteSlicerView(sheet As WorksheetPart, name As String, caption As String)

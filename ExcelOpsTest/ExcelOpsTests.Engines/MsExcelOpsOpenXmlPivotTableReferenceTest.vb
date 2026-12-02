@@ -670,6 +670,138 @@ Namespace ExcelOpsTests.Engines
             End Try
         End Sub
 
+        <TestCase(False)>
+        <TestCase(True)>
+        Public Sub ExcelRecognizesTransferredPivotTimeline(move As Boolean)
+            Dim prefix = Path.Combine(Path.GetTempPath(), "ExcelOps-pivot-timeline-" & Guid.NewGuid().ToString("N"))
+            Dim original = prefix & "-original.xlsx"
+            Dim controlled = prefix & "-controlled.xlsx"
+            Dim output = prefix & "-output.xlsx"
+            Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {.DisableInitialCalculation = True}
+            Const cached = FormulaCalculationMode.UseCachedValueOnly
+            Const controlName = "ControlDates"
+            Const reportName = "ControlPivot"
+            Dim excel As MsExcelDataOperations = Nothing
+            Dim copiedDashboard As String = Nothing
+            Dim copiedReport As String = Nothing
+            Try
+                Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+                    workbook.AddSheet("Summary")
+                    workbook.AddSheet("Dashboard")
+                    workbook.AddSheet("Keep")
+                    workbook.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), OpenXmlExcelOpsTest.PivotDateRows)
+                    workbook.AddPivotTable(reportName, New ExcelRange("Sheet1", "A1:B4"),
+                        New ExcelCell("Summary", "B5", ExcelCell.ValueTypes.All), OpenXmlExcelOpsTest.PivotCalendarLayout(), cached)
+                    workbook.SaveCopyAs(original, SaveOptionsForDisabledCalculationEngines.NoReset)
+                End Using
+                excel = CreateInstance(original, OpenMode.OpenExistingFile, options)
+                Dim summary = DirectCast(excel.Workbook.Worksheets.Item("Summary"), NativeExcel.Worksheet)
+                Dim dashboard = DirectCast(excel.Workbook.Worksheets.Item("Dashboard"), NativeExcel.Worksheet)
+                Dim pivot = DirectCast(summary.PivotTables(reportName), NativeExcel.PivotTable)
+                Dim control = excel.Workbook.SlicerCaches.Add2(pivot, "Booked", controlName, NativeExcel.XlSlicerCacheType.xlTimeline)
+                control.Slicers.Add(dashboard, Name:=controlName & "View", Top:=20.0, Left:=420.0)
+                control.TimelineState.SetFilterDateRange(New DateTime(2025, 1, 1), New DateTime(2025, 12, 31))
+                excel.Workbook.SaveCopyAs(controlled)
+                excel.Close()
+                excel = Nothing
+                Using source As New OpenXmlExcelDataOperations(controlled, OpenMode.OpenExistingFile, options),
+                      target As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+                    target.AddSheet("Summary")
+                    target.AddSheet("Dashboard")
+                    target.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), OpenXmlExcelOpsTest.PivotDateRows)
+                    target.AddPivotTable(reportName, New ExcelRange("Sheet1", "A1:B4"),
+                        New ExcelCell("Summary", "B5", ExcelCell.ValueTypes.All), OpenXmlExcelOpsTest.PivotCalendarLayout(), cached)
+                    Dim sheets = {"Sheet1", "Summary", "Dashboard"}
+                    Dim copies As IReadOnlyList(Of SheetTransferResult)
+                    If move Then
+                        Assert.Throws(Of NotSupportedException)(Sub() source.MoveSheets({"Sheet1", "Summary"}, target))
+                        copies = source.MoveSheets(sheets, target)
+                        Assert.That(source.GetPivotControls(), [Is].Empty)
+                        Assert.That(source.SheetNames(), [Is].EqualTo({"Keep"}))
+                    Else
+                        Assert.Throws(Of NotSupportedException)(Sub() source.CopySheets({"Sheet1", "Summary"}, target))
+                        copies = source.CopySheets(sheets, target)
+                        Assert.That(source.GetPivotControls().Single().PivotTables, [Is].EqualTo({reportName}))
+                    End If
+                    copiedReport = copies.Single(Function(item) item.TargetSheetName.StartsWith("Summary", StringComparison.Ordinal)).TargetSheetName
+                    copiedDashboard = copies.Single(Function(item) item.TargetSheetName.StartsWith("Dashboard", StringComparison.Ordinal)).TargetSheetName
+                    Dim info = target.GetPivotControls().Single()
+                    Dim copiedPivot = target.GetPivotTables(copiedReport).Single().Name
+                    Assert.That(info.IsTimeline, [Is].True)
+                    Assert.That(info.PivotTables, [Is].EqualTo({copiedPivot}))
+                    Assert.That(copiedPivot, [Is].Not.EqualTo(reportName))
+                    Assert.That(target.LookupCellValue(Of Double)(copiedReport, 5, 2, cached), [Is].EqualTo(5))
+                    target.SetPivotTimelineSelection(controlName, New DateTime(2026, 1, 1), New DateTime(2026, 12, 31), cached)
+                    Assert.That(target.LookupCellValue(Of Double)(copiedReport, 8, 2, cached), [Is].EqualTo(4))
+                    target.SaveCopyAs(output, SaveOptionsForDisabledCalculationEngines.NoReset)
+                End Using
+                excel = CreateInstance(output, OpenMode.OpenExistingFile, options)
+                control = excel.Workbook.SlicerCaches.Item(controlName)
+                Assert.That(control.PivotTables.Count, [Is].EqualTo(1))
+                Assert.That(DirectCast(control.Slicers.Item(1).Shape.Parent, NativeExcel.Worksheet).Name, [Is].EqualTo(copiedDashboard))
+                pivot = DirectCast(control.PivotTables.Item(1), NativeExcel.PivotTable)
+                Assert.That(DirectCast(pivot.Parent, NativeExcel.Worksheet).Name, [Is].EqualTo(copiedReport))
+                Assert.That(pivot.RefreshTable(), [Is].True)
+                Assert.That(CDate(control.TimelineState.StartDate), [Is].EqualTo(New DateTime(2026, 1, 1)))
+                Assert.That(CDate(control.TimelineState.EndDate), [Is].EqualTo(New DateTime(2026, 12, 31)))
+            Finally
+                If excel IsNot Nothing AndAlso Not excel.IsClosed Then excel.Close()
+                File.Delete(original)
+                File.Delete(controlled)
+                File.Delete(output)
+            End Try
+        End Sub
+
+        <Test>
+        Public Sub ExcelRefreshesTransferredPivotWithCustomNumberFormat()
+            Dim prefix = Path.Combine(Path.GetTempPath(), "ExcelOps-pivot-number-format-" & Guid.NewGuid().ToString("N"))
+            Dim original = prefix & "-original.xlsx"
+            Dim formatted = prefix & "-formatted.xlsx"
+            Dim output = prefix & "-output.xlsx"
+            Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {.DisableInitialCalculation = True}
+            Const cached = FormulaCalculationMode.UseCachedValueOnly
+            Const format = "0.0000 ""source"""
+            Const targetFormat = "0.00000 ""target"""
+            Dim excel As MsExcelDataOperations = Nothing
+            Try
+                Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+                    workbook.AddSheet("Summary")
+                    workbook.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), New Object(,) {
+                        {"Company", "Sales"}, {"West", 9}, {"East", 4}, {"West", 3}
+                    })
+                    workbook.AddPivotTable("SalesPivot", New ExcelRange("Sheet1", "A1:B4"),
+                        New ExcelCell("Summary", "B5", ExcelCell.ValueTypes.All), New ExcelPivotTableLayout("Company", "Sales"), cached)
+                    workbook.SaveCopyAs(original, SaveOptionsForDisabledCalculationEngines.NoReset)
+                End Using
+                excel = CreateInstance(original, OpenMode.OpenExistingFile, options)
+                Dim summary = DirectCast(excel.Workbook.Worksheets.Item("Summary"), NativeExcel.Worksheet)
+                Dim pivot = DirectCast(summary.PivotTables("SalesPivot"), NativeExcel.PivotTable)
+                DirectCast(pivot.DataFields(1), NativeExcel.PivotField).NumberFormat = format
+                excel.Workbook.SaveCopyAs(formatted)
+                excel.Close()
+                excel = Nothing
+                Using source As New OpenXmlExcelDataOperations(formatted, OpenMode.OpenExistingFile, options),
+                      target As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+                    target.WriteCellValue("Sheet1", 0, 0, 42.0)
+                    target.ApplyCellFormatting(New ExcelRange("Sheet1", "A1"), New ExcelCellFormatting With {.NumberFormat = targetFormat})
+                    source.CopySheets({"Sheet1", "Summary"}, target)
+                    target.SaveCopyAs(output, SaveOptionsForDisabledCalculationEngines.NoReset)
+                End Using
+                excel = CreateInstance(output, OpenMode.OpenExistingFile, options)
+                summary = DirectCast(excel.Workbook.Worksheets.Item("Summary"), NativeExcel.Worksheet)
+                pivot = DirectCast(summary.PivotTables("SalesPivot"), NativeExcel.PivotTable)
+                Assert.That(pivot.RefreshTable(), [Is].True)
+                Assert.That(DirectCast(pivot.DataFields(1), NativeExcel.PivotField).NumberFormat, [Is].EqualTo(format))
+                Dim targetSheet = DirectCast(excel.Workbook.Worksheets.Item("Sheet1"), NativeExcel.Worksheet)
+                Assert.That(CStr(targetSheet.Range("A1").NumberFormat), [Is].EqualTo(targetFormat))
+            Finally
+                If excel IsNot Nothing AndAlso Not excel.IsClosed Then excel.Close()
+                File.Delete(original)
+                File.Delete(formatted)
+                File.Delete(output)
+            End Try
+        End Sub
+
     End Class
 
 End Namespace
