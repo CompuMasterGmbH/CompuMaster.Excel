@@ -24,10 +24,6 @@ Namespace ExcelOps
                 Me.Inserting = inserting
                 _otherStart = otherStart
                 _otherCount = otherCount
-                If start < 0 OrElse start >= AxisSize Then Throw New ArgumentOutOfRangeException(NameOf(start))
-                If count < 1 OrElse count > AxisSize - start Then Throw New ArgumentOutOfRangeException(NameOf(count))
-                If otherStart < 0 OrElse otherStart >= OtherAxisSize Then Throw New ArgumentOutOfRangeException(NameOf(otherStart))
-                If otherCount < 1 OrElse otherCount > OtherAxisSize - otherStart Then Throw New ArgumentOutOfRangeException(NameOf(otherCount))
             End Sub
 
             Private Sub New(original As StructuralShift, emptiedTable As StructuralTable)
@@ -114,7 +110,7 @@ Namespace ExcelOps
                 Dim firstOtherIndex = If(Vertical, first.Column, first.Row)
                 Dim lastOtherIndex = If(Vertical, last.Column, last.Row)
 
-                ' Excel shifts a reference after a partial cell edit only if the strip contains its full width or height.
+                ' A partial shift relocates the range along its axis only if the strip contains its full width or height.
                 If firstIndex >= 0 AndAlso (WholeAxis OrElse (Includes(firstOtherIndex) AndAlso Includes(lastOtherIndex))) Then
                     Dim low = System.Math.Min(firstIndex, lastIndex)
                     Dim high = System.Math.Max(firstIndex, lastIndex)
@@ -132,6 +128,22 @@ Namespace ExcelOps
                             firstIndex = high
                             lastIndex = low
                         End If
+                    End If
+                ElseIf Not Inserting AndAlso first.IsCell AndAlso second IsNot Nothing AndAlso
+                       System.Math.Min(firstIndex, lastIndex) >= Start AndAlso System.Math.Max(firstIndex, lastIndex) < Start + Count Then
+                    ' A deletion across an entire edge can shorten the range on the perpendicular axis.
+                    ' An interior cut or a full-axis reference keeps the original bounds.
+                    Dim low = System.Math.Min(firstOtherIndex, lastOtherIndex)
+                    Dim high = System.Math.Max(firstOtherIndex, lastOtherIndex)
+                    If low <> 0 OrElse high <> OtherAxisSize - 1 Then
+                        If Includes(low) Then
+                            low = _otherStart + _otherCount
+                        ElseIf Includes(high) Then
+                            high = _otherStart - 1
+                        End If
+                        Dim ascending = firstOtherIndex <= lastOtherIndex
+                        Return first.Format(Not Vertical, If(ascending, low, high)) & separator &
+                               second.Format(Not Vertical, If(ascending, high, low))
                     End If
                 End If
 
@@ -295,56 +307,78 @@ Namespace ExcelOps
         End Class
 
         ''' <inheritdoc/>
-        ''' <remarks>Supports automatic reference updates for the workbook structures documented by this engine.</remarks>
+        ''' <remarks>Supports both reference update modes for the workbook structures documented by this engine.</remarks>
         Public Overrides Sub AddColumn(sheetName As String, columnIndex As Integer, columns As Integer, updateFormulasAndReferences As Boolean)
-            ValidateFormulaReferenceUpdateRequest(updateFormulasAndReferences)
-            ApplyStructuralEdit(sheetName, New StructuralShift(False, columnIndex, columns, 0, RowCount, True), Nothing)
+            ValidateStructuralShiftSheetName(sheetName)
+            If columns < 0 Then Throw New ArgumentOutOfRangeException(NameOf(columns))
+            If columns = 0 Then Return
+            ValidateStructuralSpan(columnIndex, columns, ColumnCount, NameOf(columnIndex), NameOf(columns))
+            ApplyWorkbookSessionEdit(sheetName, New StructuralShift(False, columnIndex, columns, 0, RowCount, True), Nothing, updateFormulasAndReferences)
         End Sub
 
         ''' <inheritdoc/>
-        ''' <remarks>Supports automatic reference updates for the workbook structures documented by this engine.</remarks>
+        ''' <remarks>Supports both reference update modes for the workbook structures documented by this engine.</remarks>
         Public Overrides Sub AddRow(sheetName As String, rowIndex As Integer, rows As Integer, updateFormulasAndReferences As Boolean)
-            ValidateFormulaReferenceUpdateRequest(updateFormulasAndReferences)
-            ApplyStructuralEdit(sheetName, New StructuralShift(True, rowIndex, rows, 0, ColumnCount, True), Nothing)
+            ValidateStructuralShiftSheetName(sheetName)
+            If rows < 0 Then Throw New ArgumentOutOfRangeException(NameOf(rows))
+            If rows = 0 Then Return
+            ValidateStructuralSpan(rowIndex, rows, RowCount, NameOf(rowIndex), NameOf(rows))
+            ApplyWorkbookSessionEdit(sheetName, New StructuralShift(True, rowIndex, rows, 0, ColumnCount, True), Nothing, updateFormulasAndReferences)
         End Sub
 
         ''' <inheritdoc/>
-        ''' <remarks>Supports automatic reference updates for the workbook structures documented by this engine.</remarks>
+        ''' <remarks>Supports both reference update modes for the workbook structures documented by this engine.</remarks>
         Public Overrides Sub AddCells(sheetName As String, rowIndex As Integer, columnIndex As Integer, rows As Integer, columns As Integer, shiftDirection As CellInsertShiftDirection, updateFormulasAndReferences As Boolean)
-            ValidateFormulaReferenceUpdateRequest(updateFormulasAndReferences)
+            ValidateStructuralShiftSheetName(sheetName)
+            If rows < 0 Then Throw New ArgumentOutOfRangeException(NameOf(rows))
+            If columns < 0 Then Throw New ArgumentOutOfRangeException(NameOf(columns))
+            If rows = 0 OrElse columns = 0 Then Return
+            ValidateStructuralSpan(rowIndex, rows, RowCount, NameOf(rowIndex), NameOf(rows))
+            ValidateStructuralSpan(columnIndex, columns, ColumnCount, NameOf(columnIndex), NameOf(columns))
             Select Case shiftDirection
                 Case CellInsertShiftDirection.ShiftCellsDown
-                    ApplyStructuralEdit(sheetName, New StructuralShift(True, rowIndex, rows, columnIndex, columns, True), Nothing)
+                    ApplyWorkbookSessionEdit(sheetName, New StructuralShift(True, rowIndex, rows, columnIndex, columns, True), Nothing, updateFormulasAndReferences)
                 Case CellInsertShiftDirection.ShiftCellsRight
-                    ApplyStructuralEdit(sheetName, New StructuralShift(False, columnIndex, columns, rowIndex, rows, True), Nothing)
+                    ApplyWorkbookSessionEdit(sheetName, New StructuralShift(False, columnIndex, columns, rowIndex, rows, True), Nothing, updateFormulasAndReferences)
                 Case Else
                     Throw New ArgumentOutOfRangeException(NameOf(shiftDirection))
             End Select
         End Sub
 
         ''' <inheritdoc/>
-        ''' <remarks>Supports automatic reference updates for the workbook structures documented by this engine.</remarks>
+        ''' <remarks>Supports both reference update modes for the workbook structures documented by this engine.</remarks>
         Public Overrides Sub RemoveColumns(sheetName As String, startColumnIndex As Integer, columns As Integer, updateFormulasAndReferences As Boolean)
-            ValidateFormulaReferenceUpdateRequest(updateFormulasAndReferences)
-            ApplyStructuralEdit(sheetName, New StructuralShift(False, startColumnIndex, columns, 0, RowCount, False), Nothing)
+            ValidateStructuralShiftSheetName(sheetName)
+            If columns < 0 Then Throw New ArgumentOutOfRangeException(NameOf(columns))
+            If columns = 0 Then Return
+            ValidateStructuralSpan(startColumnIndex, columns, ColumnCount, NameOf(startColumnIndex), NameOf(columns))
+            ApplyWorkbookSessionEdit(sheetName, New StructuralShift(False, startColumnIndex, columns, 0, RowCount, False), Nothing, updateFormulasAndReferences)
         End Sub
 
         ''' <inheritdoc/>
-        ''' <remarks>Supports automatic reference updates for the workbook structures documented by this engine.</remarks>
+        ''' <remarks>Supports both reference update modes for the workbook structures documented by this engine.</remarks>
         Public Overrides Sub RemoveRows(sheetName As String, startRowIndex As Integer, rows As Integer, updateFormulasAndReferences As Boolean)
-            ValidateFormulaReferenceUpdateRequest(updateFormulasAndReferences)
-            ApplyStructuralEdit(sheetName, New StructuralShift(True, startRowIndex, rows, 0, ColumnCount, False), Nothing)
+            ValidateStructuralShiftSheetName(sheetName)
+            If rows < 0 Then Throw New ArgumentOutOfRangeException(NameOf(rows))
+            If rows = 0 Then Return
+            ValidateStructuralSpan(startRowIndex, rows, RowCount, NameOf(startRowIndex), NameOf(rows))
+            ApplyWorkbookSessionEdit(sheetName, New StructuralShift(True, startRowIndex, rows, 0, ColumnCount, False), Nothing, updateFormulasAndReferences)
         End Sub
 
         ''' <inheritdoc/>
-        ''' <remarks>Supports automatic reference updates for the workbook structures documented by this engine.</remarks>
+        ''' <remarks>Supports both reference update modes for the workbook structures documented by this engine.</remarks>
         Public Overrides Sub RemoveCells(sheetName As String, rowIndex As Integer, columnIndex As Integer, rows As Integer, columns As Integer, shiftDirection As CellRemoveShiftDirection, updateFormulasAndReferences As Boolean)
-            ValidateFormulaReferenceUpdateRequest(updateFormulasAndReferences)
+            ValidateStructuralShiftSheetName(sheetName)
+            If rows < 0 Then Throw New ArgumentOutOfRangeException(NameOf(rows))
+            If columns < 0 Then Throw New ArgumentOutOfRangeException(NameOf(columns))
+            If rows = 0 OrElse columns = 0 Then Return
+            ValidateStructuralSpan(rowIndex, rows, RowCount, NameOf(rowIndex), NameOf(rows))
+            ValidateStructuralSpan(columnIndex, columns, ColumnCount, NameOf(columnIndex), NameOf(columns))
             Select Case shiftDirection
                 Case CellRemoveShiftDirection.ShiftCellsUp
-                    ApplyStructuralEdit(sheetName, New StructuralShift(True, rowIndex, rows, columnIndex, columns, False), Nothing)
+                    ApplyWorkbookSessionEdit(sheetName, New StructuralShift(True, rowIndex, rows, columnIndex, columns, False), Nothing, updateFormulasAndReferences)
                 Case CellRemoveShiftDirection.ShiftCellsLeft
-                    ApplyStructuralEdit(sheetName, New StructuralShift(False, columnIndex, columns, rowIndex, rows, False), Nothing)
+                    ApplyWorkbookSessionEdit(sheetName, New StructuralShift(False, columnIndex, columns, rowIndex, rows, False), Nothing, updateFormulasAndReferences)
                 Case Else
                     Throw New ArgumentOutOfRangeException(NameOf(shiftDirection))
             End Select
@@ -355,7 +389,17 @@ Namespace ExcelOps
         Public Overrides Sub RenameWorksheet(sheetName As String, newSheetName As String, updateFormulasAndReferences As Boolean)
             ValidateFormulaReferenceUpdateRequest(updateFormulasAndReferences)
             ValidateNewWorksheetName(newSheetName, NameOf(newSheetName))
-            ApplyStructuralEdit(sheetName, Nothing, newSheetName)
+            ApplyWorkbookSessionEdit(sheetName, Nothing, newSheetName, updateFormulasAndReferences)
+        End Sub
+
+        Private Shared Sub ValidateStructuralShiftSheetName(sheetName As String)
+            If String.IsNullOrEmpty(sheetName) Then Throw New ArgumentNullException(NameOf(sheetName))
+        End Sub
+
+        Private Shared Sub ValidateStructuralSpan(index As Integer, count As Integer, limit As Integer,
+                                                  indexParameter As String, countParameter As String)
+            If index < 0 OrElse index >= limit Then Throw New ArgumentOutOfRangeException(indexParameter)
+            If count > limit - index Then Throw New ArgumentOutOfRangeException(countParameter)
         End Sub
 
         Private Shared Sub ValidateNewWorksheetName(newSheetName As String, parameter As String)
@@ -501,12 +545,8 @@ Namespace ExcelOps
             Next
         End Sub
 
-        Private Sub ApplyStructuralEdit(sheetName As String, shift As StructuralShift, newSheetName As String)
-            ApplyWorkbookSessionEdit(sheetName, shift, newSheetName)
-        End Sub
-
         Private Sub ApplyStructuralEditCore(sheetName As String, shift As StructuralShift, newSheetName As String,
-                                            stageDependents As Action(Of String, StructuralShift))
+                                            updateFormulasAndReferences As Boolean, stageDependents As Action(Of String, StructuralShift))
             Dim editedSheet = FindSheet(sheetName)
             Dim editedPart = TryCast(WorkbookPart.GetPartById(editedSheet.Id.Value), WorksheetPart)
             If editedPart Is Nothing Then Throw New ArgumentException("The selected sheet is not a worksheet.", NameOf(sheetName))
@@ -541,7 +581,7 @@ Namespace ExcelOps
             Dim tableNames = GetStructuralTableNames(tables)
             Dim tableFills As New List(Of (Row As Integer, Column As Integer, Formula As String, Header As String))
             Dim tableChanges = StageTableChanges(tables, editedPart, originalName, shift, newSheetName, tableNames, tableFills,
-                                                 allowSpillReferences:=allowSpills)
+                                                 allowSpillReferences:=allowSpills, updateFormulasAndReferences:=updateFormulasAndReferences)
             Dim filledCells As New HashSet(Of Cell)
             Dim formulaChanges As New List(Of (Part As WorksheetPart, Cell As Cell, Text As String))
             Dim revisedSheetData As New Dictionary(Of WorksheetPart, SheetData)
@@ -555,7 +595,8 @@ Namespace ExcelOps
                 Dim sheetShift = If(part Is editedPart, shift, Nothing)
                 ValidateWorksheetStructure(part, sheetShift, allowSpills)
                 Dim originalData = GetSheetData(part)
-                Dim data = ExpandSharedFormulas(originalData, sheet.Name.Value, tableNames, allowSpills)
+                Dim data = If(updateFormulasAndReferences OrElse sheetShift IsNot Nothing,
+                              ExpandSharedFormulas(originalData, sheet.Name.Value, tableNames, allowSpills), originalData)
                 If allowSpills Then data = PrepareStructuralSpills(data, sheetShift)
                 If sheetShift IsNot Nothing Then
                     originalMerges = part.Worksheet.GetFirstChild(Of MergeCells)()
@@ -568,17 +609,20 @@ Namespace ExcelOps
                 For Each cell In data.Descendants(Of Cell)()
                     Dim formula = cell.CellFormula
                     If formula Is Nothing OrElse filledCells.Contains(cell) Then Continue For
-                    Dim text = RewriteFormula(formula.Text, sheet.Name.Value, originalName, shift, newSheetName, isDefinedName:=False,
+                    Dim text = formula.Text
+                    If updateFormulasAndReferences Then
+                        text = RewriteFormula(text, sheet.Name.Value, originalName, shift, newSheetName, isDefinedName:=False,
                                               tableNames:=tableNames, contextualTable:=shift?.TableForCell(sheet.Name.Value, cell.CellReference?.Value),
                                               allowSpillReferences:=allowSpills)
-                    If text <> formula.Text OrElse cell.CellValue IsNot Nothing Then
+                    End If
+                    If text <> formula.Text OrElse cell.CellValue IsNot Nothing OrElse cell.InlineString IsNot Nothing Then
                         formulaChanges.Add((part, cell, text))
                     End If
                 Next
             Next
 
             Dim nameChanges As New List(Of (Definition As DefinedName, Text As String))
-            If workbook.DefinedNames IsNot Nothing Then
+            If updateFormulasAndReferences AndAlso workbook.DefinedNames IsNot Nothing Then
                 For Each definition In workbook.DefinedNames.Elements(Of DefinedName)()
                     Dim scopeSheet As String = Nothing
                     If definition.LocalSheetId IsNot Nothing Then
@@ -594,7 +638,8 @@ Namespace ExcelOps
             End If
 
             Dim chartChanges = StageChartChanges(sheets, editedPart, originalName, shift, newSheetName,
-                                                 editedData:=shiftedData, editedColumns:=shiftedColumns)
+                                                 editedData:=shiftedData, editedColumns:=shiftedColumns,
+                                                 updateFormulasAndReferences:=updateFormulasAndReferences)
             stageDependents(originalName, shift)
             For Each revision In revisedSheetData
                 revision.Key.Worksheet.ReplaceChild(revision.Value, GetSheetData(revision.Key))
@@ -619,7 +664,7 @@ Namespace ExcelOps
                 If editedPart.Worksheet.SheetDimension IsNot Nothing Then editedPart.Worksheet.SheetDimension.Reference = dimension
             End If
             For Each change In formulaChanges
-                change.Cell.CellFormula.Text = change.Text
+                If change.Text <> change.Cell.CellFormula.Text Then change.Cell.CellFormula.Text = change.Text
                 ClearFormulaResult(change.Cell)
                 _changedSheets.Add(change.Part)
             Next
@@ -640,6 +685,7 @@ Namespace ExcelOps
             Next
             If newSheetName IsNot Nothing Then editedSheet.Name = newSheetName
 
+            If Not updateFormulasAndReferences Then _discardSavedChartCaches = True
             InvalidateWorkbookFormulaResults()
         End Sub
 

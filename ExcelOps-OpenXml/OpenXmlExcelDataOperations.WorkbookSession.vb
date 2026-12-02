@@ -35,13 +35,14 @@ Namespace ExcelOps
             WorkbookSession?.RegisterTemporaryLink(_temporaryWorkbookName)
         End Sub
 
-        Private Sub ApplyWorkbookSessionEdit(sheetName As String, shift As StructuralShift, newSheetName As String)
+        Private Sub ApplyWorkbookSessionEdit(sheetName As String, shift As StructuralShift, newSheetName As String,
+                                             updateFormulasAndReferences As Boolean)
             WorkbookApplicationCallback.ThrowIfActive()
             SyncLock WorkbookSessionLock
                 Dim workbooks = If(WorkbookSession?.Snapshot(), {Me})
                 WithLockedWorkbooks(workbooks,
                     Function()
-                        ApplyEditToSession(workbooks, sheetName, shift, newSheetName)
+                        ApplyEditToSession(workbooks, sheetName, shift, newSheetName, updateFormulasAndReferences)
                         Return True
                     End Function)
             End SyncLock
@@ -69,9 +70,9 @@ Namespace ExcelOps
         End Function
 
         Private Sub ApplyEditToSession(workbooks As OpenXmlExcelDataOperations(), sheetName As String,
-                                       shift As StructuralShift, newSheetName As String)
+                                       shift As StructuralShift, newSheetName As String, updateFormulasAndReferences As Boolean)
             Using changes As New StagedWorkbookChanges()
-                ApplyStructuralEditCore(sheetName, shift, newSheetName,
+                ApplyStructuralEditCore(sheetName, shift, newSheetName, updateFormulasAndReferences,
                     Sub(name, effectiveShift)
                         Dim savedPath = WorkbookFilePath
                         Dim sourceUri = If(String.IsNullOrEmpty(savedPath), Nothing, WorkbookFileUri(savedPath))
@@ -82,11 +83,15 @@ Namespace ExcelOps
                             End If
                             Dim links = New HashSet(Of Integer)(dependent.FindLinksTo(Me))
                             If links.Count = 0 Then Continue For
-                            If effectiveShift IsNot Nothing AndAlso WorkbookPart.CellMetadataPart IsNot Nothing Then
-                                Throw UnsupportedOperation("Shifting a spill workbook with incoming workbook links")
+                            If updateFormulasAndReferences Then
+                                If effectiveShift IsNot Nothing AndAlso WorkbookPart.CellMetadataPart IsNot Nothing Then
+                                    Throw UnsupportedOperation("Shifting a spill workbook with incoming workbook links")
+                                End If
+                                changes.Add(dependent,
+                                    Sub(book) dependent.RewriteIncomingSessionLinks(book, links, name, effectiveShift, newSheetName))
+                            Else
+                                changes.Add(dependent, Sub(book) InvalidateIncomingSessionLinkCaches(book, links))
                             End If
-                            changes.Add(dependent,
-                                Sub(book) dependent.RewriteIncomingSessionLinks(book, links, name, effectiveShift, newSheetName))
                         Next
                     End Sub)
                 changes.Apply()
@@ -177,6 +182,16 @@ Namespace ExcelOps
                 Next
                 DirectCast(external.Parent, ExternalLink).Save()
             Next
+        End Sub
+
+        Private Shared Sub InvalidateIncomingSessionLinkCaches(book As WorkbookPart, links As HashSet(Of Integer))
+            For Each index In links
+                Dim external = TransferExternalBook(book, index)
+                If external?.SheetDataSet Is Nothing Then Continue For
+                external.SheetDataSet.Remove()
+                DirectCast(external.Parent, ExternalLink).Save()
+            Next
+            ClearSavedChartCaches(book)
         End Sub
 
         Private Shared Sub ShiftExternalCache(data As ExternalSheetData, shift As StructuralShift)

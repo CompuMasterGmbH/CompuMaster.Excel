@@ -754,12 +754,6 @@ Namespace ExcelOps
         End Sub
 
         ''' <inheritdoc/>
-        ''' <remarks>EPPlus doesn't expose a supported public API for inserting partial cell ranges.</remarks>
-        Public Overrides Sub AddCells(sheetName As String, rowIndex As Integer, columnIndex As Integer, rows As Integer, columns As Integer, shiftDirection As CellInsertShiftDirection, updateFormulasAndReferences As Boolean)
-            Throw New NotSupportedException(Me.EngineName & " doesn't expose a supported public cell insert API")
-        End Sub
-
-        ''' <inheritdoc/>
         Public Overrides Sub RemoveColumns(sheetName As String, startColumnIndex As Integer, columns As Integer, updateFormulasAndReferences As Boolean)
             Me.ValidateFormulaReferenceUpdateRequest(updateFormulasAndReferences)
             If sheetName = Nothing Then Throw New ArgumentNullException(NameOf(sheetName))
@@ -771,11 +765,12 @@ Namespace ExcelOps
             Sheet.DeleteColumn(startColumnIndex + 1, columns)
         End Sub
 
-        ''' <inheritdoc/>
-        ''' <remarks>EPPlus doesn't expose a supported public API for removing partial cell ranges.</remarks>
-        Public Overrides Sub RemoveCells(sheetName As String, rowIndex As Integer, columnIndex As Integer, rows As Integer, columns As Integer, shiftDirection As CellRemoveShiftDirection, updateFormulasAndReferences As Boolean)
-            Throw New NotSupportedException(Me.EngineName & " doesn't expose a supported public cell remove API")
-        End Sub
+        Private Shared Function IsEmptyStructuralCellRange(sheetName As String, rows As Integer, columns As Integer) As Boolean
+            If String.IsNullOrEmpty(sheetName) Then Throw New ArgumentNullException(NameOf(sheetName))
+            If rows < 0 Then Throw New ArgumentOutOfRangeException(NameOf(rows))
+            If columns < 0 Then Throw New ArgumentOutOfRangeException(NameOf(columns))
+            Return rows = 0 OrElse columns = 0
+        End Function
 
         ''' <inheritdoc/>
         Public Overrides Sub ClearCells(sheetName As String, rangeFirstCell As ExcelCell, rangeLastCell As ExcelCell)

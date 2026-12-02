@@ -9,6 +9,7 @@ Imports DocumentFormat.OpenXml.Packaging
 Imports DocumentFormat.OpenXml.Spreadsheet
 Imports DocumentFormat.OpenXml.Validation
 Imports NUnit.Framework
+Imports ChartXml = DocumentFormat.OpenXml.Drawing.Charts
 
 Partial Public Class OpenXmlExcelOpsTest
 
@@ -317,6 +318,109 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
+    ' These addresses were verified in saved workbooks from desktop Excel with both workbooks open.
+    <TestCase("AddRow", "$B$3", "$B$3:$B$4")>
+    <TestCase("AddColumn", "$C$2", "$C$2:$C$3")>
+    <TestCase("RemoveRows", "#REF!", "$B$2:$B$2")>
+    <TestCase("RemoveColumns", "#REF!", "#REF!")>
+    <TestCase("AddDown", "$B$3", "$B$3:$B$4")>
+    <TestCase("AddRight", "$C$2", "$B$2:$B$3")>
+    <TestCase("RemoveUp", "#REF!", "$B$2:$B$2")>
+    <TestCase("RemoveLeft", "#REF!", "$B$3:$B$3")>
+    Public Sub WorkbookSession_TracksSourceEditsOnlyInOpenAttachedWorkbooks(operation As String, cellReference As String, rangeReference As String)
+        Const externalQualifier As String = "'[1]Remote Data'!"
+        Const mixedFormulaPrefix As String = "SUM('Local Data'!$B2:B$3,"
+        Dim checks = WorkbookReferenceCoverage.ChecksSheet
+        Dim remote = WorkbookReferenceCoverage.RemoteSheet
+        WorkbookReferenceCoverage.CopyPair(_directory)
+        Dim sourcePath = Path.Combine(_directory, WorkbookReferenceCoverage.SourceName)
+        Dim targetPath = Path.Combine(_directory, WorkbookReferenceCoverage.TargetName)
+        Dim closedPath = Path.Combine(_directory, "closed-target.xlsx")
+        Dim unattachedPath = Path.Combine(_directory, "unattached-target.xlsx")
+        Dim output = Path.Combine(_directory, "edited-target.xlsx")
+        File.Copy(targetPath, closedPath)
+        File.Copy(targetPath, unattachedPath)
+        Dim originalTargetHash = HashFile(targetPath)
+        Dim writeOptions As New ExcelDataOperationsOptions(WriteProtectionMode.ReadWrite)
+
+        Using session As New OpenXmlWorkbookSession(),
+              source As New OpenXmlExcelDataOperations(sourcePath, OpenMode.OpenExistingFile, writeOptions),
+              target = OpenStructuralWorkbook(targetPath),
+              closed = OpenStructuralWorkbook(closedPath),
+              unattached = OpenStructuralWorkbook(unattachedPath)
+            session.Attach(source)
+            session.Attach(target)
+            session.Attach(closed)
+            closed.Close()
+            Select Case operation
+                Case "AddRow"
+                    source.AddRow(remote, 1, 1, True)
+                Case "AddColumn"
+                    source.AddColumn(remote, 1, 1, True)
+                Case "RemoveRows"
+                    source.RemoveRows(remote, 1, 1, True)
+                Case "RemoveColumns"
+                    source.RemoveColumns(remote, 1, 1, True)
+                Case "AddDown"
+                    source.AddCells(remote, 1, 1, 1, 1, CellInsertShiftDirection.ShiftCellsDown, True)
+                Case "AddRight"
+                    source.AddCells(remote, 1, 1, 1, 1, CellInsertShiftDirection.ShiftCellsRight, True)
+                Case "RemoveUp"
+                    source.RemoveCells(remote, 1, 1, 1, 1, CellRemoveShiftDirection.ShiftCellsUp, True)
+                Case "RemoveLeft"
+                    source.RemoveCells(remote, 1, 1, 1, 1, CellRemoveShiftDirection.ShiftCellsLeft, True)
+                Case Else
+                    Assert.Fail("Unexpected structural test operation " & operation)
+            End Select
+
+            Assert.That(target.LookupCellFormula(checks, 0, 0), [Is].EqualTo(externalQualifier & cellReference))
+            Assert.That(target.LookupCellFormula(checks, 1, 0), [Is].EqualTo(mixedFormulaPrefix & externalQualifier & rangeReference & ")"))
+            Assert.That(target.HasMissingCachedFormulaResult(checks, 0, 0), [Is].True)
+            Assert.That(unattached.LookupCellFormula(checks, 0, 0), [Is].EqualTo(externalQualifier & "$B$2"))
+            target.SaveCopyAs(output, SaveOptionsForDisabledCalculationEngines.NoReset)
+            source.Save(SaveOptionsForDisabledCalculationEngines.NoReset)
+        End Using
+
+        Assert.That(HashFile(targetPath), [Is].EqualTo(originalTargetHash))
+        Assert.That(HashFile(closedPath), [Is].EqualTo(originalTargetHash))
+        Assert.That(HashFile(unattachedPath), [Is].EqualTo(originalTargetHash))
+        Using reopened = OpenStructuralWorkbook(output)
+            Assert.That(reopened.LookupCellFormula(checks, 0, 0), [Is].EqualTo(externalQualifier & cellReference))
+            Assert.That(reopened.LookupCellFormula(checks, 1, 0), [Is].EqualTo(mixedFormulaPrefix & externalQualifier & rangeReference & ")"))
+        End Using
+        Using reopened = OpenStructuralWorkbook(closedPath)
+            Assert.That(reopened.LookupCellFormula(checks, 0, 0), [Is].EqualTo(externalQualifier & "$B$2"))
+        End Using
+    End Sub
+
+    ' Excel trims a deleted edge when the remaining cells still form one rectangle.
+    <TestCase(False, "B2:C3", "$B$2:$C$5", "$B$4:$C$5")>
+    <TestCase(False, "B4:B6", "$B$2:$B$5", "$B$2:$B$3")>
+    <TestCase(False, "B3", "$B$2:$B$5", "$B$2:$B$5")>
+    <TestCase(False, "B2:B3", "$B$2:$C$5", "$B$2:$C$5")>
+    <TestCase(True, "B2", "$B$2:$E$2", "$C$2:$E$2")>
+    <TestCase(True, "E2", "$B$2:$E$2", "$B$2:$D$2")>
+    <TestCase(True, "C2", "$B$2:$E$2", "$B$2:$E$2")>
+    Public Sub PartialCellDeletionTrimsOnlyEntireRangeEdges(vertical As Boolean, selection As String,
+                                                            initialReference As String, expectedReference As String)
+        Dim source = Path.Combine(_directory, "partial-range-deletion.xlsx")
+        Dim output = Path.Combine(_directory, "partial-range-deletion-saved.xlsx")
+        CreateStructuralWorkbook(source, {ValueCell("B2", 7)}, {FormulaCell("A1", "SUM(" & DataQualifier & initialReference & ")")},
+            New DefinedName(DataQualifier & initialReference) With {.Name = "InputRange"})
+        Dim area As New ExcelRange(DataSheet, selection)
+        Using workbook = OpenStructuralWorkbook(source)
+            workbook.RemoveCells(DataSheet, area.AddressStart.RowIndex, area.AddressStart.ColumnIndex,
+                area.AddressEnd.RowIndex - area.AddressStart.RowIndex + 1, area.AddressEnd.ColumnIndex - area.AddressStart.ColumnIndex + 1,
+                If(vertical, CellRemoveShiftDirection.ShiftCellsUp, CellRemoveShiftDirection.ShiftCellsLeft), True)
+            Assert.That(workbook.LookupCellFormula("Check", 0, 0), [Is].EqualTo("SUM(" & DataQualifier & expectedReference & ")"))
+            workbook.SaveCopyAs(output, SaveOptionsForDisabledCalculationEngines.NoReset)
+        End Using
+        Using document = SpreadsheetDocument.Open(output, False)
+            Assert.That(document.WorkbookPart.Workbook.DefinedNames.Elements(Of DefinedName)().Single().Text,
+                        [Is].EqualTo(DataQualifier & expectedReference))
+        End Using
+    End Sub
+
     ' The second edit sees the moved filter in the current unsaved table definition.
     <TestCase(False)>
     <TestCase(True)>
@@ -554,6 +658,337 @@ Partial Public Class OpenXmlExcelOpsTest
             Assert.That(workbook.IsEmptyCell(DataSheet, 2, 1), [Is].True)
             Assert.That(workbook.LookupCellValue(Of Integer)(DataSheet, 3, 1, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(7))
             Assert.That(workbook.LookupCellFormula("Check", 0, 0), [Is].EqualTo("SUM(_xlfn.ANCHORARRAY(" & DataQualifier & "#REF!))"))
+        End Using
+    End Sub
+
+    ' Empty edits preserve cell coordinates, cached results and the calculation chain.
+    <TestCase(True)>
+    <TestCase(False)>
+    Public Sub EmptyStructuralEditsLeaveTheWorkbookByteIdentical(updateReferences As Boolean)
+        Dim source = Path.Combine(_directory, "empty-structural-edits.xlsx")
+        Dim output = Path.Combine(_directory, "empty-structural-edits-saved.xlsx")
+        CreateStructuralWorkbook(source, {ValueCell("B2", 7)}, {FormulaCell("A1", DataQualifier & "B2")})
+
+        Using workbook = OpenStructuralWorkbook(source)
+            workbook.AddColumn(DataSheet, 1, 0, updateReferences)
+            workbook.AddRow(DataSheet, 1, 0, updateReferences)
+            workbook.RemoveColumns(DataSheet, 1, 0, updateReferences)
+            workbook.RemoveRows(DataSheet, 1, 0, updateReferences)
+            workbook.AddCells(DataSheet, 1, 1, 0, 1, CellInsertShiftDirection.ShiftCellsRight, updateReferences)
+            workbook.AddCells(DataSheet, 1, 1, 1, 0, CellInsertShiftDirection.ShiftCellsDown, updateReferences)
+            workbook.RemoveCells(DataSheet, 1, 1, 0, 1, CellRemoveShiftDirection.ShiftCellsLeft, updateReferences)
+            workbook.RemoveCells(DataSheet, 1, 1, 1, 0, CellRemoveShiftDirection.ShiftCellsUp, updateReferences)
+
+            Assert.That(workbook.LookupCellValue(Of Integer)("Check", 0, 0, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(42))
+            workbook.SaveCopyAs(output, SaveOptionsForDisabledCalculationEngines.NoReset)
+        End Using
+        Assert.That(HashFile(output), [Is].EqualTo(HashFile(source)))
+    End Sub
+
+    ' Argument errors must occur before any formulas or saved results change.
+    <TestCase(True)>
+    <TestCase(False)>
+    Public Sub InvalidStructuralEditRequestsLeaveTheWorkbookByteIdentical(updateReferences As Boolean)
+        Dim source = Path.Combine(_directory, "invalid-structural-edits.xlsx")
+        Dim output = Path.Combine(_directory, "invalid-structural-edits-saved.xlsx")
+        CreateStructuralWorkbook(source, {ValueCell("B2", 7)}, {FormulaCell("A1", DataQualifier & "B2")})
+
+        Using workbook = OpenStructuralWorkbook(source)
+            Assert.That(Assert.Throws(Of ArgumentNullException)(Sub() workbook.AddColumn(Nothing, 1, 1, updateReferences)).ParamName, [Is].EqualTo("sheetName"))
+            Assert.That(Assert.Throws(Of ArgumentOutOfRangeException)(Sub() workbook.RemoveRows("Missing", 1, 1, True)).ParamName, [Is].EqualTo("sheetName"))
+            Assert.That(Assert.Throws(Of ArgumentOutOfRangeException)(Sub() workbook.AddColumn(DataSheet, -1, 1, True)).ParamName, [Is].EqualTo("columnIndex"))
+            Assert.That(Assert.Throws(Of ArgumentOutOfRangeException)(Sub() workbook.AddRow(DataSheet, 1048576, 1, True)).ParamName, [Is].EqualTo("rowIndex"))
+            Assert.That(Assert.Throws(Of ArgumentOutOfRangeException)(Sub() workbook.RemoveColumns(DataSheet, 16384, 1, True)).ParamName, [Is].EqualTo("startColumnIndex"))
+            Assert.That(Assert.Throws(Of ArgumentOutOfRangeException)(Sub() workbook.RemoveRows(DataSheet, -1, 1, True)).ParamName, [Is].EqualTo("startRowIndex"))
+            Assert.That(Assert.Throws(Of ArgumentOutOfRangeException)(Sub() workbook.AddColumn(DataSheet, 1, -1, True)).ParamName, [Is].EqualTo("columns"))
+            Assert.That(Assert.Throws(Of ArgumentOutOfRangeException)(Sub() workbook.RemoveRows(DataSheet, 1, -1, True)).ParamName, [Is].EqualTo("rows"))
+            Assert.That(Assert.Throws(Of ArgumentOutOfRangeException)(Sub() workbook.AddRow(DataSheet, 1048575, 2, True)).ParamName, [Is].EqualTo("rows"))
+            Assert.That(Assert.Throws(Of ArgumentOutOfRangeException)(Sub() workbook.RemoveColumns(DataSheet, 16383, Integer.MaxValue, True)).ParamName, [Is].EqualTo("columns"))
+            Assert.That(Assert.Throws(Of ArgumentOutOfRangeException)(Sub() workbook.AddCells(DataSheet, 1, 1, 0, -1, CellInsertShiftDirection.ShiftCellsDown, True)).ParamName, [Is].EqualTo("columns"))
+            Assert.That(Assert.Throws(Of ArgumentOutOfRangeException)(Sub() workbook.RemoveCells(DataSheet, 1, 1, -1, 0, CellRemoveShiftDirection.ShiftCellsLeft, True)).ParamName, [Is].EqualTo("rows"))
+            Assert.That(Assert.Throws(Of ArgumentOutOfRangeException)(Sub() workbook.AddCells(DataSheet, 1, 16383, 1, 2, CellInsertShiftDirection.ShiftCellsDown, True)).ParamName, [Is].EqualTo("columns"))
+            Assert.That(Assert.Throws(Of ArgumentOutOfRangeException)(Sub() workbook.RemoveCells(DataSheet, 1048575, 1, 2, 1, CellRemoveShiftDirection.ShiftCellsLeft, True)).ParamName, [Is].EqualTo("rows"))
+            Assert.That(Assert.Throws(Of ArgumentOutOfRangeException)(Sub() workbook.AddCells(DataSheet, 1, 1, 1, 1, CType(2, CellInsertShiftDirection), updateReferences)).ParamName, [Is].EqualTo("shiftDirection"))
+            Assert.That(Assert.Throws(Of ArgumentOutOfRangeException)(Sub() workbook.RemoveCells(DataSheet, 1, 1, 1, 1, CType(2, CellRemoveShiftDirection), updateReferences)).ParamName, [Is].EqualTo("shiftDirection"))
+
+            workbook.SaveCopyAs(output, SaveOptionsForDisabledCalculationEngines.NoReset)
+        End Using
+        Assert.That(HashFile(output), [Is].EqualTo(HashFile(source)))
+    End Sub
+
+    ' The obsolete overload still dispatches through the base API with Open XML's reference-update mode.
+    <Test>
+    Public Sub LegacyRemoveRowsUpdatesReferences()
+        Dim source = Path.Combine(_directory, "legacy-structural-edit.xlsx")
+        CreateStructuralWorkbook(source, {ValueCell("B2", 7)}, {FormulaCell("A1", DataQualifier & "B2")})
+        Using workbook = OpenStructuralWorkbook(source)
+            Dim operations As ExcelDataOperationsBase = workbook
+#Disable Warning BC40000
+            operations.RemoveRows(DataSheet, 0, 1)
+#Enable Warning BC40000
+            Assert.That(workbook.LookupCellFormula("Check", 0, 0), [Is].EqualTo(DataQualifier & "B1"))
+        End Using
+    End Sub
+
+    ' These expectations are from XLSX copies saved by desktop Excel after editing the same fixture.
+    <TestCase("InsertBefore", "Data!$2:$2,Data!$B:$B", "Data!$C$2:$D$4")>
+    <TestCase("RemoveColumn", "Data!$1:$1,Data!#REF!", "Data!$A$1:$B$3")>
+    <TestCase("RemoveRow", "Data!#REF!,Data!$A:$A", "Data!$B$1:$C$2")>
+    <TestCase("RemoveBoth", "Data!#REF!,Data!#REF!", "Data!$A$1:$B$2")>
+    <TestCase("InsertRight", "Data!$1:$1,Data!$A:$A", "Data!$B$1:$C$3")>
+    <TestCase("InsertDown", "Data!$1:$1,Data!$A:$A", "Data!$B$1:$C$3")>
+    <TestCase("RemoveLeft", "Data!$1:$1,Data!$A:$A", "Data!$B$1:$C$3")>
+    <TestCase("RemoveUp", "Data!$1:$1,Data!$A:$A", "Data!$B$1:$C$3")>
+    Public Sub StructuralEditsPreserveExcelPrintTitleSemantics(operation As String, expectedTitles As String, expectedRange As String)
+        Const sheetName As String = "Data"
+        Dim source = TestEnvironment.FullPathOfExistingTestFile("test_data", "StructuralChangesFormulaReferences.xlsx")
+        Dim output = Path.Combine(_directory, "print-titles-edited.xlsx")
+        Using workbook = OpenStructuralWorkbook(source)
+            Select Case operation
+                Case "InsertBefore"
+                    workbook.AddColumn(sheetName, 0, 1, True)
+                    workbook.AddRow(sheetName, 0, 1, True)
+                Case "RemoveColumn"
+                    workbook.RemoveColumns(sheetName, 0, 1, True)
+                Case "RemoveRow"
+                    workbook.RemoveRows(sheetName, 0, 1, True)
+                Case "RemoveBoth"
+                    workbook.RemoveColumns(sheetName, 0, 1, True)
+                    workbook.RemoveRows(sheetName, 0, 1, True)
+                Case "InsertRight"
+                    workbook.AddCells(sheetName, 0, 0, 2, 2, CellInsertShiftDirection.ShiftCellsRight, True)
+                Case "InsertDown"
+                    workbook.AddCells(sheetName, 0, 0, 2, 2, CellInsertShiftDirection.ShiftCellsDown, True)
+                Case "RemoveLeft"
+                    workbook.RemoveCells(sheetName, 0, 0, 2, 2, CellRemoveShiftDirection.ShiftCellsLeft, True)
+                Case "RemoveUp"
+                    workbook.RemoveCells(sheetName, 0, 0, 2, 2, CellRemoveShiftDirection.ShiftCellsUp, True)
+                Case Else
+                    Assert.Fail("Unexpected test operation " & operation)
+            End Select
+            workbook.SaveCopyAs(output, SaveOptionsForDisabledCalculationEngines.NoReset)
+        End Using
+
+        Using document = SpreadsheetDocument.Open(output, False)
+            Dim names = document.WorkbookPart.Workbook.DefinedNames.Elements(Of DefinedName)()
+            Dim titles = names.Single(Function(item) item.Name.Value = "_xlnm.Print_Titles")
+            Assert.That(titles.LocalSheetId.Value, [Is].EqualTo(0UI))
+            Assert.That(titles.Text, [Is].EqualTo(expectedTitles))
+            Dim globalRange = names.Single(Function(item) item.Name.Value = "DataValues")
+            Assert.That(globalRange.LocalSheetId, [Is].Null)
+            Assert.That(globalRange.Text, [Is].EqualTo(expectedRange))
+        End Using
+    End Sub
+
+    ' Excel moves, expands or contracts a multi-row and multi-column title on the edited worksheet.
+    <TestCase(True, 0, 1, "$C:$F", "$3:$6")>
+    <TestCase(True, 1, 1, "$C:$F", "$3:$6")>
+    <TestCase(True, 2, 2, "$B:$G", "$2:$7")>
+    <TestCase(True, 5, 1, "$B:$E", "$2:$5")>
+    <TestCase(False, 0, 1, "$A:$D", "$1:$4")>
+    <TestCase(False, 1, 1, "$B:$D", "$2:$4")>
+    <TestCase(False, 2, 2, "$B:$C", "$2:$3")>
+    <TestCase(False, 4, 1, "$B:$D", "$2:$4")>
+    <TestCase(False, 5, 1, "$B:$E", "$2:$5")>
+    <TestCase(False, 0, 3, "$A:$B", "$1:$2")>
+    <TestCase(False, 3, 3, "$B:$C", "$2:$3")>
+    <TestCase(False, 1, 4, "#REF!", "#REF!")>
+    Public Sub WholeAxisEditsResizeMultiRowAndColumnPrintTitles(inserting As Boolean, startIndex As Integer, count As Integer,
+                                                                expectedColumns As String, expectedRows As String)
+        Const titleName As String = "_xlnm.Print_Titles"
+        Const originalTitles As String = DataQualifier & "$B:$E," & DataQualifier & "$2:$5"
+        Const otherTitles As String = "Check!$B:$E,Check!$2:$5"
+        Dim source = Path.Combine(_directory, "multi-print-titles.xlsx")
+        Dim output = Path.Combine(_directory, "resized-print-titles.xlsx")
+        CreateStructuralWorkbook(source, {ValueCell("B2", 7)}, {FormulaCell("A1", DataQualifier & "B2")},
+            New DefinedName(originalTitles) With {.Name = titleName, .LocalSheetId = 0UI},
+            New DefinedName(otherTitles) With {.Name = titleName, .LocalSheetId = 1UI})
+        Using workbook = OpenStructuralWorkbook(source)
+            If inserting Then
+                workbook.AddRow(DataSheet, startIndex, count, True)
+                workbook.AddColumn(DataSheet, startIndex, count, True)
+            Else
+                workbook.RemoveRows(DataSheet, startIndex, count, True)
+                workbook.RemoveColumns(DataSheet, startIndex, count, True)
+            End If
+            workbook.SaveCopyAs(output, SaveOptionsForDisabledCalculationEngines.NoReset)
+        End Using
+
+        Using reopened = SpreadsheetDocument.Open(output, False)
+            Dim titles = reopened.WorkbookPart.Workbook.DefinedNames.Elements(Of DefinedName)().
+                Where(Function(item) item.Name.Value = titleName).ToDictionary(Function(item) item.LocalSheetId.Value, Function(item) item.Text)
+            Assert.That(titles(0UI), [Is].EqualTo(DataQualifier & expectedColumns & "," & DataQualifier & expectedRows))
+            Assert.That(titles(1UI), [Is].EqualTo(otherTitles))
+        End Using
+    End Sub
+
+    ' A shift can reach the last grid position, but must reject displacing an occupied cell beyond it.
+    <Test>
+    Public Sub StructuralInsertionsStopAtTheGridEdge()
+        Dim source = Path.Combine(_directory, "grid-edge.xlsx")
+        Dim output = Path.Combine(_directory, "grid-edge-edited.xlsx")
+        CreateStructuralWorkbook(source, {ValueCell("XFC1", 19), ValueCell("A1048575", 17)},
+            {FormulaCell("A1", DataQualifier & "XFC1"), FormulaCell("A2", DataQualifier & "A1048575")})
+
+        Using workbook = OpenStructuralWorkbook(source)
+            workbook.AddColumn(DataSheet, 16382, 1, True)
+            workbook.AddRow(DataSheet, 1048574, 1, True)
+            Assert.Throws(Of InvalidOperationException)(Sub() workbook.AddColumn(DataSheet, 16383, 1, True))
+            Assert.Throws(Of InvalidOperationException)(Sub() workbook.AddRow(DataSheet, 1048575, 1, True))
+            workbook.SaveCopyAs(output, SaveOptionsForDisabledCalculationEngines.NoReset)
+        End Using
+
+        Using workbook = OpenStructuralWorkbook(output)
+            Assert.That(workbook.LookupCellValue(Of Integer)(DataSheet, 0, 16383, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(19))
+            Assert.That(workbook.LookupCellValue(Of Integer)(DataSheet, 1048575, 0, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(17))
+            Assert.That(workbook.LookupCellFormula("Check", 0, 0), [Is].EqualTo(DataQualifier & "XFD1"))
+            Assert.That(workbook.LookupCellFormula("Check", 1, 0), [Is].EqualTo(DataQualifier & "A1048576"))
+        End Using
+    End Sub
+
+    ' A structural edit can move a formula cell while keeping every operand at its original address.
+    <TestCase("AddRow", "B3", "C4")>
+    <TestCase("AddColumn", "C2", "D3")>
+    <TestCase("RemoveRow", "B1", "C2")>
+    <TestCase("RemoveColumn", "A2", "B3")>
+    <TestCase("ShiftDown", "B3", "C4")>
+    <TestCase("ShiftRight", "C2", "D3")>
+    <TestCase("ShiftUp", "B1", "C2")>
+    <TestCase("ShiftLeft", "A2", "B3")>
+    Public Sub StructuralEditsCanKeepExistingReferences(operation As String, movedInput As String, movedFormula As String)
+        Const localFormula As String = "SUM(B2,$B$2)"
+        Const crossSheetFormula As String = DataQualifier & "B2"
+        Const rangeDefinition As String = DataQualifier & "$B$2:$C$3"
+        Const printTitles As String = DataQualifier & "$2:$2," & DataQualifier & "$B:$B"
+        Dim source = Path.Combine(_directory, "preserve-references.xlsx")
+        Dim output = Path.Combine(_directory, "preserve-references-edited.xlsx")
+        CreateStructuralWorkbook(source, {ValueCell("B2", 7), FormulaCell("C3", localFormula)}, {FormulaCell("A1", crossSheetFormula)},
+            New DefinedName(rangeDefinition) With {.Name = "InputRange"},
+            New DefinedName(printTitles) With {.Name = "_xlnm.Print_Titles", .LocalSheetId = 0UI})
+
+        Using workbook = OpenStructuralWorkbook(source)
+            Select Case operation
+                Case "AddRow"
+                    workbook.AddRow(DataSheet, 1, 1, False)
+                Case "AddColumn"
+                    workbook.AddColumn(DataSheet, 1, 1, False)
+                Case "RemoveRow"
+                    workbook.RemoveRows(DataSheet, 0, 1, False)
+                Case "RemoveColumn"
+                    workbook.RemoveColumns(DataSheet, 0, 1, False)
+                Case "ShiftDown"
+                    workbook.AddCells(DataSheet, 1, 1, 1, 2, CellInsertShiftDirection.ShiftCellsDown, False)
+                Case "ShiftRight"
+                    workbook.AddCells(DataSheet, 1, 1, 2, 1, CellInsertShiftDirection.ShiftCellsRight, False)
+                Case "ShiftUp"
+                    workbook.RemoveCells(DataSheet, 0, 1, 1, 2, CellRemoveShiftDirection.ShiftCellsUp, False)
+                Case "ShiftLeft"
+                    workbook.RemoveCells(DataSheet, 1, 0, 2, 1, CellRemoveShiftDirection.ShiftCellsLeft, False)
+            End Select
+            Assert.That(workbook.HasMissingCachedFormulaResult("Check", 0, 0), [Is].True)
+            workbook.SaveCopyAs(output, SaveOptionsForDisabledCalculationEngines.NoReset)
+        End Using
+
+        Using reopened = OpenStructuralWorkbook(output)
+            Dim movedCell As New ExcelCell(DataSheet, movedFormula, ExcelCell.ValueTypes.All)
+            Assert.That(reopened.LookupCellFormula(movedCell), [Is].EqualTo(localFormula))
+            Assert.That(reopened.HasMissingCachedFormulaResult(DataSheet, movedCell.RowIndex, movedCell.ColumnIndex), [Is].True)
+            Assert.That(reopened.LookupCellFormula("Check", 0, 0), [Is].EqualTo(crossSheetFormula))
+            Assert.That(reopened.LookupCellValue(Of Integer)(New ExcelCell(DataSheet, movedInput, ExcelCell.ValueTypes.All),
+                        FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(7))
+            Assert.That(reopened.IsEmptyCell(DataSheet, 1, 1), [Is].True)
+        End Using
+        Using document = SpreadsheetDocument.Open(output, False)
+            Dim part = document.WorkbookPart
+            Dim names = part.Workbook.DefinedNames.Elements(Of DefinedName)().ToArray()
+            Assert.That(StructuralReferenceCoverage.NameText(names, "InputRange"), [Is].EqualTo(rangeDefinition))
+            Assert.That(StructuralReferenceCoverage.NameText(names, "_xlnm.Print_Titles"), [Is].EqualTo(printTitles))
+            Assert.That(part.CalculationChainPart, [Is].Null)
+            Assert.That(part.Workbook.CalculationProperties.FullCalculationOnLoad.Value, [Is].True)
+            Assert.That(part.Workbook.CalculationProperties.CalculationMode.Value, [Is].EqualTo(CalculateModeValues.Manual))
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub StructuralEditsCanKeepTheResolvedTextOfSharedFormulas()
+        Dim source = Path.Combine(_directory, "shared-references.xlsx")
+        Dim output = Path.Combine(_directory, "shared-references-edited.xlsx")
+        Dim anchor = FormulaCell("B2", "A2")
+        anchor.CellFormula.FormulaType = CellFormulaValues.Shared
+        anchor.CellFormula.SharedIndex = 0UI
+        anchor.CellFormula.Reference = "B2:B3"
+        Dim follower = FormulaCell("B3", "")
+        follower.CellFormula.FormulaType = CellFormulaValues.Shared
+        follower.CellFormula.SharedIndex = 0UI
+        CreateStructuralWorkbook(source, {anchor, follower}, {FormulaCell("A1", DataQualifier & "B3")})
+        Using workbook = OpenStructuralWorkbook(source)
+            workbook.AddRow(DataSheet, 2, 1, False)
+            workbook.SaveCopyAs(output, SaveOptionsForDisabledCalculationEngines.NoReset)
+        End Using
+        Using reopened = OpenStructuralWorkbook(output)
+            Assert.That(reopened.LookupCellFormula(DataSheet, 1, 1), [Is].EqualTo("A2"))
+            Assert.That(reopened.LookupCellFormula(DataSheet, 3, 1), [Is].EqualTo("A3"))
+            Assert.That(reopened.LookupCellFormula("Check", 0, 0), [Is].EqualTo(DataQualifier & "B3"))
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub StructuralEditsCanMoveATableWithoutRewritingItsFormulas()
+        Dim source = TestEnvironment.FullPathOfExistingTestFile("test_data", StructuralReferenceCoverage.FixtureName)
+        Dim output = Path.Combine(_directory, "fixed-table-references.xlsx")
+        Using workbook = OpenStructuralWorkbook(source)
+            workbook.AddRow("PlainTable", 0, 1, False)
+            Assert.That(workbook.LookupCellFormula("PlainTable", 4, 3), [Is].EqualTo("C4*$A$10"))
+            workbook.SaveCopyAs(output, SaveOptionsForDisabledCalculationEngines.NoReset)
+        End Using
+        Using document = SpreadsheetDocument.Open(output, False)
+            Dim table = StructuralReferenceCoverage.WorksheetFor(document.WorkbookPart, "PlainTable").TableDefinitionParts.Single().Table
+            Assert.That(table.Reference.Value, [Is].EqualTo("B4:D7"))
+            Assert.That(table.GetFirstChild(Of AutoFilter)().Reference.Value, [Is].EqualTo("B4:D7"))
+            Assert.That(table.Descendants(Of CalculatedColumnFormula)().Single().Text, [Is].EqualTo("C4*$A$10"))
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub StructuralEditsCanKeepChartSourcesAndDiscardStaleChartData()
+        Dim source = TestEnvironment.FullPathOfExistingTestFile("test_data", EmbeddedChartReferenceCoverage.FixtureName)
+        Dim output = Path.Combine(_directory, "fixed-chart-references.xlsx")
+        Using workbook = OpenStructuralWorkbook(source)
+            workbook.AddRow("SeriesData", 0, 1, False)
+            workbook.SaveCopyAs(output, SaveOptionsForDisabledCalculationEngines.NoReset)
+        End Using
+        Using document = SpreadsheetDocument.Open(output, False)
+            Dim drawing = StructuralReferenceCoverage.WorksheetFor(document.WorkbookPart, "Dashboard").DrawingsPart
+            Assert.That(drawing.ChartParts.Count(), [Is].EqualTo(3))
+            For Each chart In drawing.ChartParts
+                Assert.That(chart.ChartSpace.Descendants(Of ChartXml.Formula)().Select(Function(item) item.Text),
+                            [Is].EqualTo({"SeriesData!$B$1", "SeriesData!$A$2:$A$5", "SeriesData!$B$2:$B$5"}))
+                Assert.That(chart.ChartSpace.Descendants(Of ChartXml.NumberingCache)(), [Is].Empty)
+            Next
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub WorkbookSessionCanKeepIncomingReferencesAndInvalidateTheirCaches()
+        WorkbookReferenceCoverage.CopyPair(_directory)
+        Dim sourcePath = Path.Combine(_directory, WorkbookReferenceCoverage.SourceName)
+        Dim targetPath = Path.Combine(_directory, WorkbookReferenceCoverage.TargetName)
+        Dim output = Path.Combine(_directory, "fixed-external-references.xlsx")
+        Dim checks = WorkbookReferenceCoverage.ChecksSheet
+        Using session As New OpenXmlWorkbookSession(),
+              source = OpenStructuralWorkbook(sourcePath),
+              target = OpenStructuralWorkbook(targetPath)
+            session.Attach(source)
+            session.Attach(target)
+            source.AddRow(WorkbookReferenceCoverage.RemoteSheet, 1, 1, False)
+            Assert.That(target.LookupCellFormula(checks, 0, 0), [Is].EqualTo("'[1]Remote Data'!$B$2"))
+            Assert.That(target.HasMissingCachedFormulaResult(checks, 0, 0), [Is].True)
+            target.SaveCopyAs(output, SaveOptionsForDisabledCalculationEngines.NoReset)
+        End Using
+        Using document = SpreadsheetDocument.Open(output, False)
+            Dim external = document.WorkbookPart.ExternalWorkbookParts.Single().ExternalLink.GetFirstChild(Of ExternalBook)()
+            Assert.That(external.SheetDataSet, [Is].Null)
+            Assert.That(external.SheetNames.GetFirstChild(Of SheetName)().Val.Value, [Is].EqualTo(WorkbookReferenceCoverage.RemoteSheet))
         End Using
     End Sub
 
