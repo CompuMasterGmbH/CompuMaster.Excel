@@ -73,6 +73,21 @@ Partial Public Class OpenXmlExcelOpsTest
     End Sub
 
     <Test>
+    Public Sub OversizePivotRangeIsRejectedBeforeGeneratingItsRecordCache()
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite) With {
+            .OpenXmlPackageLoadLimits = New OpenXmlPackageLoadLimits(maxXmlPartBytes:=32768)
+        }
+        Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+            workbook.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), PivotSampleRows)
+            Dim target As New ExcelCell("Sheet1", "F1", ExcelCell.ValueTypes.All)
+            Assert.Throws(Of InvalidDataException)(Sub() workbook.AddPivotTable("SalesPivot",
+                New ExcelRange("Sheet1", "A1:C10000"), target, New ExcelPivotTableLayout("Region", "Sales"),
+                FormulaCalculationMode.UseCachedValueOnly))
+            Assert.That(workbook.GetPivotTables("Sheet1"), [Is].Empty)
+        End Using
+    End Sub
+
+    <Test>
     Public Sub CreatingOrGrowingAPivotPreservesExistingCellsOnRejection()
         Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
         Const cached = FormulaCalculationMode.UseCachedValueOnly

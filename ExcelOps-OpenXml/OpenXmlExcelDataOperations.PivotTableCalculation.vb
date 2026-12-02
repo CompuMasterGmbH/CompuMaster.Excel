@@ -13,8 +13,13 @@ Namespace ExcelOps
             Dim first = source.AddressStart
             Dim last = source.AddressEnd
             If first.RowIndex >= last.RowIndex Then Throw New ArgumentException("Expected headers and at least one source row.", NameOf(source))
-            Dim sourceCells = CLng(last.RowIndex - first.RowIndex + 1) * (last.ColumnIndex - first.ColumnIndex + 1)
-            If sourceCells > Integer.MaxValue Then Throw New ArgumentException("The worksheet source is too large to materialize.", NameOf(source))
+            Dim dataRows = CLng(last.RowIndex - first.RowIndex)
+            Dim fieldCount = last.ColumnIndex - first.ColumnIndex + 1
+            Dim minimumCacheLength = dataRows * (7L + 4L * fieldCount)
+            Dim partLimit = System.Math.Min(PackageLoadLimits.MaxXmlPartBytes, PackageLoadLimits.MaxXmlPartCharacters)
+            If minimumCacheLength > partLimit OrElse (dataRows + 1) * fieldCount > Integer.MaxValue Then
+                Throw New IO.InvalidDataException("The PivotTable source cannot fit within the Open XML cache part limits.")
+            End If
             Dim worksheet = GetWorksheetPart(source.SheetName)
             Dim sharedStrings = WorkbookPart.SharedStringTablePart?.SharedStringTable?.Elements(Of SharedStringItem)().ToArray()
             Dim values(last.RowIndex - first.RowIndex, last.ColumnIndex - first.ColumnIndex) As Object

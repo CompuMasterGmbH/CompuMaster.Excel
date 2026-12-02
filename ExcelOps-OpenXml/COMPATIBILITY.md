@@ -638,7 +638,7 @@ workbook.RefreshPivotTable("Summary", "SalesPivot",
     FormulaCalculationMode.CalculateIfMissing);
 ```
 
-Open XML writes an Excel-editable PivotTable, its source cache, and its displayed cells. Excel can open and refresh the created report. Use `AddPivotTableFromExcelTable` to follow the size of an Excel table after adding rows. The range overload keeps the same source boundaries. The source must have unique, nonempty text headers. Both APIs take an explicit formula-result policy for source cells.
+Open XML writes an Excel-editable PivotTable, its source cache, and its displayed cells. Excel can open and refresh the created report. Use `AddPivotTableFromExcelTable` to follow the size of an Excel table after adding rows. The range overload keeps the same source boundaries. The source must have unique, nonempty text headers. Both APIs take an explicit formula-result policy for source cells. The engine rejects a source rectangle before changing the report when even empty cache records would exceed the configured XML part limits.
 
 Use `SetPivotTableLayout` to change the grouping or aggregation, `SetPivotTableSourceRange` to replace the worksheet source, and `RemovePivotTable` to clear the report while keeping the source data. The supported layout has one row field, an optional column field, one value field, and grand totals. Aggregations include sum, count, count numbers, average, minimum and maximum. Existing cells outside the old report block growth into their locations. For example, move a note below the report before refreshing a report whose data adds a new group.
 

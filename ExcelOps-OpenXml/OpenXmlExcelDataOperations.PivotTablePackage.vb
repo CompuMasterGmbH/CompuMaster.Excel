@@ -1,4 +1,6 @@
-﻿Imports System.Xml.Linq
+﻿Imports System.IO
+Imports System.Xml
+Imports System.Xml.Linq
 Imports DocumentFormat.OpenXml.Packaging
 Imports DocumentFormat.OpenXml.Spreadsheet
 
@@ -109,9 +111,8 @@ Namespace ExcelOps
             Dim records = cache.AddNewPart(Of PivotTableCacheRecordsPart)()
             Dim root = PivotCacheXml(report, cache.GetIdOfPart(records))
             cache.PivotCacheDefinition = New PivotCacheDefinition(root.ToString(SaveOptions.DisableFormatting))
-            records.PivotCacheRecords = New PivotCacheRecords(PivotRecordsXml(report).ToString(SaveOptions.DisableFormatting))
             cache.PivotCacheDefinition.Save()
-            records.PivotCacheRecords.Save()
+            WritePivotRecords(records, report)
             caches.AppendChild(New PivotCache With {.CacheId = cacheId, .Id = book.GetIdOfPart(cache)})
             Dim part = sheet.AddNewPart(Of PivotTablePart)()
             part.AddPart(cache)
@@ -163,24 +164,29 @@ Namespace ExcelOps
             Return cache
         End Function
 
-        Private Shared Function PivotRecordsXml(report As PivotReport) As XElement
-            Dim records = PivotElement("pivotCacheRecords", New XAttribute("count", report.Values.GetUpperBound(0)))
-            For row = 1 To report.Values.GetUpperBound(0)
-                Dim entry = PivotElement("r")
-                For index = 0 To report.Fields.Length - 1
-                    Dim value = report.Values(row, index)
-                    If index = report.RowField Then
-                        entry.Add(PivotElement("x", New XAttribute("v", report.RowAxis.IndexOf(value))))
-                    ElseIf index = report.ColumnField Then
-                        entry.Add(PivotElement("x", New XAttribute("v", report.ColumnAxis.IndexOf(value))))
-                    Else
-                        entry.Add(PivotValueXml(value))
-                    End If
+        Private Shared Sub WritePivotRecords(part As PivotTableCacheRecordsPart, report As PivotReport)
+            Dim records = report.Values.GetUpperBound(0)
+            Dim spreadsheet = PivotNamespace.NamespaceName
+            Using stream = part.GetStream(FileMode.Create, FileAccess.Write),
+                  writer = XmlWriter.Create(stream, New XmlWriterSettings With {.Encoding = New System.Text.UTF8Encoding(False)})
+                writer.WriteStartElement("pivotCacheRecords", spreadsheet)
+                writer.WriteAttributeString("count", XmlConvert.ToString(records))
+                For row = 1 To records
+                    writer.WriteStartElement("r", spreadsheet)
+                    For index = 0 To report.Fields.Length - 1
+                        Dim value = report.Values(row, index)
+                        Dim axis = If(index = report.RowField, report.RowAxis, If(index = report.ColumnField, report.ColumnAxis, Nothing))
+                        Dim kind = If(axis Is Nothing, PivotValueKind(value), "x")
+                        Dim text = If(axis Is Nothing, PivotValueText(value), XmlConvert.ToString(axis.IndexOf(value)))
+                        writer.WriteStartElement(kind, spreadsheet)
+                        If text IsNot Nothing Then writer.WriteAttributeString("v", EncodeText(text))
+                        writer.WriteEndElement()
+                    Next
+                    writer.WriteEndElement()
                 Next
-                records.Add(entry)
-            Next
-            Return records
-        End Function
+                writer.WriteEndElement()
+            End Using
+        End Sub
 
         Private Shared Function PivotValueXml(value As Object) As XElement
             Dim text = PivotValueText(value)
