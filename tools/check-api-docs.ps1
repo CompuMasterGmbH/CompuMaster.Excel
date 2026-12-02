@@ -9,6 +9,7 @@ $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
 $sourceRoots = @(
     "ExcelOps",
     "ExcelOps-OpenXml",
+    "ExcelOps-ClosedXml",
     "ExcelOps-OpenXml-Raster",
     "ExcelOps-EpplusFreeFixCalcsEdition",
     "ExcelOps-EpplusPolyform",

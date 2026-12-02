@@ -17,6 +17,7 @@ Namespace Data
     <TestFixture("epplus4")>
     <TestFixture("epplus8")>
     <TestFixture("openxml")>
+    <TestFixture("closedxml")>
     <NonParallelizable>
     Public Class HtmlExportContractTest
 
@@ -72,6 +73,8 @@ Namespace Data
                 _workbook = New EpplusFreeExcelDataOperations(bytes, options)
             ElseIf _engine = "openxml" Then
                 _workbook = New OpenXmlExcelDataOperations(bytes, options)
+            ElseIf _engine = "closedxml" Then
+                _workbook = New ClosedXmlExcelDataOperations(bytes, options)
             Else
                 ExcelOpsTests.Engines.EpplusPolyformEditionOpsTest.AssignLicenseContext()
                 _workbook = New EpplusPolyformExcelDataOperations(bytes, options)
@@ -107,13 +110,20 @@ Namespace Data
             Dim options As New HtmlSheetExportOptions With {.ChartOutputMode = HtmlChartOutputMode.Embed}
             If _engine = "openxml" Then
                 Assert.That(ExportTable(options), Does.Contain("data:image/svg+xml;base64,"))
+            ElseIf _engine = "closedxml" Then
+                Dim failure = Assert.Throws(Of NotSupportedException)(Sub() ExportTable(options))
+                Assert.That(failure.Message, Does.Contain(_workbook.EngineName).And.Contain(SheetName))
             Else
                 Dim failure = Assert.Throws(Of NotSupportedException)(Sub() ExportTable(options))
                 Assert.That(failure.Message, Does.Contain(_workbook.EngineName).And.Contain("Monthly totals").And.Contain(SheetName))
             End If
 
             options.LastRowIndex = 0
-            Assert.That(ExportTable(options), Does.Not.Contain("<img"))
+            If _engine = "closedxml" Then
+                Assert.Throws(Of NotSupportedException)(Sub() ExportTable(options))
+            Else
+                Assert.That(ExportTable(options), Does.Not.Contain("<img"))
+            End If
             options.LastRowIndex = Nothing
             options.ChartOutputMode = HtmlChartOutputMode.Omit
             Assert.That(ExportTable(options), [Is].EqualTo(ExportTable(New HtmlSheetExportOptions())))

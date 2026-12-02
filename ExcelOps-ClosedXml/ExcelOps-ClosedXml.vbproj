@@ -1,0 +1,33 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>CompuMaster.Excel</RootNamespace>
+    <TargetFrameworks>net48;net6.0</TargetFrameworks>
+    <Copyright>2026 CompuMaster GmbH</Copyright>
+    <AssemblyName>CompuMaster.Excel.ClosedXml</AssemblyName>
+    <PackageId>CompuMaster.Excel.ClosedXml</PackageId>
+    <Authors>CompuMaster GmbH</Authors>
+    <Description>ClosedXML adapter for the CompuMaster ExcelOps API, including worksheet editing and HTML export.</Description>
+    <PackageTags>Excel XLSX ClosedXML Spreadsheet</PackageTags>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageIcon>logo_64x64.png</PackageIcon>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageProjectUrl>https://github.com/CompuMasterGmbH/CompuMaster.Excel/</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/CompuMasterGmbH/CompuMaster.Excel.git</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <OptionStrict>On</OptionStrict>
+    <IncludeSymbols>True</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="ClosedXML" Version="0.105.1" />
+    <ProjectReference Include="..\ExcelOps\ExcelOps.vbproj" />
+    <None Include="README.md" Pack="true" PackagePath="\" />
+    <None Include="LICENSE.txt" Pack="true" PackagePath="\" />
+    <None Include="..\logo_64x64.png" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+</Project>
