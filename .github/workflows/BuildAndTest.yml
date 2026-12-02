@@ -144,7 +144,7 @@ jobs:
             #    report_individual_runs: true
       
             - name: Unit Test Results (Linux) CompuMaster.MsExcelComInteropTest.dll
-              uses: EnricoMi/publish-unit-test-result-action@v2
+              uses: EnricoMi/publish-unit-test-result-action/linux@da5b7be67623cd59bbbd1a0ce4f022050a55605f # v2.26.0
               if: always() && startsWith(matrix.os, 'ubuntu')
               with:
                 github_token: ${{ secrets.GITHUB_TOKEN }}
@@ -166,7 +166,7 @@ jobs:
                 report_individual_runs: true
       
             - name: Unit Test Results (Linux) CompuMaster.Excel.Test.dll
-              uses: EnricoMi/publish-unit-test-result-action@v2
+              uses: EnricoMi/publish-unit-test-result-action/linux@da5b7be67623cd59bbbd1a0ce4f022050a55605f # v2.26.0
               if: always() && startsWith(matrix.os, 'ubuntu')
               with:
                 github_token: ${{ secrets.GITHUB_TOKEN }}
@@ -188,7 +188,7 @@ jobs:
                 report_individual_runs: true
       
             - name: Unit Test Results (Linux) CompuMaster.Excel.TestFreeSpireXls.dll 
-              uses: EnricoMi/publish-unit-test-result-action@v2
+              uses: EnricoMi/publish-unit-test-result-action/linux@da5b7be67623cd59bbbd1a0ce4f022050a55605f # v2.26.0
               if: always() && startsWith(matrix.os, 'ubuntu')
               with:
                 github_token: ${{ secrets.GITHUB_TOKEN }}
@@ -210,7 +210,7 @@ jobs:
                 report_individual_runs: true
       
             - name: Unit Test Results (Linux) CompuMaster.Excel.TestSpireXls.dll
-              uses: EnricoMi/publish-unit-test-result-action@v2
+              uses: EnricoMi/publish-unit-test-result-action/linux@da5b7be67623cd59bbbd1a0ce4f022050a55605f # v2.26.0
               if: always() && startsWith(matrix.os, 'ubuntu')
               with:
                 github_token: ${{ secrets.GITHUB_TOKEN }}
