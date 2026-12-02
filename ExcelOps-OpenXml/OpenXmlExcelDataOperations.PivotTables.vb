@@ -147,6 +147,10 @@ Namespace ExcelOps
                 Dim worksheet = GetWorksheetPart(sheetName)
                 Dim existing = FindWorksheetPivot(worksheet, name)
                 If existing Is Nothing Then Return False
+                If LinkedPivotControls(existing.PivotTableCacheDefinitionPart).Any() OrElse
+                    PivotChartParts(WorkbookPart).Any(Function(chart) SamePivotChartSource(LocalPivotChartSource(chart), sheetName, name)) Then
+                    Throw UnsupportedOperation("Removing a PivotTable bound to a PivotChart, slicer or timeline")
+                End If
                 Dim bounds = EditablePivotBounds(sheetName, existing)
                 ApplyPivotReport(worksheet, existing, bounds, Nothing)
                 Return True
@@ -169,6 +173,9 @@ Namespace ExcelOps
 
         Private Sub ReplaceWorksheetPivot(worksheet As WorksheetPart, sheetName As String, existing As PivotTablePart,
                                           layout As ExcelPivotTableLayout, mode As FormulaCalculationMode, Optional source As ExcelRange = Nothing)
+            If LinkedPivotControls(existing.PivotTableCacheDefinitionPart).Length > 0 Then
+                Throw UnsupportedOperation("Changing the layout or source of a PivotTable bound to slicers or timelines")
+            End If
             ApplyPivotChanges({PrepareWorksheetPivot(worksheet, sheetName, existing, layout, mode, source)})
         End Sub
 
@@ -187,9 +194,12 @@ Namespace ExcelOps
             Return New PivotChange(worksheet, existing, oldBounds, report)
         End Function
 
-        Private Sub RefreshSharedWorksheetPivot(existing As PivotTablePart, mode As FormulaCalculationMode)
+        Private Sub RefreshSharedWorksheetPivot(existing As PivotTablePart, mode As FormulaCalculationMode,
+                                                 Optional revisedControl As PivotControl = Nothing, Optional selection As Object() = Nothing,
+                                                 Optional dateSelection As ExcelPivotDateFilter = Nothing)
             Dim cache = existing.PivotTableCacheDefinitionPart
             If cache Is Nothing Then Throw New IO.InvalidDataException("A PivotTable has no cache.")
+            Dim controls = LinkedPivotControls(cache)
             Dim changes As New List(Of PivotChange)
             For Each reference In WorkbookSheets()
                 Dim worksheet = TryCast(WorkbookPart.GetPartById(reference.Id.Value), WorksheetPart)
@@ -197,10 +207,14 @@ Namespace ExcelOps
                 Dim name = reference.Name.Value
                 For Each part In worksheet.PivotTableParts
                     If part.PivotTableCacheDefinitionPart?.Uri <> cache.Uri Then Continue For
-                    changes.Add(PrepareWorksheetPivot(worksheet, name, part, ReadEditablePivotLayout(name, part), mode))
+                    Dim layout = ReadEditablePivotLayout(name, part)
+                    If revisedControl IsNot Nothing AndAlso revisedControl.Matches(reference.SheetId.Value, part.PivotTableDefinition.Name.Value) Then
+                        ApplyPivotControlSelection(layout, revisedControl, selection, dateSelection)
+                    End If
+                    changes.Add(PrepareWorksheetPivot(worksheet, name, part, layout, mode))
                 Next
             Next
-            If changes.Count = 1 Then
+            If changes.Count = 1 AndAlso controls.Length = 0 Then
                 ApplyPivotChanges(changes)
                 Return
             End If
@@ -240,7 +254,9 @@ Namespace ExcelOps
                         New PivotAxis(report.Values, field, LoadOptions.FormulaEvaluationCulture.CompareInfo, selected, descending:=True), axis)
                 Next
             Next
-            ApplyPivotChanges(changes, axes)
+            Dim extensions = If(controls.Length = 0, Nothing,
+                cache.PivotCacheDefinition.ChildElements.FirstOrDefault(Function(child) child.LocalName = "extLst"))
+            ApplyPivotChanges(changes, axes, controls, extensions)
         End Sub
 
         Private Function ResolvePivotTableSource(sourceName As String) As ExcelRange
@@ -291,7 +307,8 @@ Namespace ExcelOps
             If input Is Nothing OrElse cache.CacheFields Is Nothing OrElse
                 (input.Name Is Nothing AndAlso (input.Sheet Is Nothing OrElse input.Reference Is Nothing)) OrElse
                 If(rows?.Length, 0) = 0 OrElse rows.Contains("-2") OrElse If(measures?.Length, 0) = 0 OrElse
-                definition.ChildElements.Any(Function(child) {"formats", "conditionalFormats", "chartFormats"}.Contains(child.LocalName)) Then
+                cache.ChildElements.Any(Function(child) child.LocalName = "calculatedItems") OrElse
+                definition.ChildElements.Any(Function(child) {"formats", "conditionalFormats"}.Contains(child.LocalName)) Then
                 Throw UnsupportedOperation("Refreshing a PivotTable outside the supported classic worksheet layout")
             End If
 
@@ -360,6 +377,7 @@ Namespace ExcelOps
                     Function(item) ReadPivotCacheItem(sharedItems, PivotAttributeValue(item, "x")))))
             Next
             Dim valueFilters = ReadPivotValueFilters(definition, fields, values)
+            Dim dateFilters = ReadPivotDateFilters(definition, fields)
             Dim bounds = EditablePivotBounds(sheetName, part)
             Dim first = bounds.AddressStart
             Dim headerRow = first.RowIndex + CInt(If(definition.Location.FirstDataRow?.Value, 1UI)) - 1
@@ -367,6 +385,9 @@ Namespace ExcelOps
             Return New ExcelPivotTableLayout(rowIndexes.Select(Function(index) fields(index)), values) With {
                 .ColumnFields = columnIndexes.Select(Function(index) fields(index)).ToArray(), .ReportFilters = filters,
                 .AxisFilters = visibleItems, .DescendingFields = descending, .ValueFilters = valueFilters, .DateGroups = dateGroups,
+                .DateFilters = dateFilters,
+                .CalculatedFields = cacheFields.Where(Function(field) field.Formula IsNot Nothing).
+                    Select(Function(field) New ExcelPivotCalculatedField(DecodeText(field.Name.Value), field.Formula.Value)).ToArray(),
                 .ShowRowSubtotals = ReadPivotSubtotals(pivotFields, rowIndexes),
                 .ShowColumnSubtotals = ReadPivotSubtotals(pivotFields, columnIndexes),
                 .ShowGrandTotalRow = showBottom, .ShowGrandTotalColumns = If(definition.RowGrandTotals?.Value, True),
@@ -387,6 +408,7 @@ Namespace ExcelOps
             If filters Is Nothing Then Return Array.Empty(Of ExcelPivotValueFilter)()
             Dim result As New List(Of ExcelPivotValueFilter)
             For Each filter In filters.ChildElements
+                If PivotAttributeValue(filter, "type") = "dateBetween" Then Continue For
                 Dim selection = filter.GetFirstChild(Of AutoFilter)()?.GetFirstChild(Of FilterColumn)()?.GetFirstChild(Of Top10)()
                 Dim count As Integer
                 If PivotAttributeValue(filter, "type") <> "count" OrElse selection Is Nothing OrElse PivotTrue(selection, "percent") OrElse
@@ -400,6 +422,24 @@ Namespace ExcelOps
                 End If
                 Dim top = PivotAttributeValue(selection, "top")
                 result.Add(New ExcelPivotValueFilter(field, values(index).Caption, count, top = "0" OrElse top = "false"))
+            Next
+            Return result
+        End Function
+
+        Private Function ReadPivotDateFilters(definition As PivotTableDefinition, fields As String()) As IReadOnlyList(Of ExcelPivotDateFilter)
+            Dim filters = definition.ChildElements.FirstOrDefault(Function(item) item.LocalName = "filters")
+            If filters Is Nothing Then Return Array.Empty(Of ExcelPivotDateFilter)()
+            Dim result As New List(Of ExcelPivotDateFilter)
+            Dim date1904 = If(WorkbookPart.Workbook.WorkbookProperties?.Date1904?.Value, False)
+            For Each filter In filters.ChildElements.Where(Function(item) PivotAttributeValue(item, "type") = "dateBetween")
+                Dim selections = filter.GetFirstChild(Of AutoFilter)()?.GetFirstChild(Of FilterColumn)()?.GetFirstChild(Of CustomFilters)()
+                Dim low = selections?.ChildElements.FirstOrDefault(Function(item) PivotAttributeValue(item, "operator") = "greaterThanOrEqual")
+                Dim high = selections?.ChildElements.FirstOrDefault(Function(item) PivotAttributeValue(item, "operator") = "lessThanOrEqual")
+                If selections Is Nothing OrElse selections.ChildElements.Count <> 2 OrElse low Is Nothing OrElse high Is Nothing OrElse
+                    Not PivotTrue(selections, "and") Then Throw UnsupportedOperation("Refreshing a PivotTable with this date interval filter")
+                Dim field = fields(PivotStoredFieldIndex(fields, PivotAttributeValue(filter, "fld")))
+                result.Add(New ExcelPivotDateFilter(field, PivotDateFromSerial(Xml.XmlConvert.ToDouble(PivotAttributeValue(low, "val")), date1904),
+                    PivotDateFromSerial(Xml.XmlConvert.ToDouble(PivotAttributeValue(high, "val")), date1904)))
             Next
             Return result
         End Function

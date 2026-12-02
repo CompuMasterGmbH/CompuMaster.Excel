@@ -51,6 +51,10 @@ Namespace ExcelOps
             For Each grouped In If(layout.DateGroups, Array.Empty(Of ExcelPivotDateGroup)())
                 headers.Add(grouped.Field)
             Next
+            Dim calculatedFields = PreparePivotCalculatedFields(layout, fieldCount, dateGroups, fields)
+            For Each definition In If(layout.CalculatedFields, Array.Empty(Of ExcelPivotCalculatedField)())
+                headers.Add(definition.Name)
+            Next
             ValidatePivotCaption(layout.RowCaption, NameOf(layout.RowCaption))
             ValidatePivotCaption(layout.ColumnCaption, NameOf(layout.ColumnCaption))
             ValidatePivotCaption(layout.TotalCaption, NameOf(layout.TotalCaption))
@@ -63,12 +67,16 @@ Namespace ExcelOps
             Dim filterFields = filters.Select(Function(filter) PivotFieldIndex(fields, filter.Field)).ToArray()
             Dim axes = rowFields.Concat(columnFields).Concat(filterFields).ToArray()
             If axes.Length <> axes.Distinct().Count() Then Throw New ArgumentException("Each field can appear on only one axis.", NameOf(layout))
+            If axes.Any(Function(field) calculatedFields.ContainsKey(field)) Then Throw UnsupportedOperation("Placing a calculated PivotTable field on an axis")
             Dim captions As New HashSet(Of String)(headers, StringComparer.OrdinalIgnoreCase)
             Dim measures = layout.ValueFields.Select(
                 Function(item)
                     If Not [Enum].IsDefined(GetType(ExcelPivotAggregation), item.Aggregation) OrElse
                         Not [Enum].IsDefined(GetType(ExcelPivotValueDisplay), item.Display) Then Throw New ArgumentOutOfRangeException(NameOf(layout))
                     Dim field = PivotFieldIndex(fields, item.Field)
+                    If calculatedFields.ContainsKey(field) AndAlso item.Aggregation <> ExcelPivotAggregation.Sum Then
+                        Throw UnsupportedOperation("Using a non-sum aggregate for a calculated PivotTable field")
+                    End If
                     Dim caption = If(item.Caption, PivotAggregationCaption(item.Aggregation) & " of " & fields(field))
                     ValidatePivotCaption(caption, NameOf(item.Caption))
                     If Not captions.Add(caption) Then Throw New ArgumentException("The value captions must be unique and distinct from source headers.", NameOf(layout))
@@ -123,10 +131,22 @@ Namespace ExcelOps
             Dim report As New PivotReport With {.Name = name, .Source = source, .SourceName = sourceName, .Values = values,
                 .Fields = fields, .Target = target, .Layout = layout, .RowFields = rowFields, .ColumnFields = columnFields,
                 .Measures = measures, .Axes = items, .Filters = selections.ToArray(), .VisibleItems = visibleItems, .DescendingFields = descending,
-                .DateGroups = dateGroups, .SourceFieldCount = fieldCount}
+                .DateGroups = dateGroups, .SourceFieldCount = fieldCount, .CalculatedFields = calculatedFields,
+                .Calculation = If(calculatedFields.Count > 0, New FormulaCalculation(Me), Nothing)}
+            Dim dependencies = calculatedFields.Values.SelectMany(Function(item) item.Dependencies).Distinct().ToArray()
+            Dim date1904 = If(WorkbookPart.Workbook.WorkbookProperties?.Date1904?.Value, False)
+            report.DateFilters = If(layout.DateFilters, Array.Empty(Of ExcelPivotDateFilter)()).Select(
+                Function(filter)
+                    If filter Is Nothing Then Throw New ArgumentException("Expected a date filter.", NameOf(layout))
+                    Dim field = PivotFieldIndex(fields, filter.Field)
+                    If field >= fieldCount Then Throw New ArgumentException("A date filter must target an original source field.", NameOf(layout))
+                    Return New PivotDateSelection With {.Field = field, .Start = PivotDateSerial(filter.StartDate, date1904),
+                        .Finish = PivotDateSerial(filter.EndDate, date1904), .Date1904 = date1904}
+                End Function).ToArray()
             Dim activeSelections = report.Filters.Concat(visibleItems.Values).Where(Function(filter) filter.Selection.Count > 0).ToArray()
             Dim included = Enumerable.Range(1, values.GetUpperBound(0)).Where(
-                Function(row) activeSelections.All(Function(filter) filter.Selection.Contains(items(filter.Field).IndexOf(values(row, filter.Field))))).ToArray()
+                Function(row) activeSelections.All(Function(filter) filter.Selection.Contains(items(filter.Field).IndexOf(values(row, filter.Field)))) AndAlso
+                    report.DateFilters.All(Function(filter) PivotDateInRange(values(row, filter.Field), filter))).ToArray()
             report.ValueFilters = If(layout.ValueFilters, Array.Empty(Of ExcelPivotValueFilter)()).Select(
                 Function(filter)
                     If filter Is Nothing Then Throw New ArgumentException("Expected a value filter.", NameOf(layout))
@@ -135,6 +155,7 @@ Namespace ExcelOps
                     If Not axisFields.Contains(field) OrElse measure < 0 Then
                         Throw New ArgumentException("A value filter requires a row or column field and a displayed value caption.", NameOf(layout))
                     End If
+                    If calculatedFields.ContainsKey(measures(measure).Field) Then Throw UnsupportedOperation("Ranking PivotTable groups by a calculated field")
                     Return New PivotTopFilter With {.Field = field, .Measure = measure, .Count = filter.Count, .TakeLowest = filter.TakeLowest}
                 End Function).ToArray()
             Dim rowPath(rowFields.Length - 1) As Integer
@@ -166,8 +187,13 @@ Namespace ExcelOps
                 Dim columnBands = report.AllColumns.AddPath(columnPath)
                 For Each rowBand In rowBands
                     For Each columnBand In columnBands
+                        For Each field In dependencies
+                            AddPivotResult(report.RawTotals, rowBand, columnBand, field, values(row, field))
+                        Next
                         For measureIndex = 0 To measures.Length - 1
-                            AddPivotResult(report, rowBand, columnBand, measureIndex, values(row, measures(measureIndex).Field))
+                            Dim field = measures(measureIndex).Field
+                            AddPivotResult(report.Results, rowBand, columnBand, measureIndex,
+                                If(calculatedFields.ContainsKey(field), Nothing, values(row, field)))
                         Next
                     Next
                 Next
@@ -247,11 +273,12 @@ Namespace ExcelOps
             End Select
         End Function
 
-        Private Shared Sub AddPivotResult(report As PivotReport, row As PivotBand, column As PivotBand, measure As Integer, value As Object)
+        Private Shared Sub AddPivotResult(results As Dictionary(Of (Row As PivotBand, Column As PivotBand, Measure As Integer), PivotAggregate),
+                                          row As PivotBand, column As PivotBand, measure As Integer, value As Object)
             Dim aggregate As PivotAggregate = Nothing
-            If Not report.Results.TryGetValue((row, column, measure), aggregate) Then
+            If Not results.TryGetValue((row, column, measure), aggregate) Then
                 aggregate = New PivotAggregate()
-                report.Results.Add((row, column, measure), aggregate)
+                results.Add((row, column, measure), aggregate)
             End If
             aggregate.Add(value)
         End Sub
@@ -342,6 +369,10 @@ Namespace ExcelOps
             Friend DescendingFields As HashSet(Of Integer)
             Friend ValueFilters As PivotTopFilter()
             Friend DateGroups As PivotDateGroups
+            Friend DateFilters As PivotDateSelection()
+            Friend CalculatedFields As Dictionary(Of Integer, PivotCalculatedField)
+            Friend Calculation As FormulaCalculation
+            Friend ReadOnly RawTotals As New Dictionary(Of (Row As PivotBand, Column As PivotBand, Field As Integer), PivotAggregate)
             Friend SourceFieldCount As Integer
             Friend Axes As Dictionary(Of Integer, PivotAxis)
             Friend RowBands As PivotBand()

@@ -9,6 +9,14 @@ Namespace ExcelOps
                                                move As Boolean) As Dictionary(Of WorksheetPart, PivotTransfer())
             Dim usedNames As New HashSet(Of String)(destination.WorkbookPart.WorksheetParts.SelectMany(Function(part) part.PivotTableParts).
                 Select(Function(part) part.PivotTableDefinition.Name.Value), StringComparer.OrdinalIgnoreCase)
+            For Each reference In WorkbookSheets().Where(Function(sheet) assigned.ContainsKey(sheet.Name.Value))
+                Dim part = WorkbookPart.GetPartById(reference.Id.Value)
+                Dim drawing = If(TryCast(part, WorksheetPart)?.DrawingsPart, TryCast(part, ChartsheetPart)?.DrawingsPart)
+                If drawing IsNot Nothing AndAlso drawing.ChartParts.Any(Function(chart) LocalPivotChartSource(chart).Name IsNot Nothing) Then
+                    Throw UnsupportedOperation("Transferring a worksheet or chart sheet containing a linked PivotChart")
+                End If
+            Next
+            Dim linkedCharts = PivotChartParts(WorkbookPart).Select(AddressOf LocalPivotChartSource).ToArray()
             Dim result As New Dictionary(Of WorksheetPart, PivotTransfer())
             For Each reference In WorkbookSheets()
                 Dim name = reference.Name.Value
@@ -27,6 +35,10 @@ Namespace ExcelOps
                             Throw UnsupportedOperation("Moving the source of a PivotTable that remains in the original workbook")
                         End If
                         Continue For
+                    End If
+                    If LinkedPivotControls(cache).Any() OrElse
+                        linkedCharts.Any(Function(chart) SamePivotChartSource(chart, name, definition.Name.Value)) Then
+                        Throw UnsupportedOperation("Transferring a PivotTable bound to a PivotChart, slicer or timeline")
                     End If
                     Dim copiedSource As String = Nothing
                     If sourceName Is Nothing OrElse source.Reference Is Nothing OrElse source.Name IsNot Nothing OrElse

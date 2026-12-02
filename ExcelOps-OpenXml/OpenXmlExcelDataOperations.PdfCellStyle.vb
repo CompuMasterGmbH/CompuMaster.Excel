@@ -54,6 +54,25 @@ Namespace ExcelOps
                 Return style
             End Function
 
+            Private Function ApplyPdfPivotStyle(base As PdfCellStyle, row As Integer, column As Integer) As PdfCellStyle
+                Dim style = base
+                For Each format In PivotCellStyles(_pivotStyles, row, column)
+                    If style Is base Then style = base.Copy()
+                    ApplyPdfFont(style, format.Font)
+                    Dim fill = format.Fill?.PatternFill
+                    If fill IsNot Nothing Then style.Fill = If(PdfColor(fill.BackgroundColor), If(PdfColor(fill.ForegroundColor), style.Fill))
+                    If format.Border Is Nothing Then Continue For
+                    Dim border = If(DirectCast(style.Border?.CloneNode(True), Border), New Border())
+                    For Each edge In format.Border.ChildElements
+                        Dim previous = border.ChildElements.FirstOrDefault(Function(item) item.LocalName = edge.LocalName)
+                        previous?.Remove()
+                        border.AddChild(edge.CloneNode(True))
+                    Next
+                    style.Border = border
+                Next
+                Return style
+            End Function
+
             Private Sub ApplyPdfFont(style As PdfCellStyle, font As Font)
                 If font Is Nothing Then Return
                 Dim theme = _owner.WorkbookPart.ThemePart?.Theme?.ThemeElements?.FontScheme

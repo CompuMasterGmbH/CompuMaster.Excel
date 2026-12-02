@@ -83,6 +83,35 @@ Namespace ExcelOps
             Return result
         End Function
 
+        Private Shared Function PivotDateFromSerial(serial As Double, date1904 As Boolean) As DateTime
+            Return DateTime.FromOADate(serial + If(date1904, 1462, If(serial < 60, 1, 0))).Date
+        End Function
+
+        Private Shared Function PivotDateSerial(day As DateTime, date1904 As Boolean) As Double
+            Dim serial = day.Date.ToOADate()
+            If date1904 Then Return serial - 1462
+            Return If(day.Date < New DateTime(1900, 3, 1), serial - 1, serial)
+        End Function
+
+        Private Shared Function PivotDateInRange(value As Object, filter As PivotDateSelection) As Boolean
+            Dim day As Double
+            If TypeOf value Is DateTime Then
+                day = PivotDateSerial(DirectCast(value, DateTime), filter.Date1904)
+            ElseIf TypeOf value Is Double Then
+                day = System.Math.Floor(CDbl(value))
+            Else
+                Return False
+            End If
+            Return day >= filter.Start AndAlso day <= filter.Finish
+        End Function
+
+        Private NotInheritable Class PivotDateSelection
+            Friend Field As Integer
+            Friend Start As Double
+            Friend Finish As Double
+            Friend Date1904 As Boolean
+        End Class
+
         Private Shared Function PivotDatePeriodToken(period As ExcelPivotDatePeriod) As String
             Select Case period
                 Case ExcelPivotDatePeriod.Year : Return "years"

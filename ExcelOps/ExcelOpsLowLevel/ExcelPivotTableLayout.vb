@@ -25,6 +25,8 @@
             DescendingFields = Array.Empty(Of String)()
             ValueFilters = Array.Empty(Of ExcelPivotValueFilter)()
             DateGroups = Array.Empty(Of ExcelPivotDateGroup)()
+            DateFilters = Array.Empty(Of ExcelPivotDateFilter)()
+            CalculatedFields = Array.Empty(Of ExcelPivotCalculatedField)()
             If Me.RowFields.Count = 0 OrElse Me.ValueFields.Count = 0 OrElse Me.ValueFields.Any(Function(item) item Is Nothing) Then
                 Throw New ArgumentException("Expected at least one row field and one value field.")
             End If
@@ -104,6 +106,12 @@
 
         ''' <summary>Gets or sets the derived calendar fields available to the report.</summary>
         Public Property DateGroups As IReadOnlyList(Of ExcelPivotDateGroup)
+
+        ''' <summary>Gets or sets inclusive calendar date filters applied to the source records.</summary>
+        Public Property DateFilters As IReadOnlyList(Of ExcelPivotDateFilter)
+
+        ''' <summary>Gets or sets the arithmetic fields available in the values area.</summary>
+        Public Property CalculatedFields As IReadOnlyList(Of ExcelPivotCalculatedField)
 
         ''' <summary>Gets or sets whether to show intermediate row groups with their subtotals.</summary>
         Public Property ShowRowSubtotals As Boolean = True

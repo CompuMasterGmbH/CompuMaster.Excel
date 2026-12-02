@@ -324,4 +324,29 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
+    <Test>
+    Public Sub PivotTableStyleIsAppliedInHtmlAndPdf()
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
+        Const cached = FormulaCalculationMode.UseCachedValueOnly
+        Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options),
+              pdf As New MemoryStream()
+            workbook.AddSheet("Summary")
+            workbook.SetThemeColors(New Dictionary(Of ExcelThemeColorSlot, System.Drawing.Color) From {
+                {ExcelThemeColorSlot.Accent1, System.Drawing.Color.FromArgb(&H15, &H60, &H82)}
+            })
+            workbook.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), PivotSampleRows)
+            workbook.AddPivotTable("StyledPivot", New ExcelRange("Sheet1", "A1:C6"),
+                New ExcelCell("Summary", "B3", ExcelCell.ValueTypes.All), New ExcelPivotTableLayout("Region", "Sales"), cached)
+            Dim html = workbook.ExportSheetToHtml("Summary", New HtmlSheetExportOptions()).ToString()
+            Assert.That(html, Does.Contain("background-color:#C0E6F5").And.Contain("border-bottom:1px solid #44B3E1"))
+            workbook.ExportSheetToPdfStream("Summary", pdf)
+            Using document = UglyToad.PdfPig.PdfDocument.Open(pdf.ToArray())
+                Dim colors = document.GetPage(1).Paths.Where(Function(item) item.FillColor IsNot Nothing).
+                    Select(Function(item) item.FillColor.ToRGBValues()).ToArray()
+                Assert.That(colors.Any(Function(rgb) Math.Abs(rgb.Item1 - &HC0 / 255.0) < 0.01 AndAlso
+                    Math.Abs(rgb.Item2 - &HE6 / 255.0) < 0.01 AndAlso Math.Abs(rgb.Item3 - &HF5 / 255.0) < 0.01), [Is].True)
+            End Using
+        End Using
+    End Sub
+
 End Class

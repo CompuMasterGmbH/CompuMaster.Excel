@@ -27,6 +27,7 @@ Namespace ExcelOps
             Private _bareGroupingLambda As Boolean
             Private ReadOnly _requireAbsoluteReferences As Boolean
             Private _localNames As Dictionary(Of String, Object)
+            Private _pivotFieldResolver As Func(Of String, FormulaExpression)
 
             Private Sub New(formula As String, requireAbsoluteReferences As Boolean, Optional collectStoragePrefixes As Boolean = False)
                 _requireAbsoluteReferences = requireAbsoluteReferences
@@ -64,6 +65,19 @@ Namespace ExcelOps
                 Dim expression = parser.ParseExpression(1)
                 If parser.Current IsNot Nothing Then Throw New NotSupportedException("Unexpected formula token " & parser.Current & ".")
                 Return expression
+            End Function
+
+            Friend Shared Function ParsePivotCalculatedField(formula As String, resolveField As Func(Of String, FormulaExpression)) As FormulaExpression
+                Dim parser As New FormulaParser(formula, requireAbsoluteReferences:=False) With {._pivotFieldResolver = resolveField}
+                Dim allowed = New HashSet(Of String)(StringComparer.Ordinal) From {"(", ")", "+", "-", "*", "/", "^", "%"}
+                For Each token In parser._tokens
+                    If allowed.Contains(token) OrElse Char.IsLetter(token(0)) OrElse token(0) = "_"c OrElse token(0) = "'"c OrElse
+                        Char.IsDigit(token(0)) OrElse token(0) = "."c Then Continue For
+                    Throw New NotSupportedException("A calculated PivotTable field supports arithmetic and source field names.")
+                Next
+                Dim result = parser.ParseExpression(1)
+                If parser.Current IsNot Nothing Then Throw New NotSupportedException("Unexpected token in a calculated PivotTable field.")
+                Return result
             End Function
 
             Friend Shared Function NormalizeLambdaStorage(formula As String) As String
@@ -165,6 +179,13 @@ Namespace ExcelOps
                     Loop While Match(",")
                     Expect(")")
                     Return Function(calculation, formulaCell) calculation.EvaluateReferenceUnion(areas, formulaCell)
+                End If
+                If _pivotFieldResolver IsNot Nothing Then
+                    Dim number As Double
+                    If Double.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, number) Then
+                        Return Function(calculation, formulaCell) number
+                    End If
+                    Return _pivotFieldResolver(UnquoteSheetName(token))
                 End If
                 If token = "{" Then Return ParseArrayConstant()
                 If token(0) = """"c Then

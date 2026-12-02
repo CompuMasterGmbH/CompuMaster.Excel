@@ -18,6 +18,7 @@ Namespace ExcelOps
             Private ReadOnly _settings As PdfExportSettings
             Private ReadOnly _styles As Stylesheet
             Private ReadOnly _palette As String()
+            Private ReadOnly _pivotStyles As ExportPivotStyle()
             Private ReadOnly _rows As Dictionary(Of Integer, Row)
             Private ReadOnly _cells As ILookup(Of Integer, (RowIndex As Integer, ColumnIndex As Integer, Value As Cell))
             Private ReadOnly _merges As ExcelRange()
@@ -38,6 +39,7 @@ Namespace ExcelOps
                 _settings = settings
                 _styles = owner.CurrentStyles
                 _palette = owner.GetThemePalette()
+                _pivotStyles = PivotExportStyles(part, name, _styles)
                 Dim data = GetSheetData(part)
                 _rows = EnumerateWorksheetRows(data).ToDictionary(Function(row) row.Index, Function(row) row.Value)
                 _cells = EnumerateWorksheetCells(data).ToLookup(Function(cell) cell.RowIndex)
@@ -157,7 +159,7 @@ Namespace ExcelOps
                             Dim cell As Cell = Nothing
                             rowCells.TryGetValue(column, cell)
                             Dim index = PrintStyleIndex(rowFormat, cell, column)
-                            Dim style = CellStyle(index)
+                            Dim style = ApplyPdfPivotStyle(CellStyle(index), row, column)
                             Dim box = SkRect(_layout.ColumnPositions(column), _layout.RowPositions(row), _layout.ColumnPositions(column + 1), _layout.RowPositions(row + 1))
                             If style.Fill.HasValue Then
                                 paint.Color = style.Fill.Value
