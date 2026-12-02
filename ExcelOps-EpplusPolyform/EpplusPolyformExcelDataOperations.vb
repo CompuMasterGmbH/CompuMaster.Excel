@@ -38,6 +38,69 @@ Namespace ExcelOps
             End Get
         End Property
 
+        ''' <inheritdoc/>
+        ''' <remarks>Nonempty edits use the native EPPlus reference updates and require <paramref name="updateFormulasAndReferences"/> to be true.</remarks>
+        Public Overrides Sub AddCells(sheetName As String, rowIndex As Integer, columnIndex As Integer, rows As Integer, columns As Integer, shiftDirection As CellInsertShiftDirection, updateFormulasAndReferences As Boolean)
+            If IsEmptyStructuralCellRange(sheetName, rows, columns) Then Return
+            ValidateFormulaReferenceUpdateRequest(updateFormulasAndReferences)
+            If shiftDirection <> CellInsertShiftDirection.ShiftCellsDown AndAlso shiftDirection <> CellInsertShiftDirection.ShiftCellsRight Then
+                Throw New ArgumentOutOfRangeException(NameOf(shiftDirection))
+            End If
+            Dim vertical = shiftDirection = CellInsertShiftDirection.ShiftCellsDown
+            Dim range = GetStructuralCellRange(sheetName, rowIndex, columnIndex, rows, columns, vertical, inserting:=True)
+            Try
+                range.Insert(If(vertical, eShiftTypeInsert.Down, eShiftTypeInsert.Right))
+            Catch ex As InvalidOperationException When IsStructuralCellCollision(ex)
+                Throw New NotSupportedException(Me.EngineName & " cannot insert cells into this worksheet structure.", ex)
+            End Try
+        End Sub
+
+        ''' <inheritdoc/>
+        ''' <remarks>Nonempty edits use the native EPPlus reference updates and require <paramref name="updateFormulasAndReferences"/> to be true.</remarks>
+        Public Overrides Sub RemoveCells(sheetName As String, rowIndex As Integer, columnIndex As Integer, rows As Integer, columns As Integer, shiftDirection As CellRemoveShiftDirection, updateFormulasAndReferences As Boolean)
+            If IsEmptyStructuralCellRange(sheetName, rows, columns) Then Return
+            ValidateFormulaReferenceUpdateRequest(updateFormulasAndReferences)
+            If shiftDirection <> CellRemoveShiftDirection.ShiftCellsUp AndAlso shiftDirection <> CellRemoveShiftDirection.ShiftCellsLeft Then
+                Throw New ArgumentOutOfRangeException(NameOf(shiftDirection))
+            End If
+            Dim vertical = shiftDirection = CellRemoveShiftDirection.ShiftCellsUp
+            Dim range = GetStructuralCellRange(sheetName, rowIndex, columnIndex, rows, columns, vertical, inserting:=False)
+            Try
+                range.Delete(If(vertical, eShiftTypeDelete.Up, eShiftTypeDelete.Left))
+            Catch ex As InvalidOperationException When IsStructuralCellCollision(ex)
+                Throw New NotSupportedException(Me.EngineName & " cannot remove cells from this worksheet structure.", ex)
+            End Try
+        End Sub
+
+        Private Function GetStructuralCellRange(sheetName As String, rowIndex As Integer, columnIndex As Integer, rows As Integer, columns As Integer,
+                                                vertical As Boolean, inserting As Boolean) As OfficeOpenXml.ExcelRange
+            If rowIndex < 0 OrElse rowIndex >= ExcelPackage.MaxRows Then Throw New ArgumentOutOfRangeException(NameOf(rowIndex))
+            If columnIndex < 0 OrElse columnIndex >= ExcelPackage.MaxColumns Then Throw New ArgumentOutOfRangeException(NameOf(columnIndex))
+            If rows > ExcelPackage.MaxRows - rowIndex Then Throw New ArgumentOutOfRangeException(NameOf(rows))
+            If columns > ExcelPackage.MaxColumns - columnIndex Then Throw New ArgumentOutOfRangeException(NameOf(columns))
+
+            Dim sheet = Me.Workbook.Worksheets(sheetName)
+            If sheet Is Nothing Then Throw New ArgumentOutOfRangeException(NameOf(sheetName), "Sheet not found: " & sheetName)
+            Dim range = sheet.Cells(rowIndex + 1, columnIndex + 1, rowIndex + rows, columnIndex + columns)
+            If Not Me.LoadOptions.AllowKnownStructuralReferenceDifferences Then
+                ' Limit the check to tables intersecting the strip of cells that would move.
+                Dim affected = If(vertical,
+                    New ExcelAddressBase(range.Start.Row, range.Start.Column, ExcelPackage.MaxRows, range.End.Column),
+                    New ExcelAddressBase(range.Start.Row, range.Start.Column, range.End.Row, ExcelPackage.MaxColumns))
+                If sheet.Tables.Any(Function(table) table.Address.Start.Row <= affected.End.Row AndAlso
+                    table.Address.End.Row >= affected.Start.Row AndAlso table.Address.Start.Column <= affected.End.Column AndAlso
+                    table.Address.End.Column >= affected.Start.Column) Then
+                    RejectStructuralReferenceDifference("the cell shift can change a table and leave its filter range outdated")
+                End If
+            End If
+            ValidateStructuralReferenceCompatibility(sheet, If(vertical, rowIndex, columnIndex), vertical, inserting)
+            Return range
+        End Function
+
+        Private Shared Function IsStructuralCellCollision(failure As InvalidOperationException) As Boolean
+            Return failure.Message.IndexOf("collide with", StringComparison.OrdinalIgnoreCase) >= 0
+        End Function
+
         ''' <summary>
         ''' Creates or opens a workbook (reminder: set System.Threading.Thread.CurrentThread.CurrentCulture as required BEFORE creating the instance to ensure the engine uses the correct culture later on).
         ''' </summary>

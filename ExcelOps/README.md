@@ -65,6 +65,15 @@ implementation in those cases. The option defaults to `False`. The engine still
 enforces its supported `updateFormulasAndReferences` modes and operations.
 The Microsoft Excel and Open XML engines keep their existing behavior.
 
+EPPlus Polyform supports `AddCells` and `RemoveCells` with
+`updateFormulasAndReferences := True`. The two insertion directions are down
+and right. The two removal directions are up and left. A partial shift that
+intersects an Excel table is rejected by default because EPPlus can leave the
+filter range outdated. For example, shifting cells down inside `B3:D7`
+can expand the table to `B3:D8` while the filter still ends at `D6`.
+EPPlus 4 FixCalcs rejects nonempty partial cell shifts. Both EPPlus adapters
+treat a selection with zero rows or columns as a no-op.
+
 ## Licensing
 
   * Please see license file in project directory

@@ -1297,11 +1297,16 @@ Namespace ExcelOpsTests.Engines
                 Assert.That(before, [Is].Not.Zero)
                 workbook.AddRow("Data", 4, 1, True)
                 Assert.That(workbook.LookupCellValue(Of Integer)("Data", 5, 2, FormulaCalculationMode.EngineDefault), [Is].EqualTo(before))
-                If workbook.EngineName.StartsWith("Epplus", StringComparison.Ordinal) Then
+                If TypeOf workbook Is EpplusFreeExcelDataOperations Then
                     Assert.Throws(Of NotSupportedException)(
                         Sub() workbook.AddCells("Data", 4, 1, 1, 3, ExcelDataOperationsBase.CellInsertShiftDirection.ShiftCellsDown, True))
                     Assert.Throws(Of NotSupportedException)(
                         Sub() workbook.RemoveCells("Data", 4, 1, 1, 3, ExcelDataOperationsBase.CellRemoveShiftDirection.ShiftCellsUp, True))
+                ElseIf TypeOf workbook Is EpplusPolyformExcelDataOperations Then
+                    workbook.AddCells("Data", 4, 1, 1, 3, ExcelDataOperationsBase.CellInsertShiftDirection.ShiftCellsDown, True)
+                    Assert.That(workbook.LookupCellValue(Of Integer)("Data", 6, 2, FormulaCalculationMode.EngineDefault), [Is].EqualTo(before))
+                    workbook.RemoveCells("Data", 4, 1, 1, 3, ExcelDataOperationsBase.CellRemoveShiftDirection.ShiftCellsUp, True)
+                    Assert.That(workbook.LookupCellValue(Of Integer)("Data", 5, 2, FormulaCalculationMode.EngineDefault), [Is].EqualTo(before))
                 End If
             Finally
                 workbook.Close()
@@ -1323,8 +1328,8 @@ Namespace ExcelOpsTests.Engines
                     Dim removal = Assert.Throws(Of StructuralReferenceCompatibilityException)(
                         Sub() workbook.RemoveCells(sheet, 3, 1, 1, 2, ExcelDataOperationsBase.CellRemoveShiftDirection.ShiftCellsUp, True))
                     Assert.That(removal.Message, Does.Contain("divides a merged range"))
-                ElseIf workbook.EngineName.StartsWith("Epplus", StringComparison.Ordinal) Then
-                    Assert.Throws(Of NotSupportedException)(insert)
+                ElseIf TypeOf workbook Is EpplusFreeExcelDataOperations OrElse TypeOf workbook Is EpplusPolyformExcelDataOperations Then
+                    Assert.Catch(Of NotSupportedException)(insert)
                 Else
                     Assert.DoesNotThrow(insert)
                 End If
@@ -1358,21 +1363,53 @@ Namespace ExcelOpsTests.Engines
             End Try
         End Sub
 
+        ' A supported whole-axis edit must rewrite both local and cross-sheet formulas.
+        <TestCase(True, "B3")>
+        <TestCase(False, "C2")>
+        Public Sub StructuralChanges_InsertAxisUpdatesLocalAndCrossSheetReferences(vertical As Boolean, movedReference As String)
+            Dim workbook = Me.CreateInstance(Nothing, ExcelDataOperationsBase.OpenMode.CreateFile,
+                New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.DefaultBehaviourOnCreateFile))
+            Try
+                Dim data = workbook.SheetNames()(0)
+                workbook.AddSheet("Check")
+                workbook.WriteCellValue(data, 1, 1, 22)
+                workbook.WriteCellFormula(data, 3, 3, "B2", False)
+                workbook.WriteCellFormula("Check", 0, 0, "'" & data & "'!B2", False)
+                If vertical Then
+                    workbook.AddRow(data, 1, 1, True)
+                Else
+                    workbook.AddColumn(data, 1, 1, True)
+                End If
+                Assert.That(workbook.LookupCellFormula(data, If(vertical, 4, 3), If(vertical, 3, 4)), [Is].EqualTo(movedReference))
+                Assert.That(workbook.LookupCellFormula("Check", 0, 0).Replace("'", ""), [Is].EqualTo(data & "!" & movedReference))
+            Finally
+                workbook.Close()
+            End Try
+        End Sub
+
         ''' <summary>
-        ''' Verifies the API contract that engines must reject a requested formula/reference update mode they cannot provide instead of silently doing the opposite.
-        ''' Current engines automatically update references for structural changes, so updateFormulasAndReferences=False must throw.
+        ''' Verifies that Open XML accepts edits without reference updates and that single-mode engines reject them.
         ''' </summary>
-        <Test> Public Sub StructuralChanges_UnsupportedFormulaReferenceUpdateModeThrows(<Values(False, True)> allowDifferences As Boolean)
+        <Test> Public Sub StructuralChanges_ExplicitFormulaReferenceUpdateMode(<Values(False, True)> allowDifferences As Boolean)
             Dim TestFile As String = TestEnvironment.FullPathOfExistingTestFile("test_data", "StructuralChangesFormulaReferences.xlsx")
             Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {
                 .AllowKnownStructuralReferenceDifferences = allowDifferences
             }
             Dim workbook = Me.CreateInstance(TestFile, ExcelDataOperationsBase.OpenMode.OpenExistingFile, options)
             Try
-                ClassicAssert.Throws(Of NotSupportedException)(Sub() workbook.AddColumn("Data", 1, 1, False))
-                ClassicAssert.Throws(Of NotSupportedException)(Sub() workbook.AddRow("Data", 1, 1, False))
-                ClassicAssert.Throws(Of NotSupportedException)(Sub() workbook.RemoveColumns("Data", 1, 1, False))
-                ClassicAssert.Throws(Of NotSupportedException)(Sub() workbook.RemoveRows("Data", 1, 1, False))
+                Dim edits As TestDelegate() = {
+                    Sub() workbook.AddColumn("Data", 1, 1, False),
+                    Sub() workbook.AddRow("Data", 1, 1, False),
+                    Sub() workbook.RemoveColumns("Data", 1, 1, False),
+                    Sub() workbook.RemoveRows("Data", 1, 1, False)
+                }
+                For Each edit In edits
+                    If TypeOf workbook Is OpenXmlExcelDataOperations Then
+                        Assert.DoesNotThrow(edit)
+                    Else
+                        Assert.Throws(Of NotSupportedException)(edit)
+                    End If
+                Next
             Finally
                 workbook.Close()
             End Try
