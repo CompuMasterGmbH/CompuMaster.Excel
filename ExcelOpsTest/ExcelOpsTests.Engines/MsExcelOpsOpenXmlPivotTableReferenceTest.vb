@@ -717,6 +717,36 @@ Namespace ExcelOpsTests.Engines
         End Sub
 
         <Test>
+        Public Sub ExcelOpensDetachedPivotChartWithNestedCategoryLabels()
+            Dim output = Path.Combine(Path.GetTempPath(), "ExcelOps-nested-chart-copy-" & Guid.NewGuid().ToString("N") & ".xlsx")
+            Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {.DisableInitialCalculation = True}
+            Dim excel As MsExcelDataOperations = Nothing
+            Try
+                Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options),
+                      target As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+                    OpenXmlExcelOpsTest.CreateNestedComparisonPivot(workbook, 5)
+                    workbook.AddSheet("Charts")
+                    workbook.AddPivotChart("Sheet1", "SalesPivot", New ExcelRange("Charts", "B2:L18"), "Sales chart",
+                        ExcelPivotChartType.Column, FormulaCalculationMode.UseCachedValueOnly)
+                    workbook.CopySheet("Charts", target)
+                    target.SaveCopyAs(output, SaveOptionsForDisabledCalculationEngines.NoReset)
+                End Using
+                excel = CreateInstance(output, OpenMode.OpenExistingFile, options)
+                Dim sheet = DirectCast(excel.Workbook.Worksheets.Item("Charts"), NativeExcel.Worksheet)
+                Dim chart = DirectCast(sheet.ChartObjects(1), NativeExcel.ChartObject).Chart
+                Assert.That(chart.PivotLayout, [Is].Null)
+                Dim series = DirectCast(chart.SeriesCollection(1), NativeExcel.Series)
+                Assert.That(DirectCast(series.XValues, Array).Cast(Of Object)().Select(Function(value) CStr(value)),
+                    [Is].EqualTo({"X B", "Y A"}))
+                Assert.That(DirectCast(series.Values, Array).Cast(Of Object)().Select(Function(value) CDbl(value)),
+                    [Is].EqualTo({8.0, 10.0}))
+            Finally
+                If excel IsNot Nothing AndAlso Not excel.IsClosed Then excel.Close()
+                File.Delete(output)
+            End Try
+        End Sub
+
+        <Test>
         Public Sub ExcelRecognizesOpenXmlPivotSlicers()
             Dim output = Path.Combine(Path.GetTempPath(), "ExcelOps-authored-slicers-" & Guid.NewGuid().ToString("N") & ".xlsx")
             Dim updated = Path.Combine(Path.GetTempPath(), "ExcelOps-updated-slicers-" & Guid.NewGuid().ToString("N") & ".xlsx")

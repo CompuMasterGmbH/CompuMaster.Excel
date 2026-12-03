@@ -876,7 +876,7 @@ workbook.AddPivotChart("Summary", "ControlPivot", new ExcelRange("Dashboard", "B
 
 To keep a PivotChart connected in the destination, include its sheet and PivotTable report in the same Excel-compatible copy or move. Include the source worksheet to keep the data local. Open XML rewrites report names and chart ranges when the destination assigns new names.
 
-If you copy the PivotTable alone, its original chart remains linked to the original report. If you move the report alone, the chart left behind becomes an ordinary chart with its cached data. A chart copied or moved on its own likewise becomes an ordinary chart in the destination. This conversion requires cached single-level chart series data. For charts with multi-level category ranges or missing caches, transfer the chart with its report. Include all related slicer and timeline views in the same operation.
+If you copy the PivotTable alone, its original chart remains linked to the original report. If you move the report alone, the chart left behind becomes an ordinary chart with its cached data. A chart copied or moved on its own likewise becomes an ordinary chart in the destination. This conversion uses the cached chart series. As in Excel, a detached chart combines nested category labels into a single label such as `East A`. For charts with missing caches, transfer the chart with its report. Include all related slicer and timeline views in the same operation.
 
 HTML and PDF apply the standard `PivotStyleLight16` using the workbook theme and apply custom differential styles for common PivotTable roles. Additional built-in PivotTable style presets and interactive field buttons in the exported document require Excel.
 

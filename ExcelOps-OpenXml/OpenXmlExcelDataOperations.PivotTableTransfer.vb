@@ -138,7 +138,10 @@ Namespace ExcelOps
                 Dim parent = reference.Parent
                 Dim cache = reference.GetFirstChild(Of ChartXml.StringCache)()
                 Dim numbers = reference.GetFirstChild(Of ChartXml.NumberingCache)()
-                If TypeOf parent Is ChartXml.SeriesText AndAlso cache IsNot Nothing Then
+                Dim multiLevel = reference.GetFirstChild(Of ChartXml.MultiLevelStringCache)()
+                If TypeOf parent Is ChartXml.CategoryAxisData AndAlso multiLevel IsNot Nothing Then
+                    parent.ReplaceChild(FlattenTransferredPivotCategories(multiLevel), reference)
+                ElseIf TypeOf parent Is ChartXml.SeriesText AndAlso cache IsNot Nothing Then
                     Dim caption = cache.Descendants(Of ChartXml.NumericValue)().FirstOrDefault()?.Text
                     parent.ReplaceChild(New ChartXml.NumericValue(If(caption, String.Empty)), reference)
                 ElseIf TypeOf parent Is ChartXml.ChartText AndAlso cache IsNot Nothing Then
@@ -151,10 +154,43 @@ Namespace ExcelOps
                 ElseIf numbers IsNot Nothing Then
                     parent.ReplaceChild(New ChartXml.NumberLiteral(numbers.ChildElements.Select(Function(item) item.CloneNode(True))), reference)
                 Else
-                    Throw UnsupportedOperation("Transferring a PivotChart separately requires cached single-level chart series data")
+                    Throw UnsupportedOperation("Transferring a PivotChart separately requires cached chart series data")
                 End If
             Next
         End Sub
+
+        Private Function FlattenTransferredPivotCategories(cache As ChartXml.MultiLevelStringCache) As ChartXml.StringLiteral
+            Dim count = If(cache.PointCount?.Val?.Value, 0UI)
+            Dim levels = cache.Elements(Of ChartXml.Level)().Reverse().Select(
+                Function(level) level.Elements(Of ChartXml.StringPoint)().OrderBy(Function(point) point.Index?.Value).ToArray()).ToArray()
+            Dim partLimit = System.Math.Min(PackageLoadLimits.MaxXmlPartBytes, PackageLoadLimits.MaxXmlPartCharacters)
+            If count > 1048576UI OrElse (count > 0UI AndAlso levels.Length = 0) OrElse
+                CLng(count) * System.Math.Max(24, levels.Length) > partLimit Then
+                Throw New IO.InvalidDataException("A PivotChart category snapshot exceeds the Open XML chart limits.")
+            End If
+            If levels.SelectMany(Function(level) level).Any(Function(point) point.Index Is Nothing OrElse point.Index.Value >= count) Then
+                Throw New IO.InvalidDataException("A PivotChart category cache contains an invalid point index.")
+            End If
+            Dim output As New ChartXml.StringLiteral(New ChartXml.PointCount With {.Val = count})
+            Dim positions(levels.Length - 1) As Integer
+            Dim captions(levels.Length - 1) As String
+            Dim estimatedLength As Long
+            For index = 0 To CInt(count) - 1
+                For level = 0 To levels.Length - 1
+                    Dim points = levels(level)
+                    If level = levels.Length - 1 Then captions(level) = Nothing
+                    While positions(level) < points.Length AndAlso points(positions(level)).Index.Value = CUInt(index)
+                        captions(level) = points(positions(level)).NumericValue?.Text
+                        positions(level) += 1
+                    End While
+                Next
+                Dim caption = String.Join(" ", captions.Where(Function(value) Not String.IsNullOrEmpty(value)))
+                estimatedLength += caption.Length + 24L
+                If estimatedLength > partLimit Then Throw New IO.InvalidDataException("A PivotChart category snapshot exceeds the Open XML chart limits.")
+                output.Append(New ChartXml.StringPoint(New ChartXml.NumericValue(caption)) With {.Index = CUInt(index)})
+            Next
+            Return output
+        End Function
 
         Private Shared Sub RemapPivotNumberFormats(root As OpenXmlElement, styles As WorksheetStyleTransfer)
             If styles Is Nothing Then Return

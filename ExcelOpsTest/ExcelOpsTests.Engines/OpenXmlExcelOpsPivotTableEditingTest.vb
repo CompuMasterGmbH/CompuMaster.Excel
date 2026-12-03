@@ -718,23 +718,30 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
-    <TestCase(False)>
-    <TestCase(True)>
-    Public Sub StandalonePivotChartTransferRetainsStaticSeries(move As Boolean)
+    <TestCase(False, False)>
+    <TestCase(True, False)>
+    <TestCase(False, True)>
+    <TestCase(True, True)>
+    Public Sub StandalonePivotChartTransferRetainsStaticSeries(move As Boolean, nested As Boolean)
         Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
         Const cached = FormulaCalculationMode.UseCachedValueOnly
         Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options),
               target As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options),
               snapshot As New MemoryStream()
             workbook.AddSheet("Charts")
-            workbook.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), PivotItemGroupRows)
-            workbook.AddPivotTable("SourcePivot", New ExcelRange("Sheet1", "A1:B6"),
-                New ExcelCell("Sheet1", "D1", ExcelCell.ValueTypes.All), New ExcelPivotTableLayout("Region", "Sales"), cached)
-            workbook.AddPivotChart("Sheet1", "SourcePivot", New ExcelRange("Charts", "B2:L18"), "Sales chart", ExcelPivotChartType.Column, cached)
+            If nested Then
+                CreateNestedComparisonPivot(workbook, 5)
+            Else
+                workbook.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), PivotItemGroupRows)
+                workbook.AddPivotTable("SalesPivot", New ExcelRange("Sheet1", "A1:B6"),
+                    New ExcelCell("Sheet1", "D1", ExcelCell.ValueTypes.All), New ExcelPivotTableLayout("Region", "Sales"), cached)
+            End If
+            workbook.AddPivotChart("Sheet1", "SalesPivot", New ExcelRange("Charts", "B2:L18"), "Sales chart", ExcelPivotChartType.Column, cached)
 
             Dim result = If(move, workbook.MoveSheet("Charts", target), workbook.CopySheet("Charts", target))
+            Assert.That(result.TargetSheetName, [Is].EqualTo("Charts"))
             Assert.That(workbook.SheetNames().Contains("Charts"), [Is].EqualTo(Not move))
-            Assert.That(workbook.GetPivotTables("Sheet1").Single().Name, [Is].EqualTo("SourcePivot"))
+            Assert.That(workbook.GetPivotTables("Sheet1").Single().Name, [Is].EqualTo("SalesPivot"))
             target.SaveCopyTo(snapshot, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
             AssertWorkbookSchema(snapshot)
             snapshot.Position = 0
@@ -745,7 +752,10 @@ Partial Public Class OpenXmlExcelOpsTest
                 Assert.That(chart.Descendants(Of DocumentFormat.OpenXml.Drawing.Charts.Formula)(), [Is].Empty)
                 Assert.That(chart.Descendants(Of DocumentFormat.OpenXml.Drawing.Charts.NumberLiteral)().Single().
                     Descendants(Of DocumentFormat.OpenXml.Drawing.Charts.NumericValue)().Select(Function(item) item.Text),
-                    [Is].EqualTo({"1", "2", "4", "8"}))
+                    [Is].EqualTo(If(nested, {"8", "10"}, {"1", "2", "4", "8"})))
+                Assert.That(chart.Descendants(Of DocumentFormat.OpenXml.Drawing.Charts.StringLiteral)().Single().
+                    Descendants(Of DocumentFormat.OpenXml.Drawing.Charts.NumericValue)().Select(Function(item) item.Text),
+                    [Is].EqualTo(If(nested, {"X B", "Y A"}, {"East", "North", "South", "West"})))
             End Using
         End Using
     End Sub
