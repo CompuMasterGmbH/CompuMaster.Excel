@@ -256,15 +256,7 @@ Namespace ExcelOps
         ''' <param name="stepValue">Amount to add to each successive value.</param>
         ''' <remarks>Retains destination cell styles.</remarks>
         Public Sub FillRangeSeries(range As ExcelRange, startValue As Double, stepValue As Double)
-            ValidateFormattingRange(range)
-            Dim height = range.AddressEnd.RowIndex - range.AddressStart.RowIndex
-            Dim width = range.AddressEnd.ColumnIndex - range.AddressStart.ColumnIndex
-            If width > 0 AndAlso height > 0 Then Throw New ArgumentException("Expected a single row or column.", NameOf(range))
-            Dim values(height, width) As Object
-            For index = 0 To System.Math.Max(width, height)
-                values(If(height > 0, index, 0), If(width > 0, index, 0)) = startValue + stepValue * index
-            Next
-            WriteRangeValues(range.AddressStart, values)
+            FillRangeFromSeries(range, Function(index) startValue + stepValue * index)
         End Sub
 
         ''' <summary>Splits a column of delimited text into worksheet fields.</summary>
