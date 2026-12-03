@@ -193,7 +193,7 @@ $($exportedTypes -join "`n")
     if ($IsMacOS) {
         $smokePackage = Join-Path $smokeDirectory $folder
         $smokeRegistrationTool = Join-Path $smokePackage 'Contents/MacOS/RegisterWorkbookFileTypes'
-        xcrun lipo -verify_arch $macArchitecture $smokeRegistrationTool
+        xcrun lipo $smokeRegistrationTool -verify_arch $macArchitecture
         & $smokeRegistrationTool --check $smokePackage @workbookTypeIdentifiers
     }
 
