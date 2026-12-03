@@ -153,9 +153,9 @@ Namespace ExcelOps
             End Using
         End Sub
 
-        Private Sub SelectVisibleWorksheet(sheets As List(Of Sheet), selected As Sheet)
+        Private Sub SelectVisibleWorksheet(sheets As List(Of Sheet), selected As Sheet, Optional viewIndex As Integer = 0)
             If Not IsVisible(selected) Then Throw New InvalidOperationException("A hidden worksheet cannot be selected.")
-            Dim view = GetOrCreateFirstWorkbookView()
+            Dim view = RequireWorkbookWindow(viewIndex, createDefault:=True)
             Dim index = CUInt(sheets.IndexOf(selected))
             If view.ActiveTab?.InnerText = "-1" OrElse If(view.ActiveTab?.Value, 0UI) <> index Then
                 view.ActiveTab = index
@@ -166,7 +166,7 @@ Namespace ExcelOps
                 _workbookChanged = True
             End If
             For Each sheet In sheets
-                SetTabSelected(sheet, 0UI, sheet Is selected)
+                SetTabSelected(sheet, CUInt(viewIndex), sheet Is selected)
             Next
         End Sub
 

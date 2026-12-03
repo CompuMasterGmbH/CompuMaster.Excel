@@ -24,10 +24,13 @@ Namespace ExcelOps
         ''' <remarks>A rule that covers a different set of cells is retained. The API writes worksheet metadata for Excel to apply.</remarks>
         Public Sub SetDataValidation(range As ExcelRange, rule As ExcelDataValidationRule)
             ValidateFormattingRange(range)
-            Dim address = WorksheetRuleAddress(range)
+            SetClassicDataValidation(range.SheetName, WorksheetRuleAddress(range), rule)
+        End Sub
+
+        Private Sub SetClassicDataValidation(sheetName As String, address As String, rule As ExcelDataValidationRule)
             Dim replacement = If(rule Is Nothing, Nothing, CreateDataValidation(address, rule))
             Using LockWorkbookOperation()
-                Dim part = GetWorksheetPart(range.SheetName)
+                Dim part = GetWorksheetPart(sheetName)
                 Dim rules = part.Worksheet.GetFirstChild(Of DataValidations)()
                 Dim existing = rules?.Elements(Of DataValidation)().FirstOrDefault(
                     Function(item) String.Equals(item.SequenceOfReferences?.InnerText, address, StringComparison.OrdinalIgnoreCase))

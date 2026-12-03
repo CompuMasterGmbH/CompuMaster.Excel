@@ -63,8 +63,15 @@ Namespace ExcelOps
         ''' <param name="sheetName">Name of the worksheet.</param>
         ''' <returns>The zoom percentage, with 100 as the default.</returns>
         Public Function GetWorksheetZoom(sheetName As String) As Integer
+            Return GetWorksheetZoom(sheetName, 0)
+        End Function
+
+        ''' <inheritdoc cref="GetWorksheetZoom(String)"/>
+        ''' <param name="workbookViewIndex">Zero-based index of the saved workbook window.</param>
+        Public Function GetWorksheetZoom(sheetName As String, workbookViewIndex As Integer) As Integer
             Using LockWorkbookOperation()
-                Return CInt(If(GetWorksheetView(GetWorksheetPart(sheetName), 0UI, False)?.ZoomScale?.Value, 100UI))
+                RequireWorkbookWindow(workbookViewIndex, createDefault:=False)
+                Return CInt(If(GetWorksheetView(GetWorksheetPart(sheetName), CUInt(workbookViewIndex), False)?.ZoomScale?.Value, 100UI))
             End Using
         End Function
 
@@ -72,11 +79,17 @@ Namespace ExcelOps
         ''' <param name="sheetName">Name of the worksheet.</param>
         ''' <param name="percentage">Zoom from 10 through 400 percent.</param>
         Public Sub SetWorksheetZoom(sheetName As String, percentage As Integer)
+            SetWorksheetZoom(sheetName, percentage, 0)
+        End Sub
+
+        ''' <inheritdoc cref="SetWorksheetZoom(String, Integer)"/>
+        ''' <param name="workbookViewIndex">Zero-based index of the saved workbook window.</param>
+        Public Sub SetWorksheetZoom(sheetName As String, percentage As Integer, workbookViewIndex As Integer)
             If percentage < 10 OrElse percentage > 400 Then Throw New ArgumentOutOfRangeException(NameOf(percentage))
             Using LockWorkbookOperation()
                 Dim part = GetWorksheetPart(sheetName)
-                GetOrCreateFirstWorkbookView()
-                GetWorksheetView(part, 0UI, True).ZoomScale = CUInt(percentage)
+                RequireWorkbookWindow(workbookViewIndex, createDefault:=True)
+                GetWorksheetView(part, CUInt(workbookViewIndex), True).ZoomScale = CUInt(percentage)
                 _changedSheets.Add(part)
             End Using
         End Sub
