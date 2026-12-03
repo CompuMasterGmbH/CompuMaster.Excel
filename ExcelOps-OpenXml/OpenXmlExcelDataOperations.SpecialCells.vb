@@ -34,8 +34,10 @@ Namespace ExcelOps
                     Case ExcelSpecialCellKind.Visible
                         areas = SelectionHiddenDimensions(sheet, range)
                     Case ExcelSpecialCellKind.Notes
-                        Dim notes = sheet.WorksheetCommentsPart?.Comments?.GetFirstChild(Of CommentList)()?.Elements(Of Comment)()
-                        areas = If(notes, Enumerable.Empty(Of Comment)()).Select(Function(note) New ExcelRange(range.SheetName, note.Reference.Value))
+                        Dim comments = sheet.WorksheetCommentsPart?.Comments
+                        Dim notes = comments?.GetFirstChild(Of CommentList)()?.Elements(Of Comment)()
+                        areas = If(notes, Enumerable.Empty(Of Comment)()).Where(Function(note) Not IsThreadedPlaceholder(comments, note)).
+                            Select(Function(note) New ExcelRange(range.SheetName, note.Reference.Value))
                     Case ExcelSpecialCellKind.DataValidation, ExcelSpecialCellKind.SameDataValidation,
                          ExcelSpecialCellKind.ConditionalFormatting, ExcelSpecialCellKind.SameConditionalFormatting
                         areas = SelectionWorksheetRules(sheet.Worksheet, range, kind)

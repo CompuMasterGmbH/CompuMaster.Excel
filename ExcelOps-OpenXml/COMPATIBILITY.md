@@ -734,6 +734,12 @@ Use `SetConditionalFormattingRuleForAreas` for one rule across separate ranges. 
 
 `FillRangeDown` and `FillRangeRight` copy the first row or column, including ordinary formulas and their explicit cell styles. Relative references follow each destination. `FillRangeSeries` writes an arithmetic sequence into a single row or column. `RemoveRangeDuplicates` compares the displayed values for the selected key columns and compacts a rectangular range of values. `SplitRangeText` understands quoted fields and stores the result as text, including leading zeroes. These operations validate the affected ranges before editing. [Excel duplicate values](https://support.microsoft.com/en-us/excel/get-started/filter-for-unique-values-or-remove-duplicate-values)
 
+### Edit threaded comments
+
+Register or reuse workbook people with `SetThreadedCommentPerson` and `GetThreadedCommentPeople`. A local author uses a workbook GUID and a display name. Use `AddCellThreadedComment` to start a conversation, or pass its identifier as `parentId` to reply. Store mentions using a workbook person identifier and a span of comment text. `SetCellThreadedCommentResolved` resolves or reopens the thread. Older Excel versions can read a compatible note placeholder. The note API excludes these placeholders.
+
+Open XML stores supplied identities and mention spans in the file. Provider lookup, participant authentication, live collaboration, and mention notifications require Excel or a connected service. [Excel threaded-comment format](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/e0fb917a-1107-409a-852f-13b47aea70dc) · [Excel comment authoring](https://learn.microsoft.com/en-us/office/dev/add-ins/excel/excel-add-ins-comments)
+
 ### Edit pictures, charts, hyperlinks, and notes
 
 ```csharp
