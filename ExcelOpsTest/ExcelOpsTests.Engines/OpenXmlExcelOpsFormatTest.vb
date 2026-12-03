@@ -170,10 +170,168 @@ Public Class OpenXmlExcelOpsFormatTest
         End Using
     End Sub
 
-    Private Shared Function OpenMacroWorkbook() As OpenXmlExcelDataOperations
+    <TestCase(".cmxlsx", SpreadsheetDocumentType.Workbook, False)>
+    <TestCase(".cmxlsm", SpreadsheetDocumentType.MacroEnabledWorkbook, True)>
+    <TestCase(".cmxltx", SpreadsheetDocumentType.Template, False)>
+    <TestCase(".cmxltm", SpreadsheetDocumentType.MacroEnabledTemplate, True)>
+    <TestCase(".cmxlam", SpreadsheetDocumentType.AddIn, True)>
+    Public Sub CompuMasterAliasesUseTheCorrespondingPackageType(extension As String, expectedType As SpreadsheetDocumentType, expectVba As Boolean)
+        Dim destination = Path.Combine(_directory, "copy" & extension)
+        Using workbook = OpenMacroWorkbook(OpenXmlWorkbookFileFormats.CompuMaster)
+            Dim sheet = workbook.SheetNames().First()
+            workbook.WriteCellValue(sheet, 0, 0, "Unsaved edit")
+            workbook.SaveCopyAs(destination, SaveOptionsForDisabledCalculationEngines.NoReset)
+            Assert.That(workbook.HasVbaProject, [Is].True)
+        End Using
+
+        Using package = SpreadsheetDocument.Open(destination, False)
+            Assert.That(package.DocumentType, [Is].EqualTo(expectedType))
+            Assert.That(package.WorkbookPart.VbaProjectPart IsNot Nothing, [Is].EqualTo(expectVba))
+        End Using
+
+        Using reopened As New OpenXmlExcelDataOperations(destination, OpenMode.OpenExistingFile,
+                New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly))
+            Assert.That(reopened.LookupCellValue(Of String)(reopened.SheetNames().First(), 0, 0, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo("Unsaved edit"))
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub CreatesAndUpdatesNamedAliasFilesWithTheConfiguredPolicy()
+        Dim source = Path.Combine(_directory, "new.CMXLTm")
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite) With {
+            .OpenXmlWorkbookFileFormats = OpenXmlWorkbookFileFormats.OfficeAndCompuMaster
+        }
+        Using workbook As New OpenXmlExcelDataOperations(source, OpenMode.CreateFile, options)
+            workbook.WriteCellValue("Sheet1", 0, 0, "Created")
+            workbook.Save(SaveOptionsForDisabledCalculationEngines.NoReset)
+        End Using
+        Using package = SpreadsheetDocument.Open(source, False)
+            Assert.That(package.DocumentType, [Is].EqualTo(SpreadsheetDocumentType.MacroEnabledTemplate))
+        End Using
+
+        options.OpenXmlWorkbookFileFormats = OpenXmlWorkbookFileFormats.Office
+        Using reopened As New OpenXmlExcelDataOperations(source, OpenMode.OpenExistingFile, options)
+            Assert.That(reopened.LookupCellValue(Of String)("Sheet1", 0, 0, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo("Created"))
+            Assert.Throws(Of NotSupportedException)(Sub() reopened.Save(SaveOptionsForDisabledCalculationEngines.NoReset))
+        End Using
+        Dim unknown = Path.Combine(_directory, "unsupported.unregistered")
+        Assert.Throws(Of NotSupportedException)(
+            Sub()
+                Using workbook As New OpenXmlExcelDataOperations(unknown, OpenMode.CreateFile, options)
+                End Using
+            End Sub)
+        Assert.That(File.Exists(unknown), [Is].False)
+    End Sub
+
+    <Test>
+    Public Sub CustomPolicySurvivesOptionsCloningAndRecalculatedSaveCopy()
+        Dim mappings As New Dictionary(Of String, OpenXmlWorkbookFileKind) From {
+            {".CompanyBook", OpenXmlWorkbookFileKind.Workbook},
+            {".macro-template", OpenXmlWorkbookFileKind.MacroEnabledTemplate}
+        }
+        Dim policy As New OpenXmlWorkbookFileFormats(mappings, ".COMPANYBOOK")
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite) With {
+            .DisableCalculationEngine = False,
+            .DisableInitialCalculation = True,
+            .OpenXmlWorkbookFileFormats = policy
+        }
+        Dim namedPath = Path.Combine(_directory, "source.companybook")
+        Dim copyPath = Path.Combine(_directory, "copy.macro-template")
+        Using source As New OpenXmlExcelDataOperations(namedPath, OpenMode.CreateFile, options)
+            options.OpenXmlWorkbookFileFormats = OpenXmlWorkbookFileFormats.Office
+            source.WriteCellFormula("Sheet1", 0, 0, "1+2", immediatelyCalculateCellValue:=False)
+            source.SaveCopyAs(copyPath, True, SaveOptionsForDisabledCalculationEngines.NoReset)
+            Assert.That(source.HasMissingCachedFormulaResult("Sheet1", 0, 0), [Is].True)
+        End Using
+        Using package = SpreadsheetDocument.Open(copyPath, False)
+            Assert.That(package.DocumentType, [Is].EqualTo(SpreadsheetDocumentType.MacroEnabledTemplate))
+        End Using
+        Using reopened As New OpenXmlExcelDataOperations(copyPath, OpenMode.OpenExistingFile, options)
+            Assert.That(reopened.LookupCellValue(Of Integer)("Sheet1", 0, 0, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(3))
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub PolicyDefaultDeterminesThePackageTypeOfAnUnnamedNewWorkbook()
+        Dim policy As New OpenXmlWorkbookFileFormats(New Dictionary(Of String, OpenXmlWorkbookFileKind) From {
+            {".company-template", OpenXmlWorkbookFileKind.Template}
+        }, ".company-template")
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite) With {
+            .OpenXmlWorkbookFileFormats = policy
+        }
+        Using workbook As New OpenXmlExcelDataOperations(file:=Nothing, OpenMode.CreateFile, options),
+                output As New MemoryStream()
+            workbook.SaveCopyTo(output, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            output.Position = 0
+            Using package = SpreadsheetDocument.Open(output, False)
+                Assert.That(package.DocumentType, [Is].EqualTo(SpreadsheetDocumentType.Template))
+            End Using
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub PoliciesAreImmutableAndNormalizeCase()
+        Dim mappings As New Dictionary(Of String, OpenXmlWorkbookFileKind) From {
+            {".CompanyBook", OpenXmlWorkbookFileKind.Workbook}
+        }
+        Dim policy As New OpenXmlWorkbookFileFormats(mappings, ".COMPANYBOOK")
+        mappings.Clear()
+
+        Dim kind As OpenXmlWorkbookFileKind
+        Assert.That(policy.DefaultExtension, [Is].EqualTo(".companybook"))
+        Assert.That(policy.Extensions.Keys, [Is].EquivalentTo({".companybook"}))
+        Assert.That(policy.TryGetKind(".COMPANYBOOK", kind), [Is].True)
+        Assert.That(kind, [Is].EqualTo(OpenXmlWorkbookFileKind.Workbook))
+        Assert.That(policy.TryGetKind("companybook", kind), [Is].False)
+        Assert.That(policy.TryGetKind(Nothing, kind), [Is].False)
+        Assert.Throws(Of NotSupportedException)(Sub() DirectCast(policy.Extensions, IDictionary(Of String, OpenXmlWorkbookFileKind)).Clear())
+
+        Assert.That(OpenXmlWorkbookFileFormats.Office.DefaultExtension, [Is].EqualTo(".xlsx"))
+        Assert.That(OpenXmlWorkbookFileFormats.CompuMaster.DefaultExtension, [Is].EqualTo(".cmxlsx"))
+        Assert.That(OpenXmlWorkbookFileFormats.OfficeAndCompuMaster.DefaultExtension, [Is].EqualTo(".cmxlsx"))
+        Assert.That(OpenXmlWorkbookFileFormats.OfficeAndCompuMaster.Extensions.Count, [Is].EqualTo(10))
+    End Sub
+
+    <TestCase("companybook")>
+    <TestCase("..companybook")>
+    <TestCase(".company/book")>
+    <TestCase(".xls")>
+    <TestCase(".xlsb")>
+    <TestCase(".xlsm")>
+    <TestCase(".cmxltm")>
+    Public Sub RejectsInvalidOrRemappedReservedSuffixes(extension As String)
+        AssertInvalidPolicy(New Dictionary(Of String, OpenXmlWorkbookFileKind) From {
+            {extension, OpenXmlWorkbookFileKind.Workbook}
+        }, extension)
+    End Sub
+
+    <Test>
+    Public Sub RejectsInvalidKindDuplicateSuffixAndUnregisteredDefault()
+        AssertInvalidPolicy(New Dictionary(Of String, OpenXmlWorkbookFileKind) From {
+            {".book", CType(Integer.MaxValue, OpenXmlWorkbookFileKind)}
+        }, ".book")
+        AssertInvalidPolicy(New Dictionary(Of String, OpenXmlWorkbookFileKind)(StringComparer.Ordinal) From {
+            {".Book", OpenXmlWorkbookFileKind.Workbook},
+            {".book", OpenXmlWorkbookFileKind.Workbook}
+        }, ".book")
+        AssertInvalidPolicy(New Dictionary(Of String, OpenXmlWorkbookFileKind) From {
+            {".book", OpenXmlWorkbookFileKind.Workbook}
+        }, ".other")
+    End Sub
+
+    Private Shared Sub AssertInvalidPolicy(mappings As IReadOnlyDictionary(Of String, OpenXmlWorkbookFileKind), defaultExtension As String)
+        Assert.Throws(Of ArgumentException)(
+            Sub()
+                Dim policy As New OpenXmlWorkbookFileFormats(mappings, defaultExtension)
+            End Sub)
+    End Sub
+
+    Private Shared Function OpenMacroWorkbook(Optional formats As OpenXmlWorkbookFileFormats = Nothing) As OpenXmlExcelDataOperations
         Dim source = Path.Combine(TestContext.CurrentContext.TestDirectory, "test_data", "VbaProject.xlsm")
         Return New OpenXmlExcelDataOperations(source, OpenMode.OpenExistingFile,
-            New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly))
+            New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {
+                .OpenXmlWorkbookFileFormats = If(formats, OpenXmlWorkbookFileFormats.Office)
+            })
     End Function
 
 End Class

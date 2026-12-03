@@ -28,12 +28,9 @@ Namespace ExcelOps
             Dim first = range.AddressStart
             Dim last = range.AddressEnd
             ValidateCellFormatting(formatting)
-            Dim changesFont = formatting.FontName IsNot Nothing OrElse formatting.FontSize.HasValue OrElse
-                formatting.Bold.HasValue OrElse formatting.Italic.HasValue OrElse formatting.FontColor.HasValue OrElse
-                formatting.FontStyleColor IsNot Nothing OrElse formatting.Underline.HasValue OrElse formatting.Strikethrough.HasValue
-            Dim changesAlignment = formatting.HorizontalAlignment.HasValue OrElse formatting.VerticalAlignment.HasValue OrElse formatting.WrapText.HasValue OrElse
-                formatting.TextRotation.HasValue OrElse formatting.Indent.HasValue OrElse formatting.ShrinkToFit.HasValue
-            Dim changesBorders = FormattingBorders(formatting).Any(Function(item) item IsNot Nothing) OrElse formatting.DiagonalUp.HasValue OrElse formatting.DiagonalDown.HasValue
+            Dim changesFont = ChangesCellFont(formatting)
+            Dim changesAlignment = ChangesCellAlignment(formatting)
+            Dim changesBorders = ChangesCellBorders(formatting)
 
             Using LockWorkbookOperation()
                 Dim part = GetWorksheetPart(first.SheetName)
@@ -135,6 +132,22 @@ Namespace ExcelOps
                 Throw New ArgumentException("Expected a rectangular range on one worksheet.", NameOf(range))
             End If
         End Sub
+
+        Private Shared Function ChangesCellFont(formatting As ExcelCellFormatting) As Boolean
+            Return formatting.FontName IsNot Nothing OrElse formatting.FontSize.HasValue OrElse
+                formatting.Bold.HasValue OrElse formatting.Italic.HasValue OrElse formatting.FontColor.HasValue OrElse
+                formatting.FontStyleColor IsNot Nothing OrElse formatting.Underline.HasValue OrElse formatting.Strikethrough.HasValue
+        End Function
+
+        Private Shared Function ChangesCellAlignment(formatting As ExcelCellFormatting) As Boolean
+            Return formatting.HorizontalAlignment.HasValue OrElse formatting.VerticalAlignment.HasValue OrElse formatting.WrapText.HasValue OrElse
+                formatting.TextRotation.HasValue OrElse formatting.Indent.HasValue OrElse formatting.ShrinkToFit.HasValue
+        End Function
+
+        Private Shared Function ChangesCellBorders(formatting As ExcelCellFormatting) As Boolean
+            Return FormattingBorders(formatting).Any(Function(item) item IsNot Nothing) OrElse
+                formatting.DiagonalUp.HasValue OrElse formatting.DiagonalDown.HasValue
+        End Function
 
         Private Shared Function FormattingBorders(formatting As ExcelCellFormatting) As ExcelCellBorder()
             Return {formatting.OutsideBorder, formatting.InsideBorder, formatting.LeftBorder, formatting.RightBorder,

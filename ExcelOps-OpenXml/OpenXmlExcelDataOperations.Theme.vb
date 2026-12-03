@@ -13,7 +13,6 @@ Namespace ExcelOps
         Private Shared ReadOnly ThemeSlotNames As String() =
             {"lt1", "dk1", "lt2", "dk2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"}
 
-        Private _editedTheme As Drawing.Theme
 
         Private ReadOnly Property CurrentTheme As Drawing.Theme
             Get

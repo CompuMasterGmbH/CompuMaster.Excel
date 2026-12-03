@@ -19,12 +19,8 @@ Namespace ExcelOps
         Private _source As MemoryStream
         Private _document As SpreadsheetDocument
         Private _currentDocumentType As SpreadsheetDocumentType
-        Private ReadOnly _changedSheets As New HashSet(Of WorksheetPart)
-        Private ReadOnly _changedChartSheets As New HashSet(Of ChartsheetPart)
-        Private _discardSavedChartCaches As Boolean
-        Private _workbookChanged As Boolean
-        Private _editedStyles As Stylesheet
-        Private _calculationChainInvalid As Boolean
+        Private ReadOnly _changedSheets As New ChangedPartSet(Of WorksheetPart)(AddressOf MarkUnsaved)
+        Private ReadOnly _changedChartSheets As New ChangedPartSet(Of ChartsheetPart)(AddressOf MarkUnsaved)
         Private _recalculateOnOpen As Boolean
         Private _initialAutomaticCalculation As Boolean?
         Private _automaticCalculation As Boolean?
@@ -235,6 +231,9 @@ Namespace ExcelOps
                     _document = document
                     _currentDocumentType = document.DocumentType
                     _automaticCalculation = _initialAutomaticCalculation
+                    _hasUnsavedChanges = _initialAutomaticCalculation.HasValue AndAlso
+                        _initialAutomaticCalculation.Value <> (If(document.WorkbookPart.Workbook.CalculationProperties?.CalculationMode?.Value,
+                            CalculateModeValues.Auto) <> CalculateModeValues.Manual)
                     RecalculationRequired = False
                 End SyncLock
             Catch ex As Exception
@@ -251,7 +250,7 @@ Namespace ExcelOps
         Protected Overrides Sub CreateWorkbook()
             Dim snapshot As New MemoryStream()
             Try
-                Using document = SpreadsheetDocument.Create(snapshot, If(String.IsNullOrEmpty(FilePath), SpreadsheetDocumentType.Workbook, GetDocumentType(FilePath)))
+                Using document = SpreadsheetDocument.Create(snapshot, GetDocumentType(FilePath))
                     Dim workbookPart = document.AddWorkbookPart()
                     Dim worksheetPart = workbookPart.AddNewPart(Of WorksheetPart)()
                     worksheetPart.Worksheet = New Worksheet(New SheetData())
@@ -375,6 +374,7 @@ Namespace ExcelOps
                 _automaticCalculation = Nothing
                 _openedFromFile = False
                 _vbaProjectRemoved = False
+                _hasUnsavedChanges = False
             End Try
         End Sub
 
@@ -400,7 +400,10 @@ Namespace ExcelOps
                 Using LockWorkbookOperation()
                     ' The base constructor calls this setter before a package is open.
                     If IsClosed Then Return
-                    If AutoCalculationEnabledWorkbookSetting <> value Then _completeDependencyRevision = Nothing
+                    If AutoCalculationEnabledWorkbookSetting <> value Then
+                        _completeDependencyRevision = Nothing
+                        MarkUnsaved()
+                    End If
                     Dim originalMode = If(WorkbookPart.Workbook.CalculationProperties?.CalculationMode?.Value, CalculateModeValues.Auto)
                     _automaticCalculation = If(value = (originalMode <> CalculateModeValues.Manual), CType(Nothing, Boolean?), value)
                 End Using
@@ -412,6 +415,7 @@ Namespace ExcelOps
         Public Sub RequestRecalculationOnOpen()
             Using LockWorkbookOperation()
                 If IsClosed Then Throw New InvalidOperationException("No workbook is open.")
+                If Not _recalculateOnOpen Then MarkUnsaved()
                 _recalculateOnOpen = True
             End Using
         End Sub
@@ -527,14 +531,20 @@ Namespace ExcelOps
             Return destination
         End Function
 
-        Private Shared Function GetDocumentType(fileName As String) As SpreadsheetDocumentType
-            Select Case Path.GetExtension(fileName).ToLowerInvariant()
-                Case ".xlsx" : Return SpreadsheetDocumentType.Workbook
-                Case ".xlsm" : Return SpreadsheetDocumentType.MacroEnabledWorkbook
-                Case ".xltx" : Return SpreadsheetDocumentType.Template
-                Case ".xltm" : Return SpreadsheetDocumentType.MacroEnabledTemplate
-                Case ".xlam" : Return SpreadsheetDocumentType.AddIn
-                Case Else : Throw New NotSupportedException("The Open XML SDK engine saves XLSX, XLSM, XLTX, XLTM and XLAM packages. Save converted XML workbooks as XLSX.")
+        Private Function GetDocumentType(fileName As String) As SpreadsheetDocumentType
+            Dim formats = If(LoadOptions.OpenXmlWorkbookFileFormats, OpenXmlWorkbookFileFormats.Office)
+            Dim extension = If(String.IsNullOrEmpty(fileName), formats.DefaultExtension, Path.GetExtension(fileName))
+            Dim kind As OpenXmlWorkbookFileKind
+            If Not formats.TryGetKind(extension, kind) Then
+                Throw New NotSupportedException("The output filename must use an extension enabled by the Open XML workbook file format policy.")
+            End If
+            Select Case kind
+                Case OpenXmlWorkbookFileKind.Workbook : Return SpreadsheetDocumentType.Workbook
+                Case OpenXmlWorkbookFileKind.MacroEnabledWorkbook : Return SpreadsheetDocumentType.MacroEnabledWorkbook
+                Case OpenXmlWorkbookFileKind.Template : Return SpreadsheetDocumentType.Template
+                Case OpenXmlWorkbookFileKind.MacroEnabledTemplate : Return SpreadsheetDocumentType.MacroEnabledTemplate
+                Case OpenXmlWorkbookFileKind.AddIn : Return SpreadsheetDocumentType.AddIn
+                Case Else : Throw New NotSupportedException("The selected Open XML workbook package type is unsupported.")
             End Select
         End Function
 
@@ -553,6 +563,7 @@ Namespace ExcelOps
                         .FormulaEvaluationCulture = LoadOptions.FormulaEvaluationCulture, .FormulaLocalClock = LoadOptions.FormulaLocalClock,
                         .CalculateOnCellEdit = LoadOptions.CalculateOnCellEdit,
                         .OpenXmlPackageLoadLimits = LoadOptions.OpenXmlPackageLoadLimits,
+                        .OpenXmlWorkbookFileFormats = LoadOptions.OpenXmlWorkbookFileFormats,
                         .AllowedNativeRtdProgIds = LoadOptions.AllowedNativeRtdProgIds?.ToArray(),
                         .AllowKnownStructuralReferenceDifferences = LoadOptions.AllowKnownStructuralReferenceDifferences
                     }
@@ -731,7 +742,10 @@ Namespace ExcelOps
         ''' <remarks>The project is removed from the package on the next save.</remarks>
         Public Overrides Sub RemoveVbaProject()
             Using LockWorkbookOperation()
-                If HasVbaProject Then _vbaProjectRemoved = True
+                If HasVbaProject Then
+                    _vbaProjectRemoved = True
+                    MarkUnsaved()
+                End If
             End Using
         End Sub
 

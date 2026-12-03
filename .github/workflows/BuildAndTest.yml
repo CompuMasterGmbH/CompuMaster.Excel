@@ -28,6 +28,47 @@ env:
 
 jobs:
 
+    worksheet-preview:
+        name: Worksheet preview and application package (${{ matrix.runtime }})
+        runs-on: ${{ matrix.os }}
+        permissions:
+          contents: read
+        strategy:
+          fail-fast: false
+          matrix:
+            include:
+              - os: windows-latest
+                runtime: win-x64
+              - os: ubuntu-24.04
+                runtime: linux-x64
+              - os: macos-15
+                runtime: osx-arm64
+              - os: macos-15-intel
+                runtime: osx-x64
+        env:
+          COMPUMASTER_EXCEL_HTML_VISUAL_TESTS: "off"
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            - name: Setup .NET 10
+              uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+              with:
+                dotnet-version: 10.0.x
+
+            - name: Test the Avalonia worksheet preview
+              run: dotnet test ExcelOpsTest-Avalonia/TestExcelOps-Avalonia.csproj
+
+            - name: Build and verify the self-contained application package
+              shell: pwsh
+              env:
+                PREVIEW_RUNTIME: ${{ matrix.runtime }}
+              run: ./tools/publish-spreadsheet-preview.ps1 -Runtime $env:PREVIEW_RUNTIME -Tag 0.0.0-ci -OutputDirectory $env:RUNNER_TEMP
+
+            - name: Test the .NET Framework 4.8 Windows Forms sample
+              if: runner.os == 'Windows'
+              run: dotnet run --project TestAndDemoSpreadsheetPreview/WinForms/SpreadsheetPreview.WinForms.Demo.csproj -- --smoke
+
     test:
         #needs: build
         runs-on: ${{ matrix.os }}
