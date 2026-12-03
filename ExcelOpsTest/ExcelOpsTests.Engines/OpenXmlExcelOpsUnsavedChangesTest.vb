@@ -33,8 +33,13 @@ Public Class OpenXmlExcelOpsUnsavedChangesTest
 
                 book.WriteCellValue("Sheet1", 1, 0, "Second edit to the same part")
                 Assert.That(operations.HasUnsavedChanges, [Is].True)
-                Assert.That(Sub() operations.SaveCopyAs(current, recalculateWorkbook:=False,
-                    ExcelDataOperationsBase.SaveOptionsForDisabledCalculationEngines.NoReset), Throws.TypeOf(Of ArgumentException)())
+                operations.SaveCopyAs(current, recalculateWorkbook:=False,
+                    ExcelDataOperationsBase.SaveOptionsForDisabledCalculationEngines.NoReset)
+                Assert.That(operations.HasUnsavedChanges, [Is].True)
+                Using saved As New OpenXmlExcelDataOperations(current, ExcelDataOperationsBase.OpenMode.OpenExistingFile,
+                            New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly))
+                    Assert.That(saved.LookupCellValue(Of String)("Sheet1", 1, 0, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo("Second edit to the same part"))
+                End Using
                 operations.AutoCalculationEnabledWorkbookSetting = False
                 operations.AutoCalculationResetToEnabledForAllSavedWorkbooks = True
                 operations.Save(recalculateWorkbook:=False, ExcelDataOperationsBase.SaveOptionsForDisabledCalculationEngines.NoReset)
