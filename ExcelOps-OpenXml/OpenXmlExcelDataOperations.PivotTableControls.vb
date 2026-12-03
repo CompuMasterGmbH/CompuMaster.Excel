@@ -125,7 +125,8 @@ Namespace ExcelOps
         End Sub
 
         Private Shared Sub SavePivotControlSelections(book As WorkbookPart, controls As PivotControl(), reports As PivotReport(),
-                                                      axes As Dictionary(Of Integer, PivotAxis))
+                                                      axes As Dictionary(Of Integer, PivotAxis),
+                                                      timelineDates As IReadOnlyDictionary(Of String, (First As DateTime, Last As DateTime)))
             For Each control In controls
                 Dim report = reports.FirstOrDefault(Function(item)
                     Dim sheet = book.Workbook.Sheets.Elements(Of Sheet)().FirstOrDefault(Function(reference) String.Equals(reference.Name.Value,
@@ -137,15 +138,23 @@ Namespace ExcelOps
                 If control.IsTimeline Then
                     Dim selection = report.Layout.DateFilters.FirstOrDefault(Function(filter) String.Equals(filter.Field, control.SourceField,
                         StringComparison.OrdinalIgnoreCase))
-                    If selection Is Nothing Then Continue For
-                    Dim node = control.Data.Element(PivotTimelineNamespace + "selection")
-                    If node Is Nothing Then
-                        node = New XElement(PivotTimelineNamespace + "selection")
-                        control.Data.AddFirst(node)
+                    Dim bounds As (First As DateTime, Last As DateTime)
+                    If timelineDates.TryGetValue(control.SourceField, bounds) Then
+                        Dim dateRange = control.Data.Element(PivotTimelineNamespace + "bounds")
+                        If dateRange Is Nothing Then Throw New IO.InvalidDataException("A PivotTable timeline cache lacks its date bounds.")
+                        dateRange.SetAttributeValue("startDate", FormatPivotTimelineDate(bounds.First.Date))
+                        dateRange.SetAttributeValue("endDate", FormatPivotTimelineDate(TimelineEndDate(bounds.Last)))
                     End If
-                    control.Data.SetAttributeValue("filterType", "dateBetween")
-                    node.SetAttributeValue("startDate", PivotValueText(selection.StartDate))
-                    node.SetAttributeValue("endDate", PivotValueText(selection.EndDate))
+                    If selection IsNot Nothing Then
+                        Dim node = control.Data.Element(PivotTimelineNamespace + "selection")
+                        If node Is Nothing Then
+                            node = New XElement(PivotTimelineNamespace + "selection")
+                            control.Data.AddFirst(node)
+                        End If
+                        control.Data.SetAttributeValue("filterType", "dateBetween")
+                        node.SetAttributeValue("startDate", PivotValueText(selection.StartDate))
+                        node.SetAttributeValue("endDate", PivotValueText(selection.EndDate))
+                    End If
                 Else
                     Dim filter = report.Filters.Concat(report.VisibleItems.Values).FirstOrDefault(Function(item) item.Field = field)
                     Dim axis As PivotAxis = Nothing

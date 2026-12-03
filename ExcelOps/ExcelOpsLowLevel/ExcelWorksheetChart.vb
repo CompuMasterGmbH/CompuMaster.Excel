@@ -14,6 +14,18 @@
         Pie
         ''' <summary>Displays one series as a doughnut.</summary>
         Doughnut
+        ''' <summary>Stacks series values in each vertical category.</summary>
+        StackedColumn
+        ''' <summary>Stacks series values in each horizontal category.</summary>
+        StackedBar
+        ''' <summary>Stacks filled series areas.</summary>
+        StackedArea
+        ''' <summary>Displays each vertical series as a share of the category total.</summary>
+        PercentStackedColumn
+        ''' <summary>Displays each horizontal series as a share of the category total.</summary>
+        PercentStackedBar
+        ''' <summary>Fills each series with its share of the category total.</summary>
+        PercentStackedArea
     End Enum
 
     ''' <summary>Describes a worksheet-linked data series.</summary>
