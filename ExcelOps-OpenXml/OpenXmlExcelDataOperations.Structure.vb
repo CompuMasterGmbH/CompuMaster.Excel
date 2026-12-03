@@ -778,8 +778,8 @@ Namespace ExcelOps
         End Function
 
 
-        Private Shared Function ReadStructuralRange(reference As String) As (First As ReferenceEndpoint, Last As ReferenceEndpoint)
-            If String.IsNullOrEmpty(reference) OrElse reference.IndexOf("$"c) >= 0 Then
+        Private Shared Function ReadStructuralRange(reference As String, Optional allowAbsolute As Boolean = False) As (First As ReferenceEndpoint, Last As ReferenceEndpoint)
+            If String.IsNullOrEmpty(reference) OrElse (Not allowAbsolute AndAlso reference.IndexOf("$"c) >= 0) Then
                 Throw New IO.InvalidDataException("The worksheet contains an invalid rectangular range.")
             End If
 
