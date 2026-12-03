@@ -36,7 +36,7 @@ Namespace ExcelOps
                         (TableNamesEqual(CurrentTable(item).DisplayName?.Value, newName) OrElse TableNamesEqual(CurrentTable(item).Name?.Value, newName))) Then
                     Throw New ArgumentException("The new name conflicts with a table or defined name.", NameOf(newName))
                 End If
-                If If(table.TableType?.Value, TableValues.Worksheet) <> TableValues.Worksheet OrElse part.Parts.Any() Then
+                If If(table.TableType?.Value, TableValues.Worksheet) <> TableValues.Worksheet OrElse part.Parts.Any() OrElse part.ExternalRelationships.Any() Then
                     Throw UnsupportedOperation("Renaming a table with external or XML-mapped data")
                 End If
 
@@ -45,7 +45,7 @@ Namespace ExcelOps
                 Using changes As New StagedWorkbookChanges()
                     changes.Add(Me,
                         Sub(book)
-                            RenameTableReferences(book, oldName, newName)
+                            EditTableReferences(book, oldName, newName)
                             Dim targetSheet = DirectCast(book.GetPartById(sheetId), WorksheetPart)
                             Dim target = DirectCast(targetSheet.GetPartById(tableId), TableDefinitionPart).Table
                             target.Name = newName
@@ -57,7 +57,7 @@ Namespace ExcelOps
             End Using
         End Sub
 
-        Private Sub RenameTableReferences(book As WorkbookPart, oldName As String, newName As String)
+        Private Sub EditTableReferences(book As WorkbookPart, oldName As String, newName As String, Optional removed As StructuralTable = Nothing)
             Dim localNames = If(book.Workbook.DefinedNames?.Elements(Of DefinedName)(), Enumerable.Empty(Of DefinedName)()).
                 Where(Function(item) item.LocalSheetId IsNot Nothing AndAlso TableNamesEqual(item.Name?.Value, oldName)).
                 Select(Function(item) item.LocalSheetId.Value).ToHashSet()
@@ -66,10 +66,11 @@ Namespace ExcelOps
             Dim scopedNames As New HashSet(Of String)(sheets.Where(Function(item, index) localNames.Contains(CUInt(index))).
                 Select(Function(item) item.Name.Value), StringComparer.OrdinalIgnoreCase)
 
+            Dim replacement As Func(Of String, String) = Function(selector) ReplacementTableReference(newName, removed, selector, Nothing)
             For Each definition In If(book.Workbook.DefinedNames?.Elements(Of DefinedName)(), Enumerable.Empty(Of DefinedName)())
                 Dim scope = definition.LocalSheetId?.Value
                 Dim shadowed = scope.HasValue AndAlso localNames.Contains(scope.Value)
-                definition.Text = RewriteTableName(definition.Text, oldName, newName, shadowed, scopedNames, workbookName)
+                definition.Text = RewriteTableOperands(definition.Text, oldName, shadowed, scopedNames, workbookName, replacement, removed Is Nothing)
             Next
             Dim caches = New HashSet(Of PivotTableCacheDefinitionPart)(book.PivotTableCacheDefinitionParts)
             For index = 0 To sheets.Length - 1
@@ -77,17 +78,42 @@ Namespace ExcelOps
                 Dim sheet = TryCast(part, WorksheetPart)
                 Dim chartSheet = TryCast(part, ChartsheetPart)
                 Dim shadowed = localNames.Contains(CUInt(index))
+                Dim currentSheetName = sheets(index).Name.Value
+                Dim isRemovedSheet = removed IsNot Nothing AndAlso TableNamesEqual(currentSheetName, removed.SheetName)
                 Dim rewrite As Func(Of String, String) =
-                    Function(formula) RewriteTableName(formula, oldName, newName, shadowed, scopedNames, workbookName)
+                    Function(formula) RewriteTableOperands(formula, oldName, shadowed, scopedNames, workbookName, replacement, removed Is Nothing)
                 If sheet IsNot Nothing Then
                     Dim changed As Boolean = False
+                    For Each entry In EnumerateWorksheetCells(GetSheetData(sheet))
+                        Dim formula = entry.Value.CellFormula
+                        If formula Is Nothing Then Continue For
+                        If removed Is Nothing Then
+                            changed = RewriteTableReferenceText(formula, rewrite) OrElse changed
+                        Else
+                            Dim contextual = isRemovedSheet AndAlso
+                                entry.RowIndex >= removed.First.Row AndAlso entry.RowIndex <= removed.Last.Row AndAlso
+                                entry.ColumnIndex >= removed.First.Column AndAlso entry.ColumnIndex <= removed.Last.Column
+                            changed = RewriteTableReferenceText(formula,
+                                Function(text) RewriteTableOperands(text, oldName, shadowed, scopedNames, workbookName,
+                                    Function(selector) ReplacementTableReference(Nothing, removed, selector, entry.RowIndex), False, contextual)) OrElse changed
+                        End If
+                    Next
                     For Each formula In sheet.Worksheet.Descendants(Of OpenXmlLeafTextElement)().
-                        Where(Function(item) TypeOf item Is CellFormula OrElse TypeOf item Is Formula OrElse
-                            TypeOf item Is Formula1 OrElse TypeOf item Is Formula2 OrElse TypeOf item Is OfficeExcel.Formula)
-                        changed = RewriteTableReferenceText(formula, rewrite) OrElse changed
+                        Where(Function(item) TypeOf item Is Formula OrElse TypeOf item Is Formula1 OrElse
+                            TypeOf item Is Formula2 OrElse TypeOf item Is OfficeExcel.Formula)
+                        Dim context = If(isRemovedSheet, ReadTableRuleContext(formula, removed), Nothing)
+                        If context.Applies Then
+                            changed = RewriteTableReferenceText(formula,
+                                Function(text) RewriteTableOperands(text, oldName, shadowed, scopedNames, workbookName,
+                                    Function(selector) ReplacementTableReference(Nothing, removed, selector, context.Anchor),
+                                    False, rewriteLocalSelector:=True, allowLocalSelector:=context.Contained)) OrElse changed
+                        Else
+                            changed = RewriteTableReferenceText(formula, rewrite) OrElse changed
+                        End If
                     Next
                     If changed Then SaveWorksheet(sheet.Worksheet, sheet)
                     For Each tablePart In sheet.TableDefinitionParts
+                        If isRemovedSheet AndAlso TableNamesEqual(tablePart.Table.DisplayName?.Value, oldName) Then Continue For
                         changed = False
                         For Each formula In tablePart.Table.Descendants(Of OpenXmlLeafTextElement)().
                             Where(Function(item) TypeOf item Is CalculatedColumnFormula OrElse TypeOf item Is TotalsRowFormula)
@@ -121,7 +147,16 @@ Namespace ExcelOps
                 Dim source = LocalPivotWorksheetSource(cache.PivotCacheDefinition)
                 If source Is Nothing OrElse Not TableNamesEqual(source.Name?.Value, oldName) Then Continue For
                 If source.Sheet IsNot Nothing AndAlso scopedNames.Contains(source.Sheet.Value) Then Continue For
-                source.Name = newName
+                If removed Is Nothing Then
+                    source.Name = newName
+                Else
+                    If removed.HeaderCount <> 1 OrElse removed.LastDataRow < removed.FirstDataRow Then
+                        Throw UnsupportedOperation("Converting a PivotTable source without a header and data rows")
+                    End If
+                    source.Name = Nothing
+                    source.Sheet = removed.SheetName
+                    source.Reference = removed.FormatRange(removed.LastDataRow)
+                End If
                 cache.PivotCacheDefinition.Save()
             Next
         End Sub
@@ -137,13 +172,18 @@ Namespace ExcelOps
             Return String.Equals(left, right, StringComparison.OrdinalIgnoreCase)
         End Function
 
-        Private Shared Function RewriteTableName(formula As String, oldName As String, newName As String, locallyShadowed As Boolean,
-                                                 scopedNames As HashSet(Of String), workbookName As String) As String
-            If String.IsNullOrEmpty(formula) OrElse formula.IndexOf(oldName, StringComparison.OrdinalIgnoreCase) < 0 Then Return formula
+        Private Shared Function RewriteTableOperands(formula As String, oldName As String, locallyShadowed As Boolean,
+                                                     scopedNames As HashSet(Of String), workbookName As String,
+                                                     replacement As Func(Of String, String), retainQualifier As Boolean,
+                                                     Optional rewriteLocalSelector As Boolean = False, Optional allowLocalSelector As Boolean = True) As String
+            If String.IsNullOrEmpty(formula) OrElse
+                (formula.IndexOf(oldName, StringComparison.OrdinalIgnoreCase) < 0 AndAlso
+                    (Not rewriteLocalSelector OrElse formula.IndexOf("["c) < 0)) Then Return formula
             Dim result As New StringBuilder(formula.Length)
             Dim bindings As New List(Of (First As Integer, Last As Integer))
             Dim index = 0
             Dim qualifier As String = Nothing
+            Dim qualifierLength = 0
             While index < formula.Length
                 Dim start = index
                 Dim literal = FormulaString.Match(formula, index)
@@ -153,10 +193,19 @@ Namespace ExcelOps
                 ElseIf sheet.Success Then
                     qualifier = sheet.Groups("name").Value.Trim("'"c).Replace("''", "'")
                     index += sheet.Length
+                    qualifierLength = sheet.Length
                     result.Append(formula, start, index - start)
                     Continue While
                 ElseIf formula(index) = "["c Then
                     index = ReadTableSelector(formula, index)
+                    If rewriteLocalSelector AndAlso qualifier Is Nothing AndAlso
+                       (index = formula.Length OrElse formula(index) <> "!"c) Then
+                        If Not allowLocalSelector Then
+                            Throw New NotSupportedException("A worksheet rule with a contextual table reference spans cells outside the table being converted.")
+                        End If
+                        result.Append(replacement(formula.Substring(start, index - start)))
+                        Continue While
+                    End If
                 Else
                     Dim token = FormulaName.Match(formula, index)
                     If token.Success Then
@@ -171,11 +220,19 @@ Namespace ExcelOps
                             Dim shadowed = If(qualifier Is Nothing, locallyShadowed,
                                 Not TableNamesEqual(qualifier, workbookName) AndAlso scopedNames.Contains(qualifier))
                             If structured OrElse (Not shadowed AndAlso Not bindings.Any(Function(item) token.Index >= item.First AndAlso token.Index < item.Last)) Then
-                                result.Append(newName)
+                                Dim selector As String = Nothing
+                                If structured Then
+                                    Dim finish = ReadTableSelector(formula, index)
+                                    selector = formula.Substring(index, finish - index)
+                                    index = finish
+                                End If
+                                If qualifier IsNot Nothing AndAlso Not retainQualifier Then result.Length -= qualifierLength
+                                result.Append(replacement(selector))
                                 qualifier = Nothing
                                 Continue While
                             End If
                         End If
+                        If index < formula.Length AndAlso formula(index) = "["c Then index = ReadTableSelector(formula, index)
                     Else
                         Dim number = FormulaNumber.Match(formula, index)
                         index += If(number.Success, number.Length, 1)

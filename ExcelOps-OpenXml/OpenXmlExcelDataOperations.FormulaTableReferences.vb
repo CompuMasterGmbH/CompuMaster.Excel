@@ -97,7 +97,7 @@ Namespace ExcelOps
                 Dim source = If(workbookIndex.HasValue, ResolveExternalWorkbook(workbookIndex.Value, allowOffline:=False), Me)
                 Dim table = source.FindFormulaTable(name, sheetName, formulaCell)
                 If table Is Nothing Then Return New FormulaError(If(name Is Nothing, "#REF!", "#NAME?"))
-                Return TableReferenceArea(table, reference, formulaCell, workbookIndex)
+                Return TableReferenceArea(table, reference, If(formulaCell?.RowIndex, -1), workbookIndex)
             End Function
 
             Private Function FindFormulaTable(name As String, sheetName As String, formulaCell As ExcelCell) As StructuralTable
@@ -135,7 +135,7 @@ Namespace ExcelOps
                 Return storedName IsNot Nothing AndAlso String.Equals(DecodeText(storedName), name, StringComparison.OrdinalIgnoreCase)
             End Function
 
-            Private Shared Function TableReferenceArea(table As StructuralTable, reference As StructuredTableReference, formulaCell As ExcelCell,
+            Friend Shared Function TableReferenceArea(table As StructuralTable, reference As StructuredTableReference, rowIndex As Integer,
                                                         Optional workbookIndex As Integer? = Nothing) As Object
                 Dim rows = If(reference.Rows = TableRows.Unspecified, TableRows.Data, reference.Rows)
                 Dim firstRow = If((rows And TableRows.Headers) <> 0, table.First.Row, table.FirstDataRow)
@@ -148,10 +148,10 @@ Namespace ExcelOps
                         If table.TotalsCount = 0 Then Return New FormulaError("#REF!")
                         firstRow = table.Last.Row
                     Case TableRows.CurrentRow
-                        If formulaCell.RowIndex < table.FirstDataRow OrElse formulaCell.RowIndex > table.LastDataRow Then
+                        If rowIndex < table.FirstDataRow OrElse rowIndex > table.LastDataRow Then
                             Return New FormulaError("#VALUE!")
                         End If
-                        firstRow = formulaCell.RowIndex
+                        firstRow = rowIndex
                         lastRow = firstRow
                 End Select
                 If firstRow > lastRow Then Return New FormulaError("#REF!")

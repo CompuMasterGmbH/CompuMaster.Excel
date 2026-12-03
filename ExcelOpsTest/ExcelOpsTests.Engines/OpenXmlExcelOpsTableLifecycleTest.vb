@@ -77,4 +77,73 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
+    <Test>
+    Public Sub RemoveExcelTableConvertsStructuredFormulasAndClearsOnlyFilteredRows()
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite) With {
+            .DisableInitialCalculation = True, .DisableCalculationEngine = False
+        }
+        Const cached = FormulaCalculationMode.UseCachedValueOnly
+        Using original As New MemoryStream(), saved As New MemoryStream()
+            Using book As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+                book.AddSheet("Summary")
+                book.WriteRangeValues(New ExcelRange("Sheet1", "A1:C4").AddressStart,
+                    New Object(,) {{"Region", "Sales", "Twice"}, {"East", 10, Nothing}, {"West", 20, Nothing}, {"Totals", Nothing, Nothing}})
+                book.WriteRangeValues(New ExcelRange("Sheet1", "E1:E3").AddressStart, New Object(,) {{"Adjust"}, {3}, {4}})
+                book.AddExcelTable(New ExcelRange("Sheet1", "E1:E3"), "SalesAdjustment")
+                book.AddExcelTable(New ExcelRange("Sheet1", "A1:C3"), "SalesToConvert")
+                book.WriteCellFormula("Sheet1", 1, 2, "[@Sales]*2+SUM(SalesAdjustment[Adjust])", False)
+                book.WriteCellFormula("Sheet1", 2, 2, "[@Sales]*2+SUM(SalesAdjustment[Adjust])", False)
+                book.WriteCellFormula("Sheet1", 3, 1, "SUBTOTAL(109,[Sales])", False)
+                book.WriteCellFormula("Summary", 0, 7, "SUM(SalesToConvert[Sales])", False)
+                book.WriteCellFormula("Summary", 1, 7, "SalesToConvert[[#Totals],[Sales]]", False)
+                book.SetDefinedName(New ExcelDefinedName("SalesColumn", "SalesToConvert[Sales]"))
+                book.ApplyCellFormatting(New ExcelRange("Sheet1", "B2"), New ExcelCellFormatting With {.Bold = True})
+                book.RecalculateCell("Sheet1", 1, 2)
+                book.RecalculateCell("Sheet1", 2, 2)
+                book.AddPivotTableFromExcelTable("SalesPivot", "SalesToConvert", New ExcelCell("Summary", "B3", ExcelCell.ValueTypes.All),
+                    New ExcelPivotTableLayout("Region", "Sales"), cached)
+                book.SaveCopyTo(original, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            End Using
+            original.Position = 0
+            Using file = SpreadsheetDocument.Open(original, True)
+                Dim table = file.WorkbookPart.WorksheetParts.First().TableDefinitionParts.
+                    Single(Function(part) part.Table.DisplayName.Value = "SalesToConvert").Table
+                table.Reference = "A1:C4"
+                table.TotalsRowCount = 1UI
+                table.TotalsRowShown = True
+                table.TableColumns.Elements(Of TableColumn)().ElementAt(1).TotalsRowFunction = TotalsRowFunctionValues.Sum
+                table.Save()
+            End Using
+            original.Position = 0
+            Using book As New OpenXmlExcelDataOperations(original, options)
+                book.SetExcelTableValueFilters("Sheet1", "SalesToConvert", {New ExcelValueFilter(0, {"East"})})
+                book.GroupRows("Sheet1", 1, 1)
+                book.SetRowGroupCollapsed("Sheet1", 1, 1, True)
+                Assert.That(book.GetRowOutline("Sheet1", 2).Hidden, [Is].True)
+                Assert.That(book.RemoveExcelTable("Sheet1", "salestoconvert"), [Is].True)
+                Assert.That(book.RemoveExcelTable("Sheet1", "SalesToConvert"), [Is].False)
+                Assert.That(book.GetExcelTables("Sheet1").Single().Name, [Is].EqualTo("SalesAdjustment"))
+                Assert.That(book.GetRowOutline("Sheet1", 1).Hidden, [Is].True)
+                Assert.That(book.GetRowOutline("Sheet1", 2).Hidden, [Is].False)
+                Assert.That(book.GetCellFormatting(New ExcelCell("Sheet1", "B2", ExcelCell.ValueTypes.All)).Bold, [Is].True)
+                Assert.That(book.LookupCellFormula("Sheet1", 1, 2), [Is].EqualTo("Sheet1!$B2*2+SUM(SalesAdjustment[Adjust])"))
+                Assert.That(book.LookupCellFormula("Sheet1", 2, 2), [Is].EqualTo("Sheet1!$B3*2+SUM(SalesAdjustment[Adjust])"))
+                Assert.That(book.LookupCellFormula("Sheet1", 3, 1), [Is].EqualTo("SUBTOTAL(109,Sheet1!$B$2:$B$3)"))
+                Assert.That(book.LookupCellFormula("Summary", 0, 7), [Is].EqualTo("SUM(Sheet1!$B$2:$B$3)"))
+                Assert.That(book.LookupCellFormula("Summary", 1, 7), [Is].EqualTo("Sheet1!$B$4"))
+                Assert.That(book.GetDefinedNames().Single(Function(item) item.Name = "SalesColumn").Formula, [Is].EqualTo("Sheet1!$B$2:$B$3"))
+                Dim pivot = book.GetPivotTables("Summary").Single()
+                Assert.That(pivot.SourceAddress, [Is].EqualTo("A1:C3"))
+                Assert.That(pivot.SourceSheet, [Is].EqualTo("Sheet1"))
+                Assert.That(pivot.SourceName, [Is].Null)
+                book.RecalculateAll()
+                Assert.That(book.LookupCellValue(Of Double)("Sheet1", 3, 1, cached), [Is].EqualTo(20))
+                Assert.That(book.LookupCellValue(Of Double)("Summary", 0, 7, cached), [Is].EqualTo(30))
+                book.RefreshPivotTable("Summary", "SalesPivot", cached)
+                book.SaveCopyTo(saved, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            End Using
+            AssertWorkbookSchema(saved)
+        End Using
+    End Sub
+
 End Class
