@@ -33,17 +33,7 @@ Namespace ExcelOps
             Using LockWorkbookOperation()
                 Dim worksheet = GetWorksheetPart(reportSheetName)
                 Dim target = GetWorksheetPart(anchor.SheetName)
-                If If(target.Worksheet.GetFirstChild(Of SheetProtection)()?.Sheet?.Value, False) Then
-                    Throw UnsupportedOperation("Adding a slicer to a protected worksheet")
-                End If
-                If WorkbookPart.Workbook.DefinedNames?.Elements(Of DefinedName)().
-                    Any(Function(item) String.Equals(item.Name?.Value, name, StringComparison.OrdinalIgnoreCase)) = True OrElse
-                    ReadPivotControls().Any(Function(item) String.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase)) OrElse
-                    WorkbookPart.WorksheetParts.SelectMany(Function(item) item.SlicersParts).
-                    SelectMany(Function(item) item.Slicers.Elements(Of X14.Slicer)()).
-                    Any(Function(item) String.Equals(item.Name?.Value, name, StringComparison.OrdinalIgnoreCase)) Then
-                    Throw New ArgumentException("The workbook already uses this slicer name.", NameOf(name))
-                End If
+                ValidatePivotControlTarget(target, name)
                 Dim pivot = RequireWorksheetPivot(worksheet, pivotTableName)
                 Dim layout = ReadEditablePivotLayout(reportSheetName, pivot)
                 Dim cache = pivot.PivotTableCacheDefinitionPart.PivotCacheDefinition
@@ -94,7 +84,8 @@ Namespace ExcelOps
                             WriteNewSlicerCache(book, name, fieldName, sheetId, reportName, compatibilityId, items)
                             Dim viewSheet = DirectCast(book.GetPartById(targetId), WorksheetPart)
                             WriteSlicerView(viewSheet, name, If(caption, fieldName))
-                            AddSlicerDrawing(viewSheet, anchor, name)
+                            AddPivotControlDrawing(viewSheet, anchor, name, New OfficeSlicer.Slicer With {.Name = name},
+                                "a14", "http://schemas.microsoft.com/office/drawing/2010/main")
                             SaveWorksheet(viewSheet.Worksheet, viewSheet)
                         End Sub, resetFormulaResults:=False)
                     changes.Apply()
@@ -164,7 +155,21 @@ Namespace ExcelOps
             part.Slicers.Save()
         End Sub
 
-        Private Shared Sub AddSlicerDrawing(sheet As WorksheetPart, anchor As ExcelRange, name As String)
+        Private Sub ValidatePivotControlTarget(target As WorksheetPart, name As String)
+            If If(target.Worksheet.GetFirstChild(Of SheetProtection)()?.Sheet?.Value, False) Then
+                Throw UnsupportedOperation("Adding a PivotTable control to a protected worksheet")
+            End If
+            If WorkbookPart.Workbook.DefinedNames?.Elements(Of DefinedName)().
+                Any(Function(item) String.Equals(item.Name?.Value, name, StringComparison.OrdinalIgnoreCase)) = True OrElse
+                ReadPivotControls().Any(Function(item) String.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase)) OrElse
+                WorkbookPart.WorksheetParts.SelectMany(AddressOf PivotControlViews).
+                Any(Function(item) String.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase)) Then
+                Throw New ArgumentException("The workbook already uses this PivotTable control name.", NameOf(name))
+            End If
+        End Sub
+
+        Private Shared Sub AddPivotControlDrawing(sheet As WorksheetPart, anchor As ExcelRange, name As String,
+                                                  view As OpenXmlElement, requiredPrefix As String, requiredNamespace As String)
             Dim drawing = sheet.DrawingsPart
             If drawing Is Nothing Then
                 drawing = sheet.AddNewPart(Of DrawingsPart)()
@@ -177,10 +182,9 @@ Namespace ExcelOps
                 New Graphic.NonVisualGraphicFrameProperties(New Graphic.NonVisualDrawingProperties With {.Id = id, .Name = name},
                     New Graphic.NonVisualGraphicFrameDrawingProperties()),
                 New Graphic.Transform(New Art.Offset With {.X = 0L, .Y = 0L}, New Art.Extents With {.Cx = 0L, .Cy = 0L}),
-                New Art.Graphic(New Art.GraphicData(New OfficeSlicer.Slicer With {.Name = name}) With {
-                    .Uri = SlicerDrawingNamespace}))
-            Dim choice As New AlternateContentChoice With {.Requires = "a14"}
-            choice.AddNamespaceDeclaration("a14", "http://schemas.microsoft.com/office/drawing/2010/main")
+                New Art.Graphic(New Art.GraphicData(view) With {.Uri = view.NamespaceUri}))
+            Dim choice As New AlternateContentChoice With {.Requires = requiredPrefix}
+            choice.AddNamespaceDeclaration(requiredPrefix, requiredNamespace)
             choice.AppendChild(frame)
             Dim fallback As New Graphic.Shape(
                 New Graphic.NonVisualShapeProperties(New Graphic.NonVisualDrawingProperties With {.Id = 0UI, .Name = String.Empty},

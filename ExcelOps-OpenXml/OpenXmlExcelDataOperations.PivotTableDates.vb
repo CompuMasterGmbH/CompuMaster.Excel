@@ -45,10 +45,17 @@ Namespace ExcelOps
                         If day < earliest Then earliest = day
                         If day > latest Then latest = day
                     Next
-                    If latest.Date < DateTime.MaxValue.Date Then latest = latest.Date.AddDays(1)
-                    dates = New PivotDateSource With {.Start = earliest, .End = latest,
+                    Dim autoEnd = If(latest.Date < DateTime.MaxValue.Date, latest.Date.AddDays(1), latest.Date)
+                    Dim start = If(definition.StartDate, earliest)
+                    Dim finish = If(definition.EndDate, autoEnd)
+                    If start.Date > finish.Date Then Throw New ArgumentException("The fixed PivotTable grouping boundary leaves no valid date interval.", NameOf(layout))
+                    dates = New PivotDateSource With {.Start = start, .End = finish, .Minimum = earliest,
+                        .Maximum = latest,
+                        .FixedStart = definition.StartDate, .FixedEnd = definition.EndDate,
                         .Axis = New PivotAxis(expanded, sourceColumn, culture.CompareInfo)}
                     result.Sources.Add(sourceColumn, dates)
+                ElseIf Not Nullable.Equals(dates.FixedStart, definition.StartDate) OrElse Not Nullable.Equals(dates.FixedEnd, definition.EndDate) Then
+                    Throw New ArgumentException("Calendar groups of the same field must use the same date boundaries.", NameOf(layout))
                 End If
                 Dim target = original.Length + index
                 Dim group As New PivotDateField With {.Source = sourceColumn, .Period = definition.Period}
@@ -69,11 +76,17 @@ Namespace ExcelOps
                 For row = 1 To values.GetUpperBound(0)
                     Dim day = DirectCast(expanded(row, sourceColumn), DateTime)
                     Dim offset As Integer
-                    Select Case group.Period
-                        Case ExcelPivotDatePeriod.Year : offset = day.Year - dates.Start.Year + 1
-                        Case ExcelPivotDatePeriod.Quarter : offset = (day.Month - 1) \ 3 + 1
-                        Case Else : offset = day.Month
-                    End Select
+                    If day.Date < dates.Start.Date Then
+                        offset = 0
+                    ElseIf day.Date > dates.End.Date Then
+                        offset = group.Labels.Length - 1
+                    Else
+                        Select Case group.Period
+                            Case ExcelPivotDatePeriod.Year : offset = day.Year - dates.Start.Year + 1
+                            Case ExcelPivotDatePeriod.Quarter : offset = (day.Month - 1) \ 3 + 1
+                            Case Else : offset = day.Month
+                        End Select
+                    End If
                     expanded(row, target) = group.Labels(offset)
                 Next
                 result.Fields.Add(target, group)
@@ -84,7 +97,11 @@ Namespace ExcelOps
         End Function
 
         Private Shared Function PivotDateFromSerial(serial As Double, date1904 As Boolean) As DateTime
-            Return DateTime.FromOADate(serial + If(date1904, 1462, If(serial < 60, 1, 0))).Date
+            Return PivotDateTimeFromSerial(serial, date1904).Date
+        End Function
+
+        Private Shared Function PivotDateTimeFromSerial(serial As Double, date1904 As Boolean) As DateTime
+            Return DateTime.FromOADate(serial + If(date1904, 1462, If(serial < 60, 1, 0)))
         End Function
 
         Private Shared Function PivotDateSerial(day As DateTime, date1904 As Boolean) As Double
@@ -135,6 +152,10 @@ Namespace ExcelOps
             Friend Parent As Integer = -1
             Friend Start As DateTime
             Friend [End] As DateTime
+            Friend Minimum As DateTime
+            Friend Maximum As DateTime
+            Friend FixedStart As DateTime?
+            Friend FixedEnd As DateTime?
             Friend Axis As PivotAxis
         End Class
 

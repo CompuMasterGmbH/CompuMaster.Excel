@@ -48,13 +48,16 @@ Namespace ExcelOps
                 assigned.Add(name, NextCopiedSheetName(name, taken))
             Next
 
-            Dim pivotControls = PreparePivotControlTransfers(assigned, destination, formulaMode)
-            Dim pivotControlNames As New HashSet(Of String)(pivotControls.Controls.Select(Function(control) control.Name), StringComparer.OrdinalIgnoreCase)
-            Dim pivots = PreparePivotTransfers(assigned, destination, move, pivotControlNames)
+            Dim tables = PrepareExcelTableTransfers(assigned, destination)
+            Dim pivotControls = PreparePivotControlTransfers(assigned, destination, formulaMode, move, tables)
+            Dim pivotControlNames As New HashSet(Of String)(pivotControls.RemovedControls.Select(Function(control) control.Name), StringComparer.OrdinalIgnoreCase)
+            Dim pivots = PreparePivotTransfers(assigned, destination, move, pivotControlNames, tables, formulaMode)
             Dim pivotCharts = PreparePivotChartTransfers(assigned, pivots, formulaMode)
             Dim workbook = WorkbookPart.Workbook
             Dim sheetOrder = WorkbookSheets()
             Dim names As New TransferNamePlan(workbook, destination.WorkbookPart.Workbook, sheetOrder, assigned)
+            Dim rewriteNamedOperand As Func(Of String, String, String) =
+                Function(identifier, qualifier) pivotControls.TransferredCacheName(tables.TransferredName(identifier, qualifier), qualifier)
             Dim sourceWorksheets As New HashSet(Of String)(WorkSheetNames(), StringComparer.OrdinalIgnoreCase)
             Dim remaining = sheetOrder.Where(Function(sheet) Not assigned.ContainsKey(sheet.Name.Value)).ToArray()
             Dim sourceLinkNames = If(move, remaining, sheetOrder.ToArray()).Select(Function(sheet) sheet.Name.Value).ToArray()
@@ -104,9 +107,23 @@ Namespace ExcelOps
                 If worksheet IsNot Nothing Then
                     Dim pivotControlViews As HashSet(Of String) = Nothing
                     pivotControls.Views.TryGetValue(worksheet, pivotControlViews)
-                    Dim prepared = PrepareWorksheetCopy(worksheet, name, formulaMode, resolveQualifier, move,
-                                                        Sub(identifier, qualifier) names.Observe(name, identifier, qualifier),
-                                                        copyPivotControls:=pivotControlViews IsNot Nothing)
+                    Dim observeName As Action(Of String, String) =
+                        Sub(identifier, qualifier)
+                            If qualifier Is Nothing AndAlso pivotControls.TargetCaches.ContainsKey(identifier) Then Return
+                            names.Observe(name, identifier, qualifier)
+                        End Sub
+                    Dim prepared = PrepareWorksheetCopy(worksheet, name, formulaMode, resolveQualifier, move, observeName,
+                        copyPivotControls:=pivotControlViews IsNot Nothing, tables:=tables, rewriteNamedOperand:=rewriteNamedOperand)
+                    If formulaMode = CopyWorksheetFormulaMode.ExcelCompatible Then
+                        For Each sourceTable In worksheet.TableDefinitionParts
+                            Dim table = tables.Targets(sourceTable)
+                            For Each formula In table.Descendants().OfType(Of OpenXmlLeafTextElement)().
+                                Where(Function(item) TypeOf item Is CalculatedColumnFormula OrElse TypeOf item Is TotalsRowFormula)
+                                formula.Text = RewriteFormula(formula.Text, name, name, Nothing, Nothing, False, tableNames:=tables.KnownNames,
+                                    rewriteSheetQualifier:=resolveQualifier, observeName:=observeName, rewriteNameOperand:=rewriteNamedOperand)
+                            Next
+                        Next
+                    End If
                     Dim drawing = worksheet.DrawingsPart
                     Dim placement As DocumentFormat.OpenXml.Drawing.Spreadsheet.WorksheetDrawing = Nothing
                     If drawing IsNot Nothing AndAlso _changedDrawings.TryGetValue(drawing, placement) AndAlso Not placement.HasChildren Then
@@ -167,6 +184,13 @@ Namespace ExcelOps
                                                    (pivotControls.Views.ContainsKey(copied.SourceWorksheet) AndAlso IsPivotControlViewPart(item.OpenXmlPart)))
                                     worksheetPart.AddPart(settings.OpenXmlPart, settings.RelationshipId)
                                 Next
+                                For Each relationship In copied.SourceWorksheet.Parts
+                                    Dim sourceTable = TryCast(relationship.OpenXmlPart, TableDefinitionPart)
+                                    If sourceTable Is Nothing Then Continue For
+                                    Dim table = worksheetPart.AddNewPart(Of TableDefinitionPart)(relationship.RelationshipId)
+                                    table.Table = tables.Targets(sourceTable)
+                                    table.Table.Save()
+                                Next
                                 If copied.Drawing IsNot Nothing Then
                                     Dim drawingId = copied.Worksheet.GetFirstChild(Of Drawing)().Id.Value
                                     Dim drawing = worksheetPart.AddPart(copied.Drawing, drawingId)
@@ -178,6 +202,7 @@ Namespace ExcelOps
                                     SaveTransferredCharts(drawing, copied.Charts)
                                     If placement IsNot Nothing Then RemoveDetachedChartParts(drawing, placement)
                                 End If
+                                If pivotControls.Views.ContainsKey(copied.SourceWorksheet) Then RewriteTransferredPivotControlViews(worksheetPart, pivotControls)
                                 Dim pivotPlan As PivotTransfer() = Nothing
                                 If pivots.TryGetValue(copied.SourceWorksheet, pivotPlan) Then
                                     TransferWorksheetPivots(bookPart, worksheetPart, pivotPlan, pivotCaches, styles)
@@ -203,10 +228,10 @@ Namespace ExcelOps
                                 destinationSheets.InsertBefore(sheet, anchor)
                             End If
                         Next
-                        If styles IsNot Nothing AndAlso pivots.Count > 0 Then bookPart.WorkbookStylesPart.Stylesheet.Save()
                         InstallTransferredNames(bookPart.Workbook, copiedNames, formulaMode)
                         InstallTransferredNames(bookPart.Workbook, chartNames.Imported, formulaMode)
-                        ApplyPivotControlTransfers(bookPart, pivotControls, assigned, pivots, pivotCaches)
+                        ApplyPivotControlTransfers(bookPart, pivotControls, assigned, pivots, pivotCaches, styles)
+                        If styles IsNot Nothing AndAlso pivotCaches.Count > 0 Then bookPart.WorkbookStylesPart.Stylesheet.Save()
                         If move Then
                             Dim obsolete = oldSourceLinks.Where(Function(index) Not retainedTargetLinks.Contains(index) AndAlso Not targetLinks.UsesIndex(index)).ToArray()
                             destination.RemoveUnusedMoveLinks(bookPart, obsolete)
@@ -247,22 +272,26 @@ Namespace ExcelOps
                                               resolveQualifier As Func(Of String, String, String), move As Boolean,
                                               observeName As Action(Of String, String),
                                               Optional contentLinks As SheetTransferLinks = Nothing,
-                                              Optional copyPivotControls As Boolean = False) As Worksheet
+                                              Optional copyPivotControls As Boolean = False,
+                                              Optional tables As ExcelTableTransferPlan = Nothing,
+                                              Optional rewriteNamedOperand As Func(Of String, String, String) = Nothing) As Worksheet
             ValidateCopySourceWorksheet(part, copyConditionalFormatting:=contentLinks IsNot Nothing,
-                copyPivotTables:=contentLinks Is Nothing, copyPivotControls:=copyPivotControls)
+                copyPivotTables:=contentLinks Is Nothing, copyPivotControls:=copyPivotControls, copyTables:=tables IsNot Nothing)
             Dim worksheet = DirectCast(part.Worksheet.CloneNode(True), Worksheet)
             Dim data = worksheet.GetFirstChild(Of SheetData)()
             If data.Descendants(Of CellFormula)().Any() Then
                 If contentLinks Is Nothing Then ValidateCopiedFormulaContext(move)
                 If formulaMode = CopyWorksheetFormulaMode.ExcelCompatible Then
-                    Dim expanded = ExpandSharedFormulas(data, name, Nothing)
+                    Dim expanded = ExpandSharedFormulas(data, name, tables?.KnownNames)
                     If expanded IsNot data Then
                         worksheet.ReplaceChild(expanded, data)
                         data = expanded
                     End If
+
                     For Each formula In data.Descendants(Of CellFormula)()
-                        formula.Text = RewriteFormula(formula.Text, name, name, Nothing, Nothing, False,
-                                                      rewriteSheetQualifier:=resolveQualifier, observeName:=observeName)
+                        formula.Text = RewriteFormula(formula.Text, name, name, Nothing, Nothing, False, tableNames:=tables?.KnownNames,
+                                                      rewriteSheetQualifier:=resolveQualifier, observeName:=observeName,
+                                                      rewriteNameOperand:=rewriteNamedOperand)
                     Next
                 ElseIf contentLinks IsNot Nothing Then
                     For Each formula In data.Descendants(Of CellFormula)()
@@ -421,10 +450,12 @@ Namespace ExcelOps
         End Sub
 
         Private Sub ValidateCopySourceWorksheet(part As WorksheetPart, Optional copyConditionalFormatting As Boolean = False,
-                                               Optional copyPivotTables As Boolean = False, Optional copyPivotControls As Boolean = False)
+                                               Optional copyPivotTables As Boolean = False, Optional copyPivotControls As Boolean = False,
+                                               Optional copyTables As Boolean = False)
             If part.Parts.Any(Function(item) Not (TypeOf item.OpenXmlPart Is DrawingsPart OrElse
                 TypeOf item.OpenXmlPart Is SpreadsheetPrinterSettingsPart OrElse IsSupportedLegacyWorksheetPart(part, item) OrElse
                 (copyPivotTables AndAlso TypeOf item.OpenXmlPart Is PivotTablePart) OrElse
+                (copyTables AndAlso TypeOf item.OpenXmlPart Is TableDefinitionPart) OrElse
                 (copyPivotControls AndAlso IsPivotControlViewPart(item.OpenXmlPart)))) OrElse
                part.ExternalRelationships.Any() OrElse part.HyperlinkRelationships.Any() OrElse
                part.Worksheet.ChildElements.Any(Function(item) Not StandardWorksheetElements.Contains(item.LocalName) AndAlso

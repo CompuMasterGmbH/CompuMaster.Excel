@@ -424,7 +424,8 @@ Namespace ExcelOps
                         If structuralExternalLinks Is Nothing AndAlso shift?.ReferencesDeletedTableColumn(value, index, selectorEnd, token.Value, Nothing, isDefinedName) = True Then
                             result.Append("#REF!")
                         Else
-                            result.Append(token.Value).Append(value, index, selectorEnd - index)
+                            Dim tableName = If(rewriteNameOperand Is Nothing, token.Value, rewriteNameOperand(token.Value, Nothing))
+                            result.Append(tableName).Append(value, index, selectorEnd - index)
                         End If
                         index = selectorEnd
                     Else

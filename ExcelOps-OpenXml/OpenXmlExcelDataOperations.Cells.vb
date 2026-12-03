@@ -202,11 +202,7 @@ Namespace ExcelOps
                 End If
                 If Not TypeOf value Is Double OrElse (targetType IsNot GetType(Object) AndAlso targetType IsNot GetType(DateTime)) Then Return value
 
-                Dim format = LookupCellFormat(sheetName, rowIndex, columnIndex)
-                If Not New ExcelNumberFormat.NumberFormat(format).IsDateTimeFormat Then Return value
-                Dim tokens = Regex.Replace(format, """(?:[^""]|"""")*""|\\.|_.|\*.|\[[^\]]*\]|AM/PM|A/P", String.Empty, RegexOptions.IgnoreCase)
-                If Not Regex.IsMatch(tokens, "[yd]|m{3}", RegexOptions.IgnoreCase) AndAlso
-                    (Not Regex.IsMatch(tokens, "m", RegexOptions.IgnoreCase) OrElse Regex.IsMatch(tokens, "[hs]", RegexOptions.IgnoreCase)) Then Return value
+                If Not IsCalendarDateNumberFormat(LookupCellFormat(sheetName, rowIndex, columnIndex)) Then Return value
 
                 ' Excel exposes dates as OLE Automation values. Time-only fractions keep the OLE epoch in either date system.
                 Dim serial = DirectCast(value, Double)
@@ -216,6 +212,13 @@ Namespace ExcelOps
             End Using
         End Function
 
+
+        Private Shared Function IsCalendarDateNumberFormat(format As String) As Boolean
+            If Not New ExcelNumberFormat.NumberFormat(format).IsDateTimeFormat Then Return False
+            Dim tokens = Regex.Replace(format, """(?:[^""]|"""")*""|\\.|_.|\*.|\[[^\]]*\]|AM/PM|A/P", String.Empty, RegexOptions.IgnoreCase)
+            Return Regex.IsMatch(tokens, "[yd]|m{3}", RegexOptions.IgnoreCase) OrElse
+                (Regex.IsMatch(tokens, "m", RegexOptions.IgnoreCase) AndAlso Not Regex.IsMatch(tokens, "[hs]", RegexOptions.IgnoreCase))
+        End Function
 
         Private Function ReadCellValue(sheetName As String, rowIndex As Integer, columnIndex As Integer, cell As Cell,
                                        Optional sharedStrings As SharedStringItem() = Nothing) As Object

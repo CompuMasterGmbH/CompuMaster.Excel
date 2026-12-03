@@ -169,8 +169,56 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
-    <Test>
-    Public Sub SharedPivotCacheRefreshesEveryReportInOneWorkbookChange()
+    <TestCase(False)>
+    <TestCase(True)>
+    Public Sub PivotRefreshUsesTheLinkedOpenWorkbookAndKeepsTheLink(useExcelTable As Boolean)
+        Dim sourcePath = Path.Combine(Path.GetTempPath(), "ExcelOps-pivot-linked-source-" & Guid.NewGuid().ToString("N") & ".xlsx")
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite) With {.DisableInitialCalculation = True}
+        Const cached = FormulaCalculationMode.UseCachedValueOnly
+        Try
+            Using initial As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+                initial.AddSheet("Summary")
+                initial.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), PivotSampleRows)
+                Dim range As New ExcelRange("Sheet1", "A1:C6")
+                Dim target As New ExcelCell("Summary", "B3", ExcelCell.ValueTypes.All)
+                Dim layout As New ExcelPivotTableLayout("Region", "Sales")
+                If useExcelTable Then
+                    initial.AddExcelTable(range, "LinkedSales")
+                    initial.AddPivotTableFromExcelTable("LinkedPivot", "LinkedSales", target, layout, cached)
+                Else
+                    initial.AddPivotTable("LinkedPivot", range, target, layout, cached)
+                End If
+                initial.SaveCopyAs(sourcePath, SaveOptionsForDisabledCalculationEngines.NoReset)
+            End Using
+            Using source As New OpenXmlExcelDataOperations(sourcePath, OpenMode.OpenExistingFile, options),
+                  target As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options),
+                  session As New OpenXmlWorkbookSession(),
+                  saved As New MemoryStream()
+                source.CopySheets({"Summary"}, target)
+                session.Attach(target)
+                Assert.Throws(Of InvalidOperationException)(Sub() target.RefreshPivotTable("Summary", "LinkedPivot", cached))
+                Assert.That(target.LookupCellValue(Of Double)("Summary", 5, 2, cached), [Is].EqualTo(32.0))
+                session.Attach(source)
+                source.WriteCellValue("Sheet1", 1, 2, 19.0)
+                target.RefreshPivotTable("Summary", "LinkedPivot", cached)
+                Assert.That(target.LookupCellValue(Of Double)("Summary", 5, 2, cached), [Is].EqualTo(42.0))
+                target.SaveCopyTo(saved, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+                saved.Position = 0
+                Using reopened As New OpenXmlExcelDataOperations(saved, options)
+                    session.Attach(reopened)
+                    source.WriteCellValue("Sheet1", 1, 2, 29.0)
+                    reopened.RefreshPivotTable("Summary", "LinkedPivot", cached)
+                    Assert.That(reopened.LookupCellValue(Of Double)("Summary", 5, 2, cached), [Is].EqualTo(52.0))
+                End Using
+            End Using
+        Finally
+            File.Delete(sourcePath)
+        End Try
+    End Sub
+
+    <TestCase(False)>
+    <TestCase(True)>
+    Public Sub SharedPivotCacheRefreshesEveryReportInOneWorkbookChange(calculatedItem As Boolean)
         Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite) With {.DisableInitialCalculation = True}
         Const cached = FormulaCalculationMode.UseCachedValueOnly
         Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options),
@@ -179,10 +227,18 @@ Partial Public Class OpenXmlExcelOpsTest
             workbook.AddSheet("Second")
             workbook.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), PivotSampleRows)
             Dim source As New ExcelRange("Sheet1", "A1:C6")
-            workbook.AddPivotTable("FirstPivot", source, New ExcelCell("First", "B3", ExcelCell.ValueTypes.All),
-                New ExcelPivotTableLayout("Region", "Sales"), cached)
-            workbook.AddPivotTable("SecondPivot", source, New ExcelCell("Second", "B3", ExcelCell.ValueTypes.All),
-                New ExcelPivotTableLayout("Region", "Sales") With {.Aggregation = ExcelPivotAggregation.Average}, cached)
+            Dim firstLayout As New ExcelPivotTableLayout("Region", "Sales")
+            Dim secondLayout As New ExcelPivotTableLayout("Region", "Sales")
+            If calculatedItem Then
+                Dim item As New ExcelPivotCalculatedItem("Region", "Net", "Region[West]-Region[East]")
+                firstLayout.CalculatedItems = {item}
+                secondLayout.CalculatedItems = {item}
+                secondLayout.DescendingFields = {"Region"}
+            Else
+                secondLayout.Aggregation = ExcelPivotAggregation.Average
+            End If
+            workbook.AddPivotTable("FirstPivot", source, New ExcelCell("First", "B3", ExcelCell.ValueTypes.All), firstLayout, cached)
+            workbook.AddPivotTable("SecondPivot", source, New ExcelCell("Second", "B3", ExcelCell.ValueTypes.All), secondLayout, cached)
             workbook.SaveCopyTo(snapshot, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
             snapshot.Position = 0
             Using document = SpreadsheetDocument.Open(snapshot, True)
@@ -205,8 +261,13 @@ Partial Public Class OpenXmlExcelOpsTest
             Using reopened As New OpenXmlExcelDataOperations(snapshot, options)
                 reopened.WriteCellValue("Sheet1", 1, 2, 19.0)
                 reopened.RefreshPivotTable("First", "FirstPivot", cached)
-                Assert.That(reopened.LookupCellValue(Of Double)("First", 5, 2, cached), [Is].EqualTo(42))
-                Assert.That(reopened.LookupCellValue(Of Double)("Second", 5, 2, cached), [Is].EqualTo(8.4))
+                Dim totalRow = If(calculatedItem, 6, 5)
+                Assert.That(reopened.LookupCellValue(Of Double)("First", totalRow, 2, cached), [Is].EqualTo(If(calculatedItem, 54.0, 42.0)))
+                Assert.That(reopened.LookupCellValue(Of Double)("Second", totalRow, 2, cached), [Is].EqualTo(If(calculatedItem, 54.0, 8.4)))
+                If calculatedItem Then
+                    Assert.That(reopened.LookupCellValue(Of Double)("First", 5, 2, cached), [Is].EqualTo(12.0))
+                    Assert.That(reopened.LookupCellValue(Of Double)("Second", 5, 2, cached), [Is].EqualTo(12.0))
+                End If
                 reopened.SaveCopyTo(saved, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
             End Using
             AssertWorkbookSchema(saved)

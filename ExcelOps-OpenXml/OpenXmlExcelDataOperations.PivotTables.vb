@@ -69,15 +69,41 @@ Namespace ExcelOps
         ''' <param name="sheetName">The report worksheet.</param>
         ''' <param name="name">The PivotTable name.</param>
         ''' <param name="calculationMode">Specifies how to handle formula cells with missing results in the source.</param>
-        ''' <remarks>Rebuilds the cache and displayed values for every report that shares the local cache.
+        ''' <remarks>Rebuilds the cache and displayed values for every report that shares the cache.
+        ''' A linked source workbook must already be open and attached to the same <see cref="OpenXmlWorkbookSession"/>.
         ''' The workbook is left unchanged if one of those reports cannot be updated.</remarks>
         Public Sub RefreshPivotTable(sheetName As String, name As String, calculationMode As FormulaCalculationMode)
-            Using LockWorkbookOperation()
-                Dim worksheet = GetWorksheetPart(sheetName)
-                Dim existing = RequireWorksheetPivot(worksheet, name)
-                RefreshSharedWorksheetPivot(existing, calculationMode)
-            End Using
+            WorkbookApplicationCallback.ThrowIfActive()
+            SyncLock WorkbookSessionLock
+                WithLockedWorkbooks(If(WorkbookSession?.Snapshot(), {Me}),
+                    Function()
+                        Dim worksheet = GetWorksheetPart(sheetName)
+                        Dim existing = RequireWorksheetPivot(worksheet, name)
+                        Dim sourceWorkbook = OpenPivotSourceWorkbook(existing.PivotTableCacheDefinitionPart)
+                        RefreshSharedWorksheetPivot(existing, calculationMode, sourceWorkbook:=sourceWorkbook)
+                        Return True
+                    End Function)
+            End SyncLock
         End Sub
+
+        Private Function OpenPivotSourceWorkbook(cache As PivotTableCacheDefinitionPart) As OpenXmlExcelDataOperations
+            Dim source = PivotWorksheetSource(cache?.PivotCacheDefinition)
+            If source?.Id Is Nothing Then Return Nothing
+            Dim link = cache.ExternalRelationships.SingleOrDefault(
+                Function(item) item.Id = source.Id.Value AndAlso item.RelationshipType = PivotRelationshipNamespace.NamespaceName & "/externalLinkPath")
+            If link Is Nothing Then Throw New IO.InvalidDataException("A linked PivotTable source has no workbook relationship.")
+            Dim sourceUri = link.Uri
+            If Not sourceUri.IsAbsoluteUri Then
+                If String.IsNullOrEmpty(WorkbookFilePath) Then Throw UnsupportedOperation("Resolving a relative PivotTable source from an unsaved workbook")
+                sourceUri = New Uri(WorkbookFileUri(WorkbookFilePath), sourceUri)
+            End If
+            If Not sourceUri.IsFile Then Throw UnsupportedOperation("Refreshing a PivotTable from a non-file external source")
+            Dim candidates = If(WorkbookSession?.Snapshot(), Array.Empty(Of OpenXmlExcelDataOperations)()).
+                Where(Function(item) item IsNot Me AndAlso Not item.IsClosed AndAlso item.MatchesTransferPath(sourceUri)).ToArray()
+            If candidates.Length <> 1 Then Throw New InvalidOperationException(
+                "Attach exactly one open copy of the linked PivotTable source workbook to the same Open XML workbook session before refreshing it.")
+            Return candidates(0)
+        End Function
 
         ''' <summary>Changes the fields and display layout of a supported worksheet PivotTable.</summary>
         ''' <param name="sheetName">The report worksheet.</param>
@@ -181,14 +207,17 @@ Namespace ExcelOps
 
         Private Function PrepareWorksheetPivot(worksheet As WorksheetPart, sheetName As String, existing As PivotTablePart,
                                                layout As ExcelPivotTableLayout, mode As FormulaCalculationMode,
-                                               Optional source As ExcelRange = Nothing) As PivotChange
+                                               Optional source As ExcelRange = Nothing,
+                                               Optional sourceWorkbook As OpenXmlExcelDataOperations = Nothing) As PivotChange
             Dim oldBounds = EditablePivotBounds(sheetName, existing)
             Dim cache = existing.PivotTableCacheDefinitionPart.PivotCacheDefinition
             Dim input = cache.CacheSource.GetFirstChild(Of WorksheetSource)()
             Dim sourceName = If(source Is Nothing, input.Name?.Value, Nothing)
+            Dim sourceOwner = If(sourceWorkbook, Me)
             Dim range = If(source, If(sourceName Is Nothing, New ExcelRange(input.Sheet.Value, input.Reference.Value),
-                                      ResolvePivotTableSource(sourceName)))
-            Dim report = BuildPivotReport(existing.PivotTableDefinition.Name.Value, range, sourceName, oldBounds.AddressStart, layout, mode)
+                                      sourceOwner.ResolvePivotTableSource(sourceName)))
+            Dim report = BuildPivotReport(existing.PivotTableDefinition.Name.Value, range, sourceName, oldBounds.AddressStart, layout, mode, sourceOwner)
+            If sourceWorkbook IsNot Nothing Then report.SourceLink = sourceWorkbook.TransferWorkbookPath(allowUnsaved:=False)
             report.RefreshOnOpen = If(cache.RefreshOnLoad?.Value, False)
             Dim fields = cache.CacheFields.Elements(Of CacheField)().Select(Function(field) DecodeText(field.Name.Value)).ToArray()
             For Each stored In existing.PivotTableDefinition.DataFields.Elements(Of DataField)()
@@ -207,7 +236,8 @@ Namespace ExcelOps
         Private Sub RefreshSharedWorksheetPivot(existing As PivotTablePart, mode As FormulaCalculationMode,
                                                  Optional revisedControl As PivotControl = Nothing, Optional selection As Object() = Nothing,
                                                  Optional dateSelection As ExcelPivotDateFilter = Nothing,
-                                                 Optional prepareCharts As Action(Of WorkbookPart) = Nothing)
+                                                 Optional prepareCharts As Action(Of WorkbookPart) = Nothing,
+                                                 Optional sourceWorkbook As OpenXmlExcelDataOperations = Nothing)
             Dim cache = existing.PivotTableCacheDefinitionPart
             If cache Is Nothing Then Throw New IO.InvalidDataException("A PivotTable has no cache.")
             Dim controls = LinkedPivotControls(cache)
@@ -218,11 +248,11 @@ Namespace ExcelOps
                 Dim name = reference.Name.Value
                 For Each part In worksheet.PivotTableParts
                     If part.PivotTableCacheDefinitionPart?.Uri <> cache.Uri Then Continue For
-                    Dim layout = ReadEditablePivotLayout(name, part)
+                    Dim layout = ReadEditablePivotLayout(name, part, allowLinkedWorkbook:=sourceWorkbook IsNot Nothing)
                     If revisedControl IsNot Nothing AndAlso revisedControl.Matches(reference.SheetId.Value, part.PivotTableDefinition.Name.Value) Then
                         ApplyPivotControlSelection(layout, revisedControl, selection, dateSelection)
                     End If
-                    changes.Add(PrepareWorksheetPivot(worksheet, name, part, layout, mode))
+                    changes.Add(PrepareWorksheetPivot(worksheet, name, part, layout, mode, sourceWorkbook:=sourceWorkbook))
                 Next
             Next
             Dim extensions = If(controls.Length = 0, Nothing,
@@ -246,14 +276,12 @@ Namespace ExcelOps
                 Next
             Next
             Dim reports = changes.Select(Function(change) change.Report).ToArray()
-            If reports.Any(Function(report) report.CalculatedItems.Length > 0) Then
-                Throw UnsupportedOperation("Refreshing calculated PivotTable items in a cache shared by multiple reports")
-            End If
+            Dim calculatedAxis = If(reports(0).CalculatedItems.FirstOrDefault()?.Field, -1)
             Dim axes As New Dictionary(Of Integer, PivotAxis)
             For Each field In reports.SelectMany(Function(report) report.Axes.Keys).Distinct().ToArray()
                 Dim index = field
                 Dim related = reports.Where(Function(report) report.Axes.ContainsKey(index)).ToArray()
-                If reports(0).DateGroups.Fields.ContainsKey(field) Then
+                If field = calculatedAxis OrElse reports(0).DateGroups.Fields.ContainsKey(field) Then
                     axes.Add(field, related(0).Axes(field))
                     Continue For
                 End If
@@ -304,18 +332,23 @@ Namespace ExcelOps
             Return part
         End Function
 
-        Private Shared Function LocalPivotWorksheetSource(cache As PivotCacheDefinition) As WorksheetSource
+        Private Shared Function PivotWorksheetSource(cache As PivotCacheDefinition) As WorksheetSource
             If cache?.CacheSource?.Type?.Value <> SourceValues.Worksheet Then Return Nothing
-            Dim source = cache?.CacheSource?.GetFirstChild(Of WorksheetSource)()
+            Return cache.CacheSource.GetFirstChild(Of WorksheetSource)()
+        End Function
+
+        Private Shared Function LocalPivotWorksheetSource(cache As PivotCacheDefinition) As WorksheetSource
+            Dim source = PivotWorksheetSource(cache)
             If source Is Nothing OrElse source.GetAttributes().Any(
                 Function(attribute) attribute.NamespaceUri = PivotRelationshipNamespace.NamespaceName) Then Return Nothing
             Return source
         End Function
 
-        Private Function ReadEditablePivotLayout(sheetName As String, part As PivotTablePart) As ExcelPivotTableLayout
+        Private Function ReadEditablePivotLayout(sheetName As String, part As PivotTablePart,
+                                                 Optional allowLinkedWorkbook As Boolean = False) As ExcelPivotTableLayout
             Dim definition = part.PivotTableDefinition
             Dim cache = part.PivotTableCacheDefinitionPart?.PivotCacheDefinition
-            Dim input = LocalPivotWorksheetSource(cache)
+            Dim input = If(allowLinkedWorkbook, PivotWorksheetSource(cache), LocalPivotWorksheetSource(cache))
             Dim rows = definition.RowFields?.ChildElements.Select(Function(item) PivotAttributeValue(item, "x")).ToArray()
             Dim columns = definition.ColumnFields?.ChildElements.Select(Function(item) PivotAttributeValue(item, "x")).ToArray()
             Dim measures = definition.DataFields?.Elements(Of DataField)().ToArray()
@@ -505,9 +538,8 @@ Namespace ExcelOps
                 If group Is Nothing OrElse Not group.HasChildren Then Continue For
                 Dim range = group.GetFirstChild(Of RangeProperties)()
                 Dim baseField = PivotAttributeValue(group, "base")
-                If range Is Nothing OrElse baseField Is Nothing OrElse {"0", "false"}.Contains(PivotAttributeValue(range, "autoStart")) OrElse
-                    {"0", "false"}.Contains(PivotAttributeValue(range, "autoEnd")) Then
-                    Throw UnsupportedOperation("Refreshing a PivotTable with manual grouping or fixed date boundaries")
+                If range Is Nothing OrElse baseField Is Nothing Then
+                    Throw UnsupportedOperation("Refreshing a PivotTable with manual grouping")
                 End If
                 Dim period As ExcelPivotDatePeriod
                 Select Case PivotAttributeValue(range, "groupBy")
@@ -516,7 +548,13 @@ Namespace ExcelOps
                     Case "months" : period = ExcelPivotDatePeriod.Month
                     Case Else : Throw UnsupportedOperation("Refreshing a PivotTable with this grouping interval")
                 End Select
-                definitions.Add(New ExcelPivotDateGroup(fields(PivotStoredFieldIndex(fields, baseField)), fields(index), period))
+                Dim start As DateTime? = Nothing
+                Dim finish As DateTime? = Nothing
+                If {"0", "false"}.Contains(PivotAttributeValue(range, "autoStart")) Then start = Xml.XmlConvert.ToDateTime(
+                    PivotAttributeValue(range, "startDate"), Xml.XmlDateTimeSerializationMode.Unspecified)
+                If {"0", "false"}.Contains(PivotAttributeValue(range, "autoEnd")) Then finish = Xml.XmlConvert.ToDateTime(
+                    PivotAttributeValue(range, "endDate"), Xml.XmlDateTimeSerializationMode.Unspecified)
+                definitions.Add(New ExcelPivotDateGroup(fields(PivotStoredFieldIndex(fields, baseField)), fields(index), period, start, finish))
             Next
             Return definitions
         End Function

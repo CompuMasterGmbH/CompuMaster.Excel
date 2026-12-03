@@ -19,7 +19,7 @@ Namespace ExcelOps
             Dim ownAreas = If(oldBounds Is Nothing, Array.Empty(Of ExcelRange)(), PivotAreas(oldBounds,
                 If(replacing.PivotTableDefinition.Location.RowPageCount?.Value, 0UI),
                 If(replacing.PivotTableDefinition.Location.ColumnsPerPage?.Value, 1UI)))
-            If String.Equals(report.Source.SheetName, bounds.SheetName, StringComparison.OrdinalIgnoreCase) AndAlso
+            If report.SourceLink Is Nothing AndAlso String.Equals(report.Source.SheetName, bounds.SheetName, StringComparison.OrdinalIgnoreCase) AndAlso
                 areas.Any(Function(area) IntersectsRange(report.Source, area)) Then
                 Throw New ArgumentException("The PivotTable would overlap its source range.")
             End If
@@ -179,6 +179,11 @@ Namespace ExcelOps
             Dim records = cache.AddNewPart(Of PivotTableCacheRecordsPart)()
             Dim root = PivotCacheXml(report, cache.GetIdOfPart(records), axes)
             cache.PivotCacheDefinition = New PivotCacheDefinition(root.ToString(SaveOptions.DisableFormatting))
+            If report.SourceLink IsNot Nothing Then
+                Dim source = cache.PivotCacheDefinition.CacheSource.GetFirstChild(Of WorksheetSource)()
+                source.Id = cache.AddExternalRelationship(PivotRelationshipNamespace.NamespaceName & "/externalLinkPath", report.SourceLink).Id
+                If report.SourceName IsNot Nothing Then source.Sheet = report.Source.SheetName
+            End If
             If extensions IsNot Nothing Then cache.PivotCacheDefinition.AppendChild(extensions.CloneNode(True))
             cache.PivotCacheDefinition.Save()
             WritePivotRecords(records, report, axes)
@@ -225,20 +230,31 @@ Namespace ExcelOps
                         New XAttribute("numFmtId", 0), New XAttribute("databaseField", 0),
                         PivotElement("fieldGroup", New XAttribute("base", derived.Source),
                             PivotElement("rangePr", New XAttribute("groupBy", PivotDatePeriodToken(derived.Period)),
-                                New XAttribute("startDate", PivotValueText(dates.Start)), New XAttribute("endDate", PivotValueText(dates.End))),
+                                New XAttribute("startDate", PivotValueText(dates.Start)), New XAttribute("endDate", PivotValueText(dates.End)),
+                                If(dates.FixedStart.HasValue, New XAttribute("autoStart", 0), Nothing),
+                                If(dates.FixedEnd.HasValue, New XAttribute("autoEnd", 0), Nothing)),
                             PivotElement("groupItems", New XAttribute("count", derived.Labels.Length), derived.Labels.Select(AddressOf PivotValueXml)))))
                     Continue For
                 End If
                 If report.DateGroups.Sources.TryGetValue(index, dates) Then
                     fields.Add(PivotElement("cacheField", New XAttribute("name", EncodeText(report.Fields(index))), New XAttribute("numFmtId", 14),
                         PivotElement("sharedItems", New XAttribute("containsSemiMixedTypes", 0), New XAttribute("containsNonDate", 0),
-                            New XAttribute("containsDate", 1), New XAttribute("containsString", 0), New XAttribute("minDate", PivotValueText(dates.Start)),
-                            New XAttribute("maxDate", PivotValueText(dates.End)), New XAttribute("count", dates.Axis.Items.Count),
+                            New XAttribute("containsDate", 1), New XAttribute("containsString", 0), New XAttribute("minDate", PivotValueText(dates.Minimum)),
+                            New XAttribute("maxDate", PivotValueText(dates.Maximum)), New XAttribute("count", dates.Axis.Items.Count),
                             dates.Axis.Items.Select(AddressOf PivotValueXml)),
                         PivotElement("fieldGroup", New XAttribute("par", dates.Parent))))
                     Continue For
                 End If
                 Dim axis As PivotAxis = Nothing
+                If report.NativeDateFields.TryGetValue(index, axis) Then
+                    Dim dayItems = axis.Items.Select(Function(value) PivotDateTimeFromSerial(CDbl(value), report.Date1904)).ToArray()
+                    fields.Add(PivotElement("cacheField", New XAttribute("name", EncodeText(report.Fields(index))), New XAttribute("numFmtId", 14),
+                        PivotElement("sharedItems", New XAttribute("containsSemiMixedTypes", 0), New XAttribute("containsNonDate", 0),
+                            New XAttribute("containsDate", 1), New XAttribute("containsString", 0), New XAttribute("minDate", PivotValueText(dayItems.Min())),
+                            New XAttribute("maxDate", PivotValueText(dayItems.Max())), New XAttribute("count", dayItems.Length),
+                            dayItems.Select(Function(day) PivotValueXml(day)))))
+                    Continue For
+                End If
                 axes.TryGetValue(index, axis)
                 Dim items = PivotElement("sharedItems")
                 Dim kinds As New HashSet(Of String)(StringComparer.Ordinal)
@@ -290,7 +306,7 @@ Namespace ExcelOps
                         Dim dates As PivotDateSource = Nothing
                         If report.DateGroups.Sources.TryGetValue(index, dates) Then
                             axis = dates.Axis
-                        Else
+                        ElseIf Not report.NativeDateFields.TryGetValue(index, axis) Then
                             axes.TryGetValue(index, axis)
                         End If
                         Dim kind = If(axis Is Nothing, PivotValueKind(value), "x")

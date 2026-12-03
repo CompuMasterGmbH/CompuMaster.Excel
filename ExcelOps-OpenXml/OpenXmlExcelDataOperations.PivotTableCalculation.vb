@@ -6,7 +6,8 @@ Namespace ExcelOps
     Partial Public Class OpenXmlExcelDataOperations
 
         Private Function BuildPivotReport(name As String, source As ExcelRange, sourceName As String, target As ExcelCell,
-                                          layout As ExcelPivotTableLayout, mode As FormulaCalculationMode) As PivotReport
+                                          layout As ExcelPivotTableLayout, mode As FormulaCalculationMode,
+                                          Optional sourceOwner As OpenXmlExcelDataOperations = Nothing) As PivotReport
             If layout Is Nothing Then Throw New ArgumentNullException(NameOf(layout))
             If Not [Enum].IsDefined(GetType(ExcelPivotAggregation), layout.Aggregation) OrElse
                 Not [Enum].IsDefined(GetType(ExcelPivotRowLayout), layout.RowLayout) Then Throw New ArgumentOutOfRangeException(NameOf(layout))
@@ -21,20 +22,47 @@ Namespace ExcelOps
             If minimumCacheLength > partLimit OrElse (dataRows + 1) * fieldCount > Integer.MaxValue Then
                 Throw New IO.InvalidDataException("The PivotTable source cannot fit within the Open XML cache part limits.")
             End If
-            Dim worksheet = GetWorksheetPart(source.SheetName)
-            Dim sharedStrings = WorkbookPart.SharedStringTablePart?.SharedStringTable?.Elements(Of SharedStringItem)().ToArray()
+            sourceOwner = If(sourceOwner, Me)
+            Dim worksheet = sourceOwner.GetWorksheetPart(source.SheetName)
+            Dim sharedStrings = sourceOwner.WorkbookPart.SharedStringTablePart?.SharedStringTable?.Elements(Of SharedStringItem)().ToArray()
             Dim values(last.RowIndex - first.RowIndex, last.ColumnIndex - first.ColumnIndex) As Object
+            Dim dateCounts(fieldCount - 1) As Integer
+            Dim date1904 = If(WorkbookPart.Workbook.WorkbookProperties?.Date1904?.Value, False)
+            Dim sourceDate1904 = If(sourceOwner.WorkbookPart.Workbook.WorkbookProperties?.Date1904?.Value, False)
+            Dim dateStyles As New Dictionary(Of UInteger, Boolean)
             Dim cells = EnumerateWorksheetCells(GetSheetData(worksheet)).
                 Where(Function(item) CellIsInRange(item.RowIndex, item.ColumnIndex, source)).ToArray()
             For Each item In cells
                 Dim cell = item.Value
                 If IsMissingFormulaResult(cell) Then
-                    LookupCellValueAsObject(source.SheetName, item.RowIndex, item.ColumnIndex, mode)
-                    cell = GetCell(source.SheetName, item.RowIndex, item.ColumnIndex)
+                    sourceOwner.LookupCellValueAsObject(source.SheetName, item.RowIndex, item.ColumnIndex, mode)
+                    cell = sourceOwner.GetCell(source.SheetName, item.RowIndex, item.ColumnIndex)
                 End If
-                Dim value = ReadCellValue(source.SheetName, item.RowIndex, item.ColumnIndex, cell, sharedStrings)
+                Dim value = sourceOwner.ReadCellValue(source.SheetName, item.RowIndex, item.ColumnIndex, cell, sharedStrings)
+                If TypeOf value Is Double Then
+                    Dim serial = CDbl(value)
+                    If serial >= If(sourceDate1904, 0.0, 1.0) AndAlso serial < If(sourceDate1904, 2957004.0, 2958466.0) AndAlso
+                        (sourceDate1904 OrElse serial < 60 OrElse serial >= 61) Then
+                        Dim index = WorksheetCellStyleIndex(worksheet.Worksheet, TryCast(cell.Parent, Row), cell, item.ColumnIndex)
+                        Dim isDate As Boolean
+                        If Not dateStyles.TryGetValue(index, isDate) Then
+                            isDate = IsCalendarDateNumberFormat(NumberFormatCode(sourceOwner.CurrentStyles, index))
+                            dateStyles.Add(index, isDate)
+                        End If
+                        If isDate Then
+                            If sourceDate1904 <> date1904 Then
+                                value = If(date1904, serial - 1462 + If(serial < 60, 1, 0), serial + 1462)
+                            End If
+                            If item.RowIndex > first.RowIndex Then dateCounts(item.ColumnIndex - first.ColumnIndex) += 1
+                        End If
+                    End If
+                End If
                 If TypeOf value Is DateTime Then
-                    value = CDbl(DirectCast(value, DateTime).ToOADate() - If(If(WorkbookPart.Workbook.WorkbookProperties?.Date1904?.Value, False), 1462, 0))
+                    Dim day = DirectCast(value, DateTime)
+                    If item.RowIndex > first.RowIndex AndAlso (date1904 OrElse day >= New DateTime(1900, 1, 1)) Then
+                        dateCounts(item.ColumnIndex - first.ColumnIndex) += 1
+                    End If
+                    value = PivotDateSerial(day, date1904) + day.TimeOfDay.TotalDays
                 End If
                 values(item.RowIndex - first.RowIndex, item.ColumnIndex - first.ColumnIndex) = value
             Next
@@ -129,13 +157,17 @@ Namespace ExcelOps
                 visibleItems.Add(field, New PivotFilter With {.Field = field, .Selection = New HashSet(Of Integer)(selected.Select(AddressOf axis.IndexOf))})
             Next
 
+            Dim nativeDateFields = Enumerable.Range(0, fieldCount).Where(
+                Function(field) dateCounts(field) = dataRows AndAlso Not items.ContainsKey(field) AndAlso
+                    Not dateGroups.Sources.ContainsKey(field) AndAlso Not measures.Any(Function(measure) measure.Field = field)).
+                ToDictionary(Function(field) field, Function(field) New PivotAxis(values, field, culture))
             Dim report As New PivotReport With {.Name = name, .Source = source, .SourceName = sourceName, .Values = values,
+                .NativeDateFields = nativeDateFields, .Date1904 = date1904,
                 .Fields = fields, .Target = target, .Layout = layout, .RowFields = rowFields, .ColumnFields = columnFields,
                 .Measures = measures, .Axes = items, .Filters = selections.ToArray(), .VisibleItems = visibleItems, .DescendingFields = descending,
                 .DateGroups = dateGroups, .SourceFieldCount = fieldCount, .CalculatedFields = calculatedFields,
                 .Calculation = If(calculatedFields.Count > 0, New FormulaCalculation(Me), Nothing)}
             Dim dependencies = calculatedFields.Values.SelectMany(Function(item) item.Dependencies).Distinct().ToArray()
-            Dim date1904 = If(WorkbookPart.Workbook.WorkbookProperties?.Date1904?.Value, False)
             report.CalculatedItems = PreparePivotCalculatedItems(report, culture)
             report.DateFilters = If(layout.DateFilters, Array.Empty(Of ExcelPivotDateFilter)()).Select(
                 Function(filter)
@@ -370,6 +402,7 @@ Namespace ExcelOps
             Friend Name As String
             Friend Source As ExcelRange
             Friend SourceName As String
+            Friend SourceLink As Uri
             Friend Target As ExcelCell
             Friend Bounds As ExcelRange
             Friend Fields As String()
@@ -383,6 +416,8 @@ Namespace ExcelOps
             Friend DescendingFields As HashSet(Of Integer)
             Friend ValueFilters As PivotTopFilter()
             Friend DateGroups As PivotDateGroups
+            Friend NativeDateFields As Dictionary(Of Integer, PivotAxis)
+            Friend Date1904 As Boolean
             Friend DateFilters As PivotDateSelection()
             Friend CalculatedFields As Dictionary(Of Integer, PivotCalculatedField)
             Friend CalculatedItems As PivotCalculatedItem()

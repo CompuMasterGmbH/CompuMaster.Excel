@@ -8,7 +8,9 @@ Namespace ExcelOps
     Partial Public Class OpenXmlExcelDataOperations
 
         Private Function PreparePivotTransfers(assigned As Dictionary(Of String, String), destination As OpenXmlExcelDataOperations,
-                                               move As Boolean, pivotControlNames As HashSet(Of String)) As Dictionary(Of WorksheetPart, PivotTransfer())
+                                               move As Boolean, pivotControlNames As HashSet(Of String),
+                                               tables As ExcelTableTransferPlan,
+                                               formulaMode As CopyWorksheetFormulaMode) As Dictionary(Of WorksheetPart, PivotTransfer())
             Dim usedNames As New HashSet(Of String)(destination.WorkbookPart.WorksheetParts.SelectMany(Function(part) part.PivotTableParts).
                 Select(Function(part) part.PivotTableDefinition.Name.Value), StringComparer.OrdinalIgnoreCase)
 
@@ -25,25 +27,23 @@ Namespace ExcelOps
                     Dim definition = part.PivotTableDefinition
                     Dim source = LocalPivotWorksheetSource(cache?.PivotCacheDefinition)
                     Dim sourceName = source?.Sheet?.Value
+                    Dim tableName = source?.Name?.Value
+                    If tableName IsNot Nothing AndAlso tables.KnownNames.Contains(tableName) Then
+                        sourceName = ResolvePivotTableSource(tableName).SheetName
+                    End If
                     If Not transferred Then
                         If sourceName IsNot Nothing AndAlso assigned.ContainsKey(sourceName) Then
                             Throw UnsupportedOperation("Moving the source of a PivotTable that remains in the original workbook")
                         End If
                         Continue For
                     End If
-                    If LinkedPivotControls(cache).Any(Function(control) Not pivotControlNames.Contains(control.Name)) Then
+                    If move AndAlso LinkedPivotControls(cache).Any(Function(control) Not pivotControlNames.Contains(control.Name)) Then
                         Throw UnsupportedOperation("Transferring a PivotTable bound to a slicer or timeline")
                     End If
-                    Dim copiedSource As String = Nothing
-                    If sourceName Is Nothing OrElse source.Reference Is Nothing OrElse source.Name IsNot Nothing OrElse
-                        Not assigned.TryGetValue(sourceName, copiedSource) Then
-                        Throw UnsupportedOperation("Transferring a PivotTable requires its worksheet source range to move or copy in the same operation")
+                    If part.Parts.Any(Function(item) item.OpenXmlPart IsNot cache) OrElse part.ExternalRelationships.Any() Then
+                        Throw UnsupportedOperation("Transferring a PivotTable with additional report relationships")
                     End If
-                    If part.Parts.Any(Function(item) item.OpenXmlPart IsNot cache) OrElse part.ExternalRelationships.Any() OrElse
-                        cache.Parts.Any(Function(item) Not TypeOf item.OpenXmlPart Is PivotTableCacheRecordsPart) OrElse
-                        cache.ExternalRelationships.Any() Then
-                        Throw UnsupportedOperation("Transferring a PivotTable with additional cache or report relationships")
-                    End If
+                    Dim plan = PreparePivotCacheTransfer(cache, source, sourceName, tableName, assigned, tables, formulaMode)
                     Dim original = definition.Name.Value
                     Dim candidate = original
                     Dim suffix = 2
@@ -52,12 +52,38 @@ Namespace ExcelOps
                         candidate = original.Substring(0, System.Math.Min(original.Length, 255 - tag.Length)) & tag
                         suffix += 1
                     End While
-                    plans.Add(New PivotTransfer With {.Cache = cache, .Definition = definition, .OriginalSheet = name,
-                        .SourceSheet = copiedSource, .Name = candidate})
+                    plan.Definition = definition
+                    plan.OriginalSheet = name
+                    plan.Name = candidate
+                    plans.Add(plan)
                 Next
                 If plans.Count > 0 Then result.Add(sheet, plans.ToArray())
             Next
             Return result
+        End Function
+
+        Private Function PreparePivotCacheTransfer(cache As PivotTableCacheDefinitionPart, source As WorksheetSource,
+                                                   sourceName As String, tableName As String, assigned As Dictionary(Of String, String),
+                                                   tables As ExcelTableTransferPlan, formulaMode As CopyWorksheetFormulaMode) As PivotTransfer
+            If sourceName Is Nothing OrElse (tableName Is Nothing AndAlso source.Reference Is Nothing) Then
+                Throw UnsupportedOperation("Transferring a PivotTable requires a worksheet range or a named Excel table")
+            End If
+            If cache.Parts.Any(Function(item) Not TypeOf item.OpenXmlPart Is PivotTableCacheRecordsPart) OrElse cache.ExternalRelationships.Any() Then
+                Throw UnsupportedOperation("Transferring a PivotTable with additional cache relationships")
+            End If
+            Dim copiedSource As String = Nothing
+            Dim copiedTable As String = Nothing
+            Dim sourceLink As Uri = Nothing
+            If assigned.TryGetValue(sourceName, copiedSource) Then
+                If tableName IsNot Nothing Then copiedTable = tables.Names(tableName)
+            Else
+                If formulaMode <> CopyWorksheetFormulaMode.ExcelCompatible Then
+                    Throw UnsupportedOperation("Transferring a PivotTable without its source requires an Excel-compatible operation")
+                End If
+                sourceLink = TransferWorkbookPath(allowUnsaved:=False)
+                copiedSource = sourceName
+            End If
+            Return New PivotTransfer With {.Cache = cache, .SourceSheet = copiedSource, .SourceTable = copiedTable, .SourceLink = sourceLink}
         End Function
 
         Private Function PreparePivotChartTransfers(assigned As Dictionary(Of String, String),
@@ -107,14 +133,7 @@ Namespace ExcelOps
                         references = New PivotCaches()
                         book.Workbook.AddChild(references)
                     End If
-                    Dim id = references.Elements(Of PivotCache)().Select(Function(item) If(item.CacheId?.Value, 0UI)).DefaultIfEmpty().Max() + 1UI
-                    Dim copied = book.AddPart(plan.Cache)
-                    Dim source = copied.PivotCacheDefinition.CacheSource.GetFirstChild(Of WorksheetSource)()
-                    source.Sheet = plan.SourceSheet
-                    RemapPivotNumberFormats(copied.PivotCacheDefinition, styles)
-                    copied.PivotCacheDefinition.Save()
-                    references.AppendChild(New PivotCache With {.CacheId = id, .Id = book.GetIdOfPart(copied)})
-                    cache = (id, copied)
+                    cache = CopyTransferredPivotCache(book, plan, references, styles)
                     attached.Add(plan.Cache.Uri, cache)
                 End If
                 Dim definition = DirectCast(plan.Definition.CloneNode(True), PivotTableDefinition)
@@ -128,11 +147,37 @@ Namespace ExcelOps
             Next
         End Sub
 
+        Private Shared Function CopyTransferredPivotCache(book As WorkbookPart, plan As PivotTransfer, references As OpenXmlCompositeElement,
+                                                           styles As WorksheetStyleTransfer) As (Id As UInteger, Part As PivotTableCacheDefinitionPart)
+            Dim id = book.Workbook.Descendants(Of PivotCache)().Select(Function(item) If(item.CacheId?.Value, 0UI)).DefaultIfEmpty().Max() + 1UI
+            Dim copied = book.AddPart(plan.Cache)
+            Dim source = copied.PivotCacheDefinition.CacheSource.GetFirstChild(Of WorksheetSource)()
+            If plan.SourceLink IsNot Nothing Then
+                source.Sheet = plan.SourceSheet
+                source.Id = copied.AddExternalRelationship(PivotRelationshipNamespace.NamespaceName & "/externalLinkPath", plan.SourceLink).Id
+            ElseIf plan.SourceTable Is Nothing Then
+                source.Sheet = plan.SourceSheet
+            Else
+                source.Name = plan.SourceTable
+                source.Sheet = Nothing
+                source.Reference = Nothing
+            End If
+            RemapPivotNumberFormats(copied.PivotCacheDefinition, styles)
+            If PivotCompatibilityCacheId(copied.PivotCacheDefinition) IsNot Nothing Then
+                EnsurePivotControlCacheId(book, copied.PivotCacheDefinition, replaceExisting:=True)
+            End If
+            copied.PivotCacheDefinition.Save()
+            references.AppendChild(New PivotCache With {.CacheId = id, .Id = book.GetIdOfPart(copied)})
+            Return (id, copied)
+        End Function
+
         Private NotInheritable Class PivotTransfer
             Friend Cache As PivotTableCacheDefinitionPart
             Friend Definition As PivotTableDefinition
             Friend OriginalSheet As String
             Friend SourceSheet As String
+            Friend SourceTable As String
+            Friend SourceLink As Uri
             Friend Name As String
         End Class
 

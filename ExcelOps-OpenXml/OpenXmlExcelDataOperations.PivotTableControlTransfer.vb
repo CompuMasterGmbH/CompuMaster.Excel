@@ -12,11 +12,14 @@ Namespace ExcelOps
 
         Private Const SlicerDrawingNamespace As String = "http://schemas.microsoft.com/office/drawing/2010/slicer"
         Private Const TimelineDrawingNamespace As String = "http://schemas.microsoft.com/office/drawing/2012/timeslicer"
-        Private Const TimelineWorksheetExtensionUri As String = "{7E03D99C-DC04-49D9-9315-930204A7B6E9}"
+        Private Const TimelineWorksheetExtensionUri As String = "{7E03D99C-DC04-49d9-9315-930204A7B6E9}"
         Private Const TimelineWorkbookExtensionUri As String = "{D0CA8CA8-9F24-4464-BF8E-62219DCF47F9}"
+        Private Const TimelineStandaloneCacheExtensionUri As String = "{A2CB5862-8E78-49c6-8D9D-AF26E26ADB89}"
+        Private Const SlicerStandaloneCacheExtensionUri As String = "{876F7934-8845-4945-9796-88D515C7AA90}"
 
         Private Function PreparePivotControlTransfers(assigned As Dictionary(Of String, String), destination As OpenXmlExcelDataOperations,
-                                                     formulaMode As CopyWorksheetFormulaMode) As PivotControlTransferPlan
+                                                     formulaMode As CopyWorksheetFormulaMode, move As Boolean,
+                                                     tables As ExcelTableTransferPlan) As PivotControlTransferPlan
             Dim result As New PivotControlTransferPlan()
             If WorkbookPart.SlicerCacheParts.Any() OrElse WorkbookPart.TimeLineCacheParts.Any() OrElse
                 WorkbookPart.WorksheetParts.Any(Function(part) part.Parts.Any(Function(item) IsPivotControlViewPart(item.OpenXmlPart))) Then
@@ -67,26 +70,76 @@ Namespace ExcelOps
                 Dim targetViews As New HashSet(Of String)(destination.WorkbookPart.WorksheetParts.SelectMany(AddressOf PivotControlViews).
                     Select(Function(view) view.Name), StringComparer.OrdinalIgnoreCase)
                 For Each sourceView In result.Views.Values.SelectMany(Function(names) names)
-                    If Not targetViews.Add(sourceView) Then Throw UnsupportedOperation("Copying a PivotTable control with a conflicting view name in the destination workbook")
+                    If result.TargetViews.ContainsKey(sourceView) Then Throw New InvalidDataException("A PivotTable control view name occurs more than once.")
+                    result.TargetViews.Add(sourceView, NextPivotControlName(sourceView, targetViews))
                 Next
                 For Each control In controls.Values
                     Dim sourceViews As HashSet(Of String) = Nothing
                     viewSheets.TryGetValue(control.Name, sourceViews)
                     Dim related = control.Targets.Select(
                         Function(target) sheets.SingleOrDefault(Function(sheet) sheet.SheetId.Value = target.Sheet.Value)).ToArray()
-                    If Not related.Any(Function(sheet) sheet IsNot Nothing AndAlso assigned.ContainsKey(sheet.Name.Value)) AndAlso
-                        (sourceViews Is Nothing OrElse Not sourceViews.Any(Function(name) assigned.ContainsKey(name))) Then Continue For
+                    Dim copiedViews = sourceViews IsNot Nothing AndAlso sourceViews.Any(Function(name) assigned.ContainsKey(name))
+                    Dim copiedTargets = related.Count(Function(sheet) sheet IsNot Nothing AndAlso assigned.ContainsKey(sheet.Name.Value))
+                    If Not copiedViews AndAlso (Not move OrElse copiedTargets = 0) Then Continue For
+                    Dim allViewsMoved = copiedViews AndAlso sourceViews.All(Function(name) assigned.ContainsKey(name))
                     If formulaMode <> CopyWorksheetFormulaMode.ExcelCompatible OrElse control.CacheId Is Nothing OrElse
-                        sourceViews Is Nothing OrElse Not sourceViews.All(Function(name) assigned.ContainsKey(name)) OrElse
-                        related.Any(Function(sheet) sheet Is Nothing OrElse Not assigned.ContainsKey(sheet.Name.Value)) Then
-                        Throw UnsupportedOperation("Copying a PivotTable control requires all of its views, local PivotTables and sources in the same Excel-compatible operation")
+                        (move AndAlso copiedTargets <> 0 AndAlso (copiedTargets <> related.Length OrElse Not allViewsMoved)) Then
+                        Throw UnsupportedOperation("Transferring this PivotTable control requires an Excel-compatible operation. Moving its report requires all related views and reports.")
                     End If
-                    If Not targetNames.Add(control.Name) Then Throw UnsupportedOperation("Copying a PivotTable control with a conflicting cache name in the destination workbook")
+                    If copiedTargets = 0 Then
+                        Dim cache = WorkbookPart.PivotTableCacheDefinitionParts.SingleOrDefault(
+                            Function(item) PivotCompatibilityCacheId(item.PivotCacheDefinition) = control.CacheId)
+                        Dim input = LocalPivotWorksheetSource(cache?.PivotCacheDefinition)
+                        Dim tableName = input?.Name?.Value
+                        Dim sourceName = If(tableName Is Nothing, input?.Sheet?.Value, ResolvePivotTableSource(tableName).SheetName)
+                        result.Standalone.Add(control.Name, PreparePivotCacheTransfer(cache, input, sourceName, tableName, assigned, tables, formulaMode))
+                    End If
+                    result.TargetCaches.Add(control.Name, NextPivotControlName(control.Name, targetNames))
                     result.Controls.Add(control)
+                    If move AndAlso allViewsMoved Then result.RemovedControls.Add(control)
                 Next
             End If
             Return result
         End Function
+
+        Private Shared Function NextPivotControlName(name As String, used As HashSet(Of String)) As String
+            Dim candidate = name
+            Dim suffix = 2
+            While Not used.Add(candidate)
+                Dim tag = "_" & suffix.ToString(Globalization.CultureInfo.InvariantCulture)
+                candidate = name.Substring(0, System.Math.Min(name.Length, 255 - tag.Length)) & tag
+                suffix += 1
+            End While
+            Return candidate
+        End Function
+
+        Private Shared Sub RewriteTransferredPivotControlViews(sheet As WorksheetPart, plan As PivotControlTransferPlan)
+            For Each part In sheet.SlicersParts
+                For Each view In part.Slicers.Elements(Of X14.Slicer)()
+                    view.Cache = plan.TargetCaches(view.Cache.Value)
+                    view.Name = plan.TargetViews(view.Name.Value)
+                Next
+                part.Slicers.Save()
+            Next
+            For Each part In sheet.TimeLineParts
+                For Each view In part.Timelines.Elements(Of X15.Timeline)()
+                    view.Cache = plan.TargetCaches(view.Cache.Value)
+                    view.Name = plan.TargetViews(view.Name.Value)
+                Next
+                part.Timelines.Save()
+            Next
+            Dim drawing = sheet.DrawingsPart?.WorksheetDrawing
+            If drawing Is Nothing Then Return
+            For Each element In drawing.Descendants().Where(AddressOf IsPivotControlDrawing)
+                Dim name = PivotAttributeValue(element, "name")
+                Dim revised = plan.TargetViews(name)
+                element.SetAttribute(New OpenXmlAttribute("name", String.Empty, revised))
+                Dim frame = element.Ancestors(Of DocumentFormat.OpenXml.Drawing.Spreadsheet.GraphicFrame)().FirstOrDefault()
+                Dim properties = frame?.Descendants(Of DocumentFormat.OpenXml.Drawing.Spreadsheet.NonVisualDrawingProperties)().FirstOrDefault()
+                If properties IsNot Nothing Then properties.Name = revised
+            Next
+            drawing.Save()
+        End Sub
 
         Private Shared Function IsPivotControlDrawing(element As OpenXmlElement) As Boolean
             Return (element.LocalName = "slicer" AndAlso element.NamespaceUri = SlicerDrawingNamespace) OrElse
@@ -115,7 +168,8 @@ Namespace ExcelOps
 
         Private Sub ApplyPivotControlTransfers(book As WorkbookPart, plan As PivotControlTransferPlan,
                                           sheetNames As Dictionary(Of String, String), pivots As Dictionary(Of WorksheetPart, PivotTransfer()),
-                                          copiedCaches As Dictionary(Of Uri, (Id As UInteger, Part As PivotTableCacheDefinitionPart)))
+                                          copiedCaches As Dictionary(Of Uri, (Id As UInteger, Part As PivotTableCacheDefinitionPart)),
+                                          styles As WorksheetStyleTransfer)
             If plan.Controls.Count = 0 Then Return
             Dim sourceNamesById = WorkbookSheets().ToDictionary(Function(sheet) sheet.SheetId.Value, Function(sheet) sheet.Name.Value)
             Dim targetIds = book.Workbook.Sheets.Elements(Of Sheet)().ToDictionary(
@@ -124,11 +178,17 @@ Namespace ExcelOps
             Dim assignedCacheIds As New Dictionary(Of Uri, UInteger)
             For Each control In plan.Controls
                 Dim root = New XElement(control.Root)
+                Dim destinationName = plan.TargetCaches(control.Name)
+                root.SetAttributeValue("name", destinationName)
                 Dim ns = If(control.IsTimeline, PivotTimelineNamespace, PivotSlicerNamespace)
                 Dim targets = root.Element(ns + "pivotTables")
                 Dim originalCache As Uri = Nothing
-                For Each target In targets.Elements(ns + "pivotTable")
+                For Each target In If(targets?.Elements(ns + "pivotTable").ToArray(), Array.Empty(Of XElement)())
                     Dim originalSheet = sourceNamesById(CUInt(target.Attribute("tabId")))
+                    If Not sheetNames.ContainsKey(originalSheet) Then
+                        target.Remove()
+                        Continue For
+                    End If
                     Dim originalName = CStr(target.Attribute("name"))
                     Dim pivot = pivotPlans.SingleOrDefault(Function(item) SamePivotChartSource(
                         (Sheet:=originalSheet, Name:=originalName), item.OriginalSheet, item.Definition.Name.Value))
@@ -140,9 +200,19 @@ Namespace ExcelOps
                     target.SetAttributeValue("tabId", targetIds(sheetNames(originalSheet)))
                     target.SetAttributeValue("name", pivot.Name)
                 Next
+                If targets Is Nothing OrElse Not targets.HasElements Then
+                    targets?.Remove()
+                    Dim standalone = plan.Standalone(control.Name)
+                    originalCache = standalone.Cache.Uri
+                    If Not copiedCaches.ContainsKey(originalCache) Then
+                        Dim hasSlicer = plan.Controls.Any(Function(item) Not item.IsTimeline AndAlso item.CacheId = control.CacheId)
+                        Dim references = StandalonePivotCacheReferences(book, timeline:=Not hasSlicer)
+                        copiedCaches.Add(originalCache, CopyTransferredPivotCache(book, standalone, references, styles))
+                    End If
+                End If
                 Dim id As UInteger
                 If Not assignedCacheIds.TryGetValue(originalCache, id) Then
-                    id = EnsurePivotControlCacheId(book, copiedCaches(originalCache).Part.PivotCacheDefinition, replaceExisting:=True)
+                    id = EnsurePivotControlCacheId(book, copiedCaches(originalCache).Part.PivotCacheDefinition)
                     assignedCacheIds.Add(originalCache, id)
                 End If
                 If control.IsTimeline Then
@@ -150,16 +220,32 @@ Namespace ExcelOps
                     Dim part = book.AddNewPart(Of TimeLineCachePart)()
                     part.TimelineCacheDefinition = New X15.TimelineCacheDefinition(root.ToString(SaveOptions.DisableFormatting))
                     part.TimelineCacheDefinition.Save()
-                    RegisterPivotControlCache(book, part, control.Name, timeline:=True)
+                    RegisterPivotControlCache(book, part, destinationName, timeline:=True)
                 Else
                     root.Element(ns + "data").Element(ns + "tabular").SetAttributeValue("pivotCacheId", id)
                     Dim part = book.AddNewPart(Of SlicerCachePart)()
                     part.SlicerCacheDefinition = New X14.SlicerCacheDefinition(root.ToString(SaveOptions.DisableFormatting))
                     part.SlicerCacheDefinition.Save()
-                    RegisterPivotControlCache(book, part, control.Name, timeline:=False)
+                    RegisterPivotControlCache(book, part, destinationName, timeline:=False)
                 End If
             Next
         End Sub
+
+        Private Shared Function StandalonePivotCacheReferences(book As WorkbookPart, timeline As Boolean) As OpenXmlCompositeElement
+            Dim extensions = book.Workbook.GetFirstChild(Of WorkbookExtensionList)()
+            If extensions Is Nothing Then
+                extensions = New WorkbookExtensionList()
+                book.Workbook.AddChild(extensions)
+            End If
+            Dim uri = If(timeline, TimelineStandaloneCacheExtensionUri, SlicerStandaloneCacheExtensionUri)
+            Dim extension = FindPivotControlCacheExtension(extensions, uri)
+            If extension Is Nothing Then
+                extension = extensions.AppendChild(New WorkbookExtension With {.Uri = uri})
+                Dim list As OpenXmlCompositeElement = If(timeline, DirectCast(New X15.TimelineCachePivotCaches(), OpenXmlCompositeElement), New X14.PivotCaches())
+                extension.AppendChild(list)
+            End If
+            Return DirectCast(extension.FirstChild, OpenXmlCompositeElement)
+        End Function
 
         Private Shared Function IsPivotControlWorkbookExtension(extension As OpenXmlElement) As Boolean
             If Not TypeOf extension Is WorkbookExtension OrElse extension.ChildElements.Count <> 1 Then Return False
@@ -212,10 +298,10 @@ Namespace ExcelOps
         End Sub
 
         Private Shared Sub RemoveTransferredPivotControls(book As WorkbookPart, plan As PivotControlTransferPlan)
-            If plan.Controls.Count = 0 Then Return
+            If plan.RemovedControls.Count = 0 Then Return
             Dim workbook = book.Workbook
             Dim extensions = workbook.GetFirstChild(Of WorkbookExtensionList)()
-            For Each control In plan.Controls
+            For Each control In plan.RemovedControls
                 Dim uri = If(control.IsTimeline, TimelineWorkbookExtensionUri, SlicerWorkbookExtensionUri)
                 Dim extension = FindPivotControlCacheExtension(extensions, uri)
                 Dim reference As OpenXmlElement
@@ -244,6 +330,16 @@ Namespace ExcelOps
         Private NotInheritable Class PivotControlTransferPlan
             Friend ReadOnly Views As New Dictionary(Of WorksheetPart, HashSet(Of String))
             Friend ReadOnly Controls As New List(Of PivotControl)
+            Friend ReadOnly Standalone As New Dictionary(Of String, PivotTransfer)(StringComparer.OrdinalIgnoreCase)
+            Friend ReadOnly RemovedControls As New List(Of PivotControl)
+            Friend ReadOnly TargetCaches As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
+            Friend ReadOnly TargetViews As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
+
+            Friend Function TransferredCacheName(name As String, qualifier As String) As String
+                Dim target As String = Nothing
+                If qualifier Is Nothing AndAlso TargetCaches.TryGetValue(name, target) Then Return target
+                Return name
+            End Function
         End Class
 
     End Class
