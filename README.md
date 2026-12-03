@@ -4,6 +4,10 @@ A bunch of libraries to access and edit Excel files with common interface for se
 
 ## Why this project?
 
+### Worksheet preview for Avalonia
+
+Embed a read-only XLSX worksheet view in an Avalonia app with the [worksheet preview control](ExcelOps-Avalonia/README.md). [CompuMaster XLSX](ExcelOps-Avalonia/README.md#run-compumaster-xlsx) uses the control in a standalone editor that can open, edit, and save workbooks. The same bounded Open XML viewport API can be used from .NET Framework 4.8, as the Windows Forms sample demonstrates.
+
 ### One common API for several Excel engines
 
   * **CompuMaster.Excel.ExcelOps**

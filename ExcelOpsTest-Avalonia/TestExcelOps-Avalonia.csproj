@@ -1,0 +1,34 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>CompuMaster.Excel.Avalonia.Test</AssemblyName>
+    <RootNamespace>CompuMaster.Excel.TestAvalonia</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\TestAndDemoSpreadsheetPreview\Avalonia\DemoText.cs" Link="DemoText.cs" />
+    <Compile Include="..\TestAndDemoSpreadsheetPreview\Avalonia\DemoWorkbook.cs" Link="DemoWorkbook.cs" />
+    <Compile Include="..\TestAndDemoSpreadsheetPreview\Avalonia\WorkbookCommandIcons.cs" Link="WorkbookCommandIcons.cs" />
+    <Compile Include="..\TestAndDemoSpreadsheetPreview\Avalonia\WorkbookDialogs.cs" Link="WorkbookDialogs.cs" />
+    <Compile Include="..\TestAndDemoSpreadsheetPreview\Avalonia\WorkbookFileAssociationSetup.cs" Link="WorkbookFileAssociationSetup.cs" />
+    <Compile Include="..\TestAndDemoSpreadsheetPreview\Avalonia\WorkbookWindow.cs" Link="WorkbookWindow.cs" />
+    <Compile Include="..\TestAndDemoSpreadsheetPreview\Avalonia\WorkbookWindow.CommandRibbon.cs" Link="WorkbookWindow.CommandRibbon.cs" />
+    <Compile Include="..\TestAndDemoSpreadsheetPreview\Avalonia\WorkbookWindow.SheetCommands.cs" Link="WorkbookWindow.SheetCommands.cs" />
+    <Compile Include="..\TestAndDemoSpreadsheetPreview\Avalonia\WorkbookWindows.cs" Link="WorkbookWindows.cs" />
+    <Compile Include="..\TestAndDemoSpreadsheetPreview\PreviewSampleWorkbook.cs" Link="PreviewSampleWorkbook.cs" />
+    <EmbeddedResource Include="..\TestAndDemoSpreadsheetPreview\Avalonia\DemoStrings.resx" Link="DemoStrings.resx"
+                      LogicalName="SpreadsheetPreview.Avalonia.Demo.DemoStrings.resources" />
+    <EmbeddedResource Include="..\TestAndDemoSpreadsheetPreview\Avalonia\DemoStrings.de.resx" Link="DemoStrings.de.resx"
+                      LogicalName="SpreadsheetPreview.Avalonia.Demo.DemoStrings.de.resources" Culture="de" WithCulture="true" />
+    <ProjectReference Include="..\ExcelOps-Avalonia\ExcelOps-Avalonia.csproj" />
+    <PackageReference Include="Avalonia.Headless.NUnit" Version="12.1.4" />
+    <PackageReference Include="Avalonia.Skia" Version="12.1.4" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.4" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.4.0" />
+    <PackageReference Include="NUnit" Version="4.5.1" />
+    <PackageReference Include="NUnit3TestAdapter" Version="6.2.0" />
+  </ItemGroup>
+</Project>

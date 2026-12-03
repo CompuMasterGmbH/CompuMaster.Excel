@@ -1,0 +1,51 @@
+﻿name: Publish CompuMaster XLSX on release
+
+on:
+  release:
+    types: [published]
+
+jobs:
+  publish-spreadsheet-preview:
+    name: Publish CompuMaster XLSX (${{ matrix.runtime }})
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            runtime: win-x64
+            archive: zip
+          - os: ubuntu-24.04
+            runtime: linux-x64
+            archive: tar.gz
+          - os: macos-15
+            runtime: osx-arm64
+            archive: tar.gz
+          - os: macos-15-intel
+            runtime: osx-x64
+            archive: tar.gz
+    steps:
+      - name: Check out the release commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Publish, archive, and verify the self-contained app
+        shell: pwsh
+        env:
+          PREVIEW_RUNTIME: ${{ matrix.runtime }}
+        run: ./tools/publish-spreadsheet-preview.ps1 -Runtime $env:PREVIEW_RUNTIME -Tag $env:GITHUB_REF_NAME -OutputDirectory $env:RUNNER_TEMP
+
+      - name: Attach the app archive to the existing release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIEW_ARCHIVE: CompuMaster.XLSX-${{ matrix.runtime }}.${{ matrix.archive }}
+        run: gh release upload $env:GITHUB_REF_NAME (Join-Path $env:RUNNER_TEMP $env:PREVIEW_ARCHIVE) --repo $env:GITHUB_REPOSITORY --clobber

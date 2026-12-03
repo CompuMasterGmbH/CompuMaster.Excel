@@ -1,0 +1,70 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="Worksheets" xml:space="preserve">
+    <value>Worksheets</value>
+  </data>
+  <data name="AddWorksheet" xml:space="preserve">
+    <value>Add worksheet</value>
+  </data>
+  <data name="PreviousWorksheet" xml:space="preserve">
+    <value>Previous worksheet</value>
+  </data>
+  <data name="NextWorksheet" xml:space="preserve">
+    <value>Next worksheet</value>
+  </data>
+  <data name="WorksheetHorizontalScroll" xml:space="preserve">
+    <value>Worksheet horizontal scroll</value>
+  </data>
+  <data name="WorksheetVerticalScroll" xml:space="preserve">
+    <value>Worksheet vertical scroll</value>
+  </data>
+  <data name="WorksheetGrid" xml:space="preserve">
+    <value>Worksheet grid</value>
+  </data>
+  <data name="WorksheetGridWithStatus" xml:space="preserve">
+    <value>Worksheet grid, {0}</value>
+    <comment>{0} is the active cell address and display value.</comment>
+  </data>
+  <data name="RenameWorksheet" xml:space="preserve">
+    <value>Rename worksheet</value>
+  </data>
+  <data name="ChangeWorksheetTabColor" xml:space="preserve">
+    <value>Tab color…</value>
+  </data>
+  <data name="DeleteWorksheet" xml:space="preserve">
+    <value>Delete worksheet</value>
+  </data>
+  <data name="NoWorkbookSelected" xml:space="preserve">
+    <value>No workbook selected</value>
+  </data>
+  <data name="NoVisibleWorksheet" xml:space="preserve">
+    <value>No visible worksheet</value>
+  </data>
+  <data name="NoActiveWorksheet" xml:space="preserve">
+    <value>The view has no active worksheet.</value>
+  </data>
+  <data name="WorkbookPreviewUnavailable" xml:space="preserve">
+    <value>The workbook could not be opened for preview.</value>
+  </data>
+  <data name="WorksheetPreviewUnavailable" xml:space="preserve">
+    <value>The worksheet could not be opened for preview.</value>
+  </data>
+  <data name="WorksheetAreaUnreadable" xml:space="preserve">
+    <value>The visible worksheet area could not be read.</value>
+  </data>
+  <data name="FormulaResultUnavailable" xml:space="preserve">
+    <value>Formula result unavailable</value>
+  </data>
+</root>

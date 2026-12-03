@@ -489,6 +489,7 @@ Namespace ExcelOps
             _editedStyles = Nothing
             _editedTheme = Nothing
             _calculationChainInvalid = False
+            MarkUnsaved()
             RecalculationRequired = True
             Return retired
         End Function
