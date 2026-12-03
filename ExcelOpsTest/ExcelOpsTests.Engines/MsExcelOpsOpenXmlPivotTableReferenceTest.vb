@@ -810,6 +810,7 @@ Namespace ExcelOpsTests.Engines
             Dim output = prefix & "-output.xlsx"
             Dim standalone = prefix & "-standalone.xlsx"
             Dim movedControl = prefix & "-moved-control.xlsx"
+            Dim retainedControl = prefix & "-retained-control.xlsx"
             Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {.DisableInitialCalculation = True}
             Const cached = FormulaCalculationMode.UseCachedValueOnly
             Const controlName = "ControlDates"
@@ -905,6 +906,19 @@ Namespace ExcelOpsTests.Engines
                     control = excel.Workbook.SlicerCaches.Item(controlName)
                     Assert.That(control.PivotTables.Count, [Is].Zero)
                     Assert.That(control.Slicers.Count, [Is].EqualTo(1))
+                    excel.Close()
+                    Using source As New OpenXmlExcelDataOperations(controlled, OpenMode.OpenExistingFile, options),
+                          reportOnly As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+                        source.MoveSheets({"Summary"}, reportOnly)
+                        Assert.That(reportOnly.GetPivotControls(), [Is].Empty)
+                        Assert.That(reportOnly.GetPivotTables("Summary"), Has.Count.EqualTo(1))
+                        Assert.That(source.GetPivotControls().Single().PivotTables, [Is].Empty)
+                        source.SaveCopyAs(retainedControl, SaveOptionsForDisabledCalculationEngines.NoReset)
+                    End Using
+                    excel = CreateInstance(retainedControl, OpenMode.OpenExistingFile, options)
+                    control = excel.Workbook.SlicerCaches.Item(controlName)
+                    Assert.That(control.PivotTables.Count, [Is].Zero)
+                    Assert.That(control.Slicers.Count, [Is].EqualTo(1))
                 End If
             Finally
                 If excel IsNot Nothing AndAlso Not excel.IsClosed Then excel.Close()
@@ -913,6 +927,7 @@ Namespace ExcelOpsTests.Engines
                 File.Delete(output)
                 File.Delete(standalone)
                 File.Delete(movedControl)
+                File.Delete(retainedControl)
             End Try
         End Sub
 

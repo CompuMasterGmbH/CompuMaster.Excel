@@ -153,12 +153,9 @@ Namespace ExcelOps
                     Dim node = control.Data.Element(PivotTimelineNamespace + "selection")
                     node?.Remove()
                     control.Data.SetAttributeValue("filterType", If(selection Is Nothing, "unknown", "dateBetween"))
-                    If selection IsNot Nothing Then
-                        control.Data.AddFirst(TimelineRange("selection", selection.StartDate, selection.EndDate))
-                    Else
-                        control.Root.Element(PivotTimelineNamespace + "timelinePivotFilter")?.Remove()
-                        control.Data.SetAttributeValue("singleRangeFilterState", Nothing)
-                    End If
+                    control.Root.Element(PivotTimelineNamespace + "timelinePivotFilter")?.Remove()
+                    control.Data.SetAttributeValue("singleRangeFilterState", Nothing)
+                    If selection IsNot Nothing Then control.Data.AddFirst(TimelineRange("selection", selection.StartDate, selection.EndDate))
                     Dim groupedDates As PivotDateSource = Nothing
                     Dim dateAxis As PivotAxis = Nothing
                     Dim bounds As (Start As DateTime, Finish As DateTime)? = Nothing

@@ -19,7 +19,8 @@ Namespace ExcelOps
 
         Private Function PreparePivotControlTransfers(assigned As Dictionary(Of String, String), destination As OpenXmlExcelDataOperations,
                                                      formulaMode As CopyWorksheetFormulaMode, move As Boolean,
-                                                     tables As ExcelTableTransferPlan) As PivotControlTransferPlan
+                                                     tables As ExcelTableTransferPlan,
+                                                     retainedCaches As Dictionary(Of String, PivotTransfer)) As PivotControlTransferPlan
             Dim result As New PivotControlTransferPlan()
             If WorkbookPart.SlicerCacheParts.Any() OrElse WorkbookPart.TimeLineCacheParts.Any() OrElse
                 WorkbookPart.WorksheetParts.Any(Function(part) part.Parts.Any(Function(item) IsPivotControlViewPart(item.OpenXmlPart))) Then
@@ -82,10 +83,20 @@ Namespace ExcelOps
                     Dim copiedTargets = related.Count(Function(sheet) sheet IsNot Nothing AndAlso assigned.ContainsKey(sheet.Name.Value))
                     If Not copiedViews AndAlso (Not move OrElse copiedTargets = 0) Then Continue For
                     Dim allViewsMoved = copiedViews AndAlso sourceViews.All(Function(name) assigned.ContainsKey(name))
-                    If formulaMode <> CopyWorksheetFormulaMode.ExcelCompatible OrElse control.CacheId Is Nothing OrElse
-                        (move AndAlso copiedTargets <> 0 AndAlso (copiedTargets <> related.Length OrElse Not allViewsMoved)) Then
-                        Throw UnsupportedOperation("Transferring this PivotTable control requires an Excel-compatible operation. Moving its report requires all related views and reports.")
+                    If formulaMode <> CopyWorksheetFormulaMode.ExcelCompatible OrElse control.CacheId Is Nothing Then
+                        Throw UnsupportedOperation("Transferring this PivotTable control requires an Excel-compatible operation")
                     End If
+                    If move AndAlso copiedTargets > 0 AndAlso Not allViewsMoved Then
+                        Dim cache = WorkbookPart.PivotTableCacheDefinitionParts.Single(
+                            Function(item) PivotCompatibilityCacheId(item.PivotCacheDefinition) = control.CacheId)
+                        Dim input = LocalPivotWorksheetSource(cache.PivotCacheDefinition)
+                        Dim tableName = input?.Name?.Value
+                        Dim sourceName = If(tableName Is Nothing, input?.Sheet?.Value, ResolvePivotTableSource(tableName).SheetName)
+                        If sourceName Is Nothing Then Throw UnsupportedOperation("Moving a report that leaves a control on an unsupported source")
+                        PlanRetainedPivotSource(cache, sourceName, tableName, assigned, destination, tables, formulaMode, retainedCaches)
+                        result.RetainedControls.Add(control)
+                    End If
+                    If Not copiedViews Then Continue For
                     If copiedTargets = 0 Then
                         Dim cache = WorkbookPart.PivotTableCacheDefinitionParts.SingleOrDefault(
                             Function(item) PivotCompatibilityCacheId(item.PivotCacheDefinition) = control.CacheId)
@@ -297,8 +308,9 @@ Namespace ExcelOps
             End If
         End Sub
 
-        Private Shared Sub RemoveTransferredPivotControls(book As WorkbookPart, plan As PivotControlTransferPlan)
-            If plan.RemovedControls.Count = 0 Then Return
+        Private Shared Sub RemoveTransferredPivotControls(book As WorkbookPart, plan As PivotControlTransferPlan,
+                                                          movedSheets As Dictionary(Of String, String))
+            If plan.RemovedControls.Count = 0 AndAlso plan.RetainedControls.Count = 0 Then Return
             Dim workbook = book.Workbook
             Dim extensions = workbook.GetFirstChild(Of WorkbookExtensionList)()
             For Each control In plan.RemovedControls
@@ -325,6 +337,35 @@ Namespace ExcelOps
                 End If
             Next
             If Not extensions.HasChildren Then extensions.Remove()
+            If plan.RetainedControls.Count = 0 Then Return
+
+            Dim movedIds = workbook.Sheets.Elements(Of Sheet)().Where(Function(sheet) movedSheets.ContainsKey(sheet.Name.Value)).
+                Select(Function(sheet) sheet.SheetId.Value).ToHashSet()
+            Dim remainingPivots = workbook.Sheets.Elements(Of Sheet)().Where(Function(sheet) Not movedIds.Contains(sheet.SheetId.Value)).
+                Select(Function(sheet) TryCast(book.GetPartById(sheet.Id.Value), WorksheetPart)).Where(Function(part) part IsNot Nothing).
+                SelectMany(Function(part) part.PivotTableParts).Select(Function(part) part.PivotTableDefinition.CacheId.Value).ToHashSet()
+            For Each control In plan.RetainedControls.OrderBy(Function(item) item.IsTimeline)
+                Dim root = New XElement(control.Root)
+                Dim ns = If(control.IsTimeline, PivotTimelineNamespace, PivotSlicerNamespace)
+                Dim targets = root.Element(ns + "pivotTables")
+                targets.Elements(ns + "pivotTable").Where(Function(item) movedIds.Contains(CUInt(item.Attribute("tabId")))).Remove()
+                If Not targets.HasElements Then
+                    targets.Remove()
+                    Dim definition = book.PivotTableCacheDefinitionParts.Single(
+                        Function(item) PivotCompatibilityCacheId(item.PivotCacheDefinition) = control.CacheId)
+                    Dim relationshipId = book.GetIdOfPart(definition)
+                    Dim cacheList = workbook.PivotCaches
+                    Dim reference = cacheList?.Elements(Of PivotCache)().SingleOrDefault(Function(item) item.Id.Value = relationshipId)
+                    If reference IsNot Nothing AndAlso Not remainingPivots.Contains(reference.CacheId.Value) Then
+                        reference.Remove()
+                        StandalonePivotCacheReferences(book, control.IsTimeline).AppendChild(reference)
+                        If Not cacheList.HasChildren Then cacheList.Remove()
+                    End If
+                End If
+                Using output = book.GetPartById(control.Relationship).GetStream(FileMode.Create, FileAccess.Write)
+                    root.Save(output, SaveOptions.DisableFormatting)
+                End Using
+            Next
         End Sub
 
         Private NotInheritable Class PivotControlTransferPlan
@@ -332,6 +373,7 @@ Namespace ExcelOps
             Friend ReadOnly Controls As New List(Of PivotControl)
             Friend ReadOnly Standalone As New Dictionary(Of String, PivotTransfer)(StringComparer.OrdinalIgnoreCase)
             Friend ReadOnly RemovedControls As New List(Of PivotControl)
+            Friend ReadOnly RetainedControls As New List(Of PivotControl)
             Friend ReadOnly TargetCaches As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
             Friend ReadOnly TargetViews As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
 

@@ -49,9 +49,10 @@ Namespace ExcelOps
             Next
 
             Dim tables = PrepareExcelTableTransfers(assigned, destination)
-            Dim pivotControls = PreparePivotControlTransfers(assigned, destination, formulaMode, move, tables)
+            Dim retainedCaches As New Dictionary(Of String, PivotTransfer)(StringComparer.Ordinal)
+            Dim pivotControls = PreparePivotControlTransfers(assigned, destination, formulaMode, move, tables, retainedCaches)
             Dim pivotControlNames As New HashSet(Of String)(pivotControls.RemovedControls.Select(Function(control) control.Name), StringComparer.OrdinalIgnoreCase)
-            Dim pivots = PreparePivotTransfers(assigned, destination, move, pivotControlNames, tables, formulaMode)
+            Dim pivots = PreparePivotTransfers(assigned, destination, move, tables, formulaMode, retainedCaches)
             Dim pivotCharts = PreparePivotChartTransfers(assigned, pivots, formulaMode)
             Dim workbook = WorkbookPart.Workbook
             Dim sheetOrder = WorkbookSheets()
@@ -258,7 +259,8 @@ Namespace ExcelOps
                                     names.ValidateRetainedReference(identifier, qualifier)
                                 End Sub, allowPivotControls:=True)
                             sourceLinks.ApplyTo(bookPart)
-                            RemoveTransferredPivotControls(bookPart, pivotControls)
+                            RemoveTransferredPivotControls(bookPart, pivotControls, assigned)
+                            RetargetRetainedPivotSources(bookPart, retainedCaches)
                             RemoveTransferredSheets(bookPart, assigned)
                         End Sub)
                     StageSessionMoveDependents(changes, sessionBooks, destination, assigned, targetLinkNames)

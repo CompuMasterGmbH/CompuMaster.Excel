@@ -169,6 +169,82 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
+    <Test>
+    Public Sub MovingAPivotReportAndSourcePreservesTheTimelineThatStaysBehind()
+        Dim path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ExcelOps-moved-calendar-source-" & Guid.NewGuid().ToString("N") & ".xlsx")
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite) With {.DisableInitialCalculation = True}
+        Const cached = FormulaCalculationMode.UseCachedValueOnly
+        Try
+            Using initial As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+                initial.SaveCopyAs(path, SaveOptionsForDisabledCalculationEngines.NoReset)
+            End Using
+            Using dashboard As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options),
+                  target As New OpenXmlExcelDataOperations(path, OpenMode.OpenExistingFile, options),
+                  saved As New MemoryStream()
+                dashboard.AddSheet("Summary")
+                dashboard.AddSheet("Dashboard")
+                dashboard.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), PivotDateRows)
+                dashboard.AddPivotTable("CalendarPivot", New ExcelRange("Sheet1", "A1:B4"),
+                    New ExcelCell("Summary", "B5", ExcelCell.ValueTypes.All), PivotCalendarLayout(), cached)
+                dashboard.AddPivotTimeline("Summary", "CalendarPivot", "Booked", New ExcelRange("Dashboard", "B2:L12"), "TimelineBooked")
+                Dim moved = dashboard.MoveSheets({"Sheet1", "Summary"}, target)
+                Assert.That(dashboard.SheetNames(), [Is].EqualTo({"Dashboard"}))
+                Assert.That(dashboard.GetPivotControls().Single().PivotTables, [Is].Empty)
+                Assert.That(target.GetPivotControls(), [Is].Empty)
+                Assert.That(target.GetPivotTables("Summary").Single().SourceSheet, [Is].EqualTo(moved(0).TargetSheetName))
+                dashboard.SaveCopyTo(saved, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+                saved.Position = 0
+                Using document = SpreadsheetDocument.Open(saved, False)
+                    Dim cache = document.WorkbookPart.PivotTableCacheDefinitionParts.Single()
+                    Dim link = cache.ExternalRelationships.Single()
+                    Assert.That(link.Uri.LocalPath, [Is].EqualTo(path))
+                    Assert.That(cache.PivotCacheDefinition.CacheSource.GetFirstChild(Of DocumentFormat.OpenXml.Spreadsheet.WorksheetSource)().Sheet.Value,
+                        [Is].EqualTo(moved(0).TargetSheetName))
+                End Using
+            End Using
+        Finally
+            File.Delete(path)
+        End Try
+    End Sub
+
+    <TestCase(False)>
+    <TestCase(True)>
+    Public Sub MovingAPivotSourceRetargetsTheReportThatStaysBehind(useExcelTable As Boolean)
+        Dim path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ExcelOps-moved-pivot-source-" & Guid.NewGuid().ToString("N") & ".xlsx")
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite) With {.DisableInitialCalculation = True}
+        Const cached = FormulaCalculationMode.UseCachedValueOnly
+        Try
+            Using initial As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+                initial.SaveCopyAs(path, SaveOptionsForDisabledCalculationEngines.NoReset)
+            End Using
+            Using report As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options),
+                  source As New OpenXmlExcelDataOperations(path, OpenMode.OpenExistingFile, options),
+                  session As New OpenXmlWorkbookSession()
+                report.AddSheet("Summary")
+                report.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), PivotSampleRows)
+                Dim range As New ExcelRange("Sheet1", "A1:C6")
+                Dim target As New ExcelCell("Summary", "B3", ExcelCell.ValueTypes.All)
+                Dim layout As New ExcelPivotTableLayout("Region", "Sales")
+                If useExcelTable Then
+                    report.AddExcelTable(range, "LinkedSales")
+                    report.AddPivotTableFromExcelTable("LinkedPivot", "LinkedSales", target, layout, cached)
+                Else
+                    report.AddPivotTable("LinkedPivot", range, target, layout, cached)
+                End If
+                session.Attach(report)
+                session.Attach(source)
+                Dim result = report.MoveSheets({"Sheet1"}, source).Single()
+                Assert.That(report.SheetNames(), [Is].EqualTo({"Summary"}))
+                Assert.That(report.LookupCellValue(Of Double)("Summary", 5, 2, cached), [Is].EqualTo(32.0))
+                source.WriteCellValue(result.TargetSheetName, 1, 2, 19.0)
+                report.RefreshPivotTable("Summary", "LinkedPivot", cached)
+                Assert.That(report.LookupCellValue(Of Double)("Summary", 5, 2, cached), [Is].EqualTo(42.0))
+            End Using
+        Finally
+            File.Delete(path)
+        End Try
+    End Sub
+
     <TestCase(False)>
     <TestCase(True)>
     Public Sub PivotRefreshUsesTheLinkedOpenWorkbookAndKeepsTheLink(useExcelTable As Boolean)
