@@ -202,6 +202,48 @@ Namespace ExcelOpsTests.Engines
             End Try
         End Sub
 
+        <TestCase(False)>
+        <TestCase(True)>
+        Public Sub ExcelKeepsOpenXmlPivotItemGroupsAfterRefresh(showMembers As Boolean)
+            Dim output = Path.Combine(Path.GetTempPath(), "ExcelOps-item-groups-" & Guid.NewGuid().ToString("N") & ".xlsx")
+            Dim copied = Path.Combine(Path.GetTempPath(), "ExcelOps-item-groups-excel-" & Guid.NewGuid().ToString("N") & ".xlsx")
+            Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {
+                .DisableInitialCalculation = True
+            }
+            Dim excel As MsExcelDataOperations = Nothing
+            Try
+                Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+                    OpenXmlExcelOpsTest.CreateManualGroupPivot(workbook, showMembers)
+                    workbook.SaveCopyAs(output, SaveOptionsForDisabledCalculationEngines.NoReset)
+                End Using
+                excel = CreateInstance(output, OpenMode.OpenExistingFile, options)
+                Dim sheet = DirectCast(excel.Workbook.Worksheets.Item("Sheet1"), NativeExcel.Worksheet)
+                Dim pivot = DirectCast(sheet.PivotTables("SalesPivot"), NativeExcel.PivotTable)
+                Dim field = DirectCast(pivot.PivotFields("Territory"), NativeExcel.PivotField)
+                Assert.That(field.Name, [Is].EqualTo("Territory"))
+                Assert.That(CDbl(sheet.Range("E2").Value2), [Is].EqualTo(3))
+                sheet.Range("B3").Value2 = 7.0
+                Assert.That(pivot.RefreshTable(), [Is].True)
+                Dim range = pivot.TableRange1
+                Dim totals = Enumerable.Range(2, range.Rows.Count - 1).
+                    Where(Function(row) CStr(DirectCast(range.Cells(row, 1), NativeExcel.Range).Value2) = "Coastal").
+                    Select(Function(row) CDbl(DirectCast(range.Cells(row, 2), NativeExcel.Range).Value2)).ToArray()
+                Assert.That(totals, [Is].EqualTo({8.0}))
+                excel.Workbook.SaveCopyAs(copied)
+                Using reopened As New OpenXmlExcelDataOperations(copied, OpenMode.OpenExistingFile, options)
+                    Dim group = reopened.GetPivotTableLayout("Sheet1", "SalesPivot").ItemGroups.Single()
+                    Assert.That(group.Caption, [Is].EqualTo("Coastal"))
+                    Assert.That(group.Members, [Is].EquivalentTo({"East", "North"}))
+                    reopened.RefreshPivotTable("Sheet1", "SalesPivot", FormulaCalculationMode.UseCachedValueOnly)
+                    OpenXmlExcelOpsTest.AssertPivotValueComparisonTotal(reopened, 20)
+                End Using
+            Finally
+                If excel IsNot Nothing AndAlso Not excel.IsClosed Then excel.Close()
+                File.Delete(output)
+                File.Delete(copied)
+            End Try
+        End Sub
+
         <Test>
         Public Sub ExcelRefreshesOpenXmlCalendarPivotTable()
             Dim output = Path.Combine(Path.GetTempPath(), "ExcelOps-calendar-pivot-" & Guid.NewGuid().ToString("N") & ".xlsx")
@@ -521,8 +563,7 @@ Namespace ExcelOpsTests.Engines
                     Next
                     workbook.AddPivotChart("Summary Data", "SalesPivot", New ExcelRange("Charts", "B2:L18"),
                         "Sales chart", ExcelPivotChartType.Column, cached)
-                    Assert.Throws(Of NotSupportedException)(Sub() workbook.CopySheets({"Summary Data", "Sheet1"}, target))
-                    Assert.Throws(Of NotSupportedException)(Sub() workbook.CopySheet("Charts", target))
+
                     Dim sheets = {"Charts", "Summary Data", "Sheet1"}
                     Dim result = If(move, workbook.MoveSheets(sheets, target), workbook.CopySheets(sheets, target))
                     destinationChartSheet = result.Single(Function(item) item.TargetSheetName.StartsWith("Charts", StringComparison.Ordinal)).TargetSheetName
@@ -546,6 +587,59 @@ Namespace ExcelOpsTests.Engines
             Finally
                 If excel IsNot Nothing AndAlso Not excel.IsClosed Then excel.Close()
                 File.Delete(output)
+            End Try
+        End Sub
+
+        <TestCase(False, False)>
+        <TestCase(False, True)>
+        <TestCase(True, False)>
+        <TestCase(True, True)>
+        Public Sub ExcelOpensSeparatelyTransferredPivotChartOrReport(move As Boolean, sendChart As Boolean)
+            Dim chartPath = Path.Combine(Path.GetTempPath(), "ExcelOps-pivot-chart-separate-" & Guid.NewGuid().ToString("N") & ".xlsx")
+            Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {.DisableInitialCalculation = True}
+            Const cached = FormulaCalculationMode.UseCachedValueOnly
+            Dim excel As MsExcelDataOperations = Nothing
+            Dim linked = Not sendChart AndAlso Not move
+            Try
+                Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options),
+                      target As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+                    workbook.AddSheet("Summary")
+                    workbook.AddSheet("Charts")
+                    workbook.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), New Object(,) {
+                        {"Company", "Sales"}, {"West", 9}, {"East", 4}, {"West", 3}
+                    })
+                    workbook.AddPivotTable("SalesPivot", New ExcelRange("Sheet1", "A1:B4"),
+                        New ExcelCell("Summary", "B5", ExcelCell.ValueTypes.All), New ExcelPivotTableLayout("Company", "Sales"), cached)
+                    workbook.AddPivotChart("Summary", "SalesPivot", New ExcelRange("Charts", "B2:L18"), "Sales chart", ExcelPivotChartType.Column, cached)
+
+                    Dim names = If(sendChart, {"Charts"}, {"Summary", "Sheet1"})
+                    Dim result = If(move, workbook.MoveSheets(names, target), workbook.CopySheets(names, target))
+                    Dim chartBook = If(sendChart, target, workbook)
+                    Dim name = If(sendChart, result.Single().TargetSheetName, "Charts")
+                    Dim svg = System.Text.Encoding.UTF8.GetString(chartBook.ExportWorksheetCharts(name).Single().ToArray())
+                    Assert.That(svg, Does.Contain("East").And.Contain("West"))
+                    If Not sendChart Then
+                        Dim summary = result.Single(Function(item) item.TargetSheetName = "Summary").TargetSheetName
+                        Dim pivot = target.GetPivotTables(summary).Single()
+                        target.RefreshPivotTable(summary, pivot.Name, cached)
+                        Assert.That(target.LookupCellValue(Of Double)(summary, 7, 2, cached), [Is].EqualTo(16))
+                    End If
+                    Assert.That(chartBook.SheetNames(), Does.Contain(name))
+                    chartBook.SaveCopyAs(chartPath, SaveOptionsForDisabledCalculationEngines.NoReset)
+                End Using
+                excel = CreateInstance(chartPath, OpenMode.OpenExistingFile, options)
+                Dim sheet = DirectCast(excel.Workbook.Worksheets.Item("Charts"), NativeExcel.Worksheet)
+                Dim chart = DirectCast(sheet.ChartObjects(1), NativeExcel.ChartObject).Chart
+                If linked Then
+                    Assert.That(chart.PivotLayout.PivotTable.Name, [Is].EqualTo("SalesPivot"))
+                Else
+                    Assert.That(chart.PivotLayout, [Is].Null)
+                    Dim series = DirectCast(chart.SeriesCollection(1), NativeExcel.Series)
+                    Assert.That(DirectCast(series.Values, Array).Cast(Of Object)().Select(Function(value) CDbl(value)), [Is].EqualTo({4.0, 12.0}))
+                End If
+            Finally
+                If excel IsNot Nothing AndAlso Not excel.IsClosed Then excel.Close()
+                File.Delete(chartPath)
             End Try
         End Sub
 

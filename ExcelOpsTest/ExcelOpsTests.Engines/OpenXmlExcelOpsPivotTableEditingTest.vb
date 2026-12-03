@@ -169,6 +169,48 @@ Partial Public Class OpenXmlExcelOpsTest
             [Is].EqualTo(expected))
     End Sub
 
+    Friend Shared ReadOnly PivotItemGroupRows As Object(,) = {
+        {"Region", "Sales"}, {"East", 1}, {"North", 2}, {"West", 3}, {"South", 4}, {"West", 5}
+    }
+
+    <TestCase(False)>
+    <TestCase(True)>
+    Public Sub PivotItemGroupsSurviveRefreshAndIncludeNewUngroupedItems(showMembers As Boolean)
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
+        Const cached = FormulaCalculationMode.UseCachedValueOnly
+        Using snapshot As New MemoryStream()
+            Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+                CreateManualGroupPivot(workbook, showMembers)
+                AssertPivotValueComparisonTotal(workbook, 15)
+                Assert.That(workbook.LookupCellValue(Of Double)(New ExcelCell("Sheet1", "E2", ExcelCell.ValueTypes.All), cached), [Is].EqualTo(3))
+                workbook.SaveCopyTo(snapshot, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            End Using
+            AssertWorkbookSchema(snapshot)
+            snapshot.Position = 0
+            Using workbook As New OpenXmlExcelDataOperations(snapshot, options)
+                Dim group = workbook.GetPivotTableLayout("Sheet1", "SalesPivot").ItemGroups.Single()
+                Assert.That(group.Field, [Is].EqualTo("Territory"))
+                Assert.That(group.Members, [Is].EquivalentTo({"East", "North"}))
+                workbook.WriteCellValue("Sheet1", 2, 0, "Inland")
+                workbook.WriteCellValue("Sheet1", 2, 1, 7)
+                workbook.RefreshPivotTable("Sheet1", "SalesPivot", cached)
+                AssertPivotValueComparisonTotal(workbook, 20)
+                Assert.That(workbook.LookupCellValue(Of Double)(New ExcelCell("Sheet1", "E2", ExcelCell.ValueTypes.All), cached), [Is].EqualTo(1))
+                Assert.That(workbook.GetPivotTableLayout("Sheet1", "SalesPivot").ItemGroups.Single().Members, [Is].EquivalentTo({"East", "North"}))
+            End Using
+        End Using
+    End Sub
+
+    Friend Shared Sub CreateManualGroupPivot(workbook As OpenXmlExcelDataOperations, showMembers As Boolean)
+        workbook.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), PivotItemGroupRows)
+        Dim layout As New ExcelPivotTableLayout(If(showMembers, {"Territory", "Region"}, {"Territory"}),
+            {New ExcelPivotValueField("Sales")}) With {
+                .ItemGroups = {New ExcelPivotItemGroup("Region", "Territory", "Coastal", New Object() {"East", "North"})}
+            }
+        workbook.AddPivotTable("SalesPivot", New ExcelRange("Sheet1", "A1:B6"),
+            New ExcelCell("Sheet1", "D1", ExcelCell.ValueTypes.All), layout, FormulaCalculationMode.UseCachedValueOnly)
+    End Sub
+
     <Test>
     Public Sub OversizePivotRangeIsRejectedBeforeGeneratingItsRecordCache()
         Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite) With {
@@ -579,6 +621,38 @@ Partial Public Class OpenXmlExcelOpsTest
                     Select(Function(item) item.FillColor.ToRGBValues()).ToArray()
                 Assert.That(colors.Any(Function(rgb) Math.Abs(rgb.Item1 - &HC0 / 255.0) < 0.01 AndAlso
                     Math.Abs(rgb.Item2 - &HE6 / 255.0) < 0.01 AndAlso Math.Abs(rgb.Item3 - &HF5 / 255.0) < 0.01), [Is].True)
+            End Using
+        End Using
+    End Sub
+
+    <TestCase(False)>
+    <TestCase(True)>
+    Public Sub StandalonePivotChartTransferRetainsStaticSeries(move As Boolean)
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
+        Const cached = FormulaCalculationMode.UseCachedValueOnly
+        Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options),
+              target As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options),
+              snapshot As New MemoryStream()
+            workbook.AddSheet("Charts")
+            workbook.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), PivotItemGroupRows)
+            workbook.AddPivotTable("SourcePivot", New ExcelRange("Sheet1", "A1:B6"),
+                New ExcelCell("Sheet1", "D1", ExcelCell.ValueTypes.All), New ExcelPivotTableLayout("Region", "Sales"), cached)
+            workbook.AddPivotChart("Sheet1", "SourcePivot", New ExcelRange("Charts", "B2:L18"), "Sales chart", ExcelPivotChartType.Column, cached)
+
+            Dim result = If(move, workbook.MoveSheet("Charts", target), workbook.CopySheet("Charts", target))
+            Assert.That(workbook.SheetNames().Contains("Charts"), [Is].EqualTo(Not move))
+            Assert.That(workbook.GetPivotTables("Sheet1").Single().Name, [Is].EqualTo("SourcePivot"))
+            target.SaveCopyTo(snapshot, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            AssertWorkbookSchema(snapshot)
+            snapshot.Position = 0
+            Using saved = SpreadsheetDocument.Open(snapshot, False)
+                Dim chart = saved.WorkbookPart.WorksheetParts.Select(Function(part) part.DrawingsPart).
+                    Where(Function(part) part IsNot Nothing).Single().ChartParts.Single().ChartSpace
+                Assert.That(chart.Descendants(Of DocumentFormat.OpenXml.Drawing.Charts.PivotSource)(), [Is].Empty)
+                Assert.That(chart.Descendants(Of DocumentFormat.OpenXml.Drawing.Charts.Formula)(), [Is].Empty)
+                Assert.That(chart.Descendants(Of DocumentFormat.OpenXml.Drawing.Charts.NumberLiteral)().Single().
+                    Descendants(Of DocumentFormat.OpenXml.Drawing.Charts.NumericValue)().Select(Function(item) item.Text),
+                    [Is].EqualTo({"1", "2", "4", "8"}))
             End Using
         End Using
     End Sub

@@ -15,10 +15,10 @@ Namespace ExcelOps
             Dim field = PivotFieldIndex(report.Fields, definitions(0).Field)
             Dim sourceAxis As PivotAxis = Nothing
             If Not report.RowFields.Concat(report.ColumnFields).Contains(field) OrElse Not report.Axes.TryGetValue(field, sourceAxis) OrElse
-                report.DateGroups.Fields.Count > 0 OrElse
+                report.DateGroups.Fields.Count > 0 OrElse report.ItemGroups.Fields.Count > 0 OrElse
                 If(report.Layout.ValueFilters?.Count, 0) > 0 OrElse report.VisibleItems.ContainsKey(field) OrElse
                 report.Measures.Any(Function(item) item.Aggregation <> ExcelPivotAggregation.Sum OrElse item.Display <> ExcelPivotValueDisplay.Normal) Then
-                Throw UnsupportedOperation("Using calculated items with calendar groups, ranked or filtered items on the calculated field, or values other than normal Sum values")
+                Throw UnsupportedOperation("Using calculated items with grouped fields, ranked or filtered items on the calculated field, or values other than normal Sum values")
             End If
             Dim labels As New HashSet(Of String)(sourceAxis.Items.OfType(Of String)(), StringComparer.OrdinalIgnoreCase)
             Dim result As New List(Of PivotCalculatedItem)

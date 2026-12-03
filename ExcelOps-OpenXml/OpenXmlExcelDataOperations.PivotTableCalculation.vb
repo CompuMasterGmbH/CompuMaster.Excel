@@ -80,6 +80,10 @@ Namespace ExcelOps
             For Each grouped In If(layout.DateGroups, Array.Empty(Of ExcelPivotDateGroup)())
                 headers.Add(grouped.Field)
             Next
+            Dim manualGroups = PreparePivotItemGroups(layout, fieldCount, dateGroups, fields, values)
+            For Each grouped In manualGroups.Fields.Keys
+                headers.Add(fields(grouped))
+            Next
             Dim calculatedFields = PreparePivotCalculatedFields(layout, fieldCount, dateGroups, fields)
             For Each definition In If(layout.CalculatedFields, Array.Empty(Of ExcelPivotCalculatedField)())
                 headers.Add(definition.Name)
@@ -103,6 +107,7 @@ Namespace ExcelOps
                     If Not [Enum].IsDefined(GetType(ExcelPivotAggregation), item.Aggregation) OrElse
                         Not [Enum].IsDefined(GetType(ExcelPivotValueDisplay), item.Display) Then Throw New ArgumentOutOfRangeException(NameOf(layout))
                     Dim field = PivotFieldIndex(fields, item.Field)
+                    If manualGroups.Fields.ContainsKey(field) Then Throw UnsupportedOperation("Using a grouped PivotTable item as a measure")
                     If calculatedFields.ContainsKey(field) AndAlso item.Aggregation <> ExcelPivotAggregation.Sum Then
                         Throw UnsupportedOperation("Using a non-sum aggregate for a calculated PivotTable field")
                     End If
@@ -131,13 +136,14 @@ Namespace ExcelOps
             Dim items = axes.ToDictionary(Function(field) field,
                 Function(field) If(dateGroups.Fields.ContainsKey(field),
                     New PivotAxis(dateGroups.Fields(field).Labels, descending.Contains(field)),
-                    New PivotAxis(values, field, culture, descending:=descending.Contains(field))))
+                    New PivotAxis(values, field, culture, manualGroups.AdditionalItems(field), descending:=descending.Contains(field))))
             Dim selections As New List(Of PivotFilter)
             For index = 0 To filters.Length - 1
                 Dim field = filterFields(index)
                 Dim isCalendarGroup = dateGroups.Fields.ContainsKey(field)
                 Dim selected = filters(index).SelectedValues.Select(Function(value) NormalizePivotFilterValue(value, isCalendarGroup)).ToArray()
-                Dim axis = If(selected.Length = 0 OrElse isCalendarGroup, items(field), New PivotAxis(values, field, culture, selected))
+                Dim axis = If(selected.Length = 0 OrElse isCalendarGroup OrElse manualGroups.HasField(field),
+                    items(field), New PivotAxis(values, field, culture, selected))
                 items(field) = axis
                 selections.Add(New PivotFilter With {.Field = field, .Selection = New HashSet(Of Integer)(selected.Select(AddressOf axis.IndexOf))})
             Next
@@ -152,20 +158,21 @@ Namespace ExcelOps
                 If filter.SelectedValues.Count = 0 Then Continue For
                 Dim isCalendarGroup = dateGroups.Fields.ContainsKey(field)
                 Dim selected = filter.SelectedValues.Select(Function(value) NormalizePivotFilterValue(value, isCalendarGroup)).ToArray()
-                Dim axis = If(isCalendarGroup, items(field), New PivotAxis(values, field, culture, selected, descending.Contains(field)))
+                Dim axis = If(isCalendarGroup OrElse manualGroups.HasField(field),
+                    items(field), New PivotAxis(values, field, culture, selected, descending.Contains(field)))
                 items(field) = axis
                 visibleItems.Add(field, New PivotFilter With {.Field = field, .Selection = New HashSet(Of Integer)(selected.Select(AddressOf axis.IndexOf))})
             Next
 
             Dim nativeDateFields = Enumerable.Range(0, fieldCount).Where(
                 Function(field) dateCounts(field) = dataRows AndAlso Not items.ContainsKey(field) AndAlso
-                    Not dateGroups.Sources.ContainsKey(field) AndAlso Not measures.Any(Function(measure) measure.Field = field)).
+                    Not dateGroups.Sources.ContainsKey(field) AndAlso Not manualGroups.HasField(field) AndAlso Not measures.Any(Function(measure) measure.Field = field)).
                 ToDictionary(Function(field) field, Function(field) New PivotAxis(values, field, culture))
             Dim report As New PivotReport With {.Name = name, .Source = source, .SourceName = sourceName, .Values = values,
                 .NativeDateFields = nativeDateFields, .Date1904 = date1904,
                 .Fields = fields, .Target = target, .Layout = layout, .RowFields = rowFields, .ColumnFields = columnFields,
                 .Measures = measures, .Axes = items, .Filters = selections.ToArray(), .VisibleItems = visibleItems, .DescendingFields = descending,
-                .DateGroups = dateGroups, .SourceFieldCount = fieldCount, .CalculatedFields = calculatedFields,
+                .DateGroups = dateGroups, .ItemGroups = manualGroups, .SourceFieldCount = fieldCount, .CalculatedFields = calculatedFields,
                 .Calculation = If(calculatedFields.Count > 0, New FormulaCalculation(Me), Nothing)}
             Dim dependencies = calculatedFields.Values.SelectMany(Function(item) item.Dependencies).Distinct().ToArray()
             report.CalculatedItems = PreparePivotCalculatedItems(report, culture)
@@ -461,6 +468,7 @@ Namespace ExcelOps
             Friend DescendingFields As HashSet(Of Integer)
             Friend ValueFilters As PivotValueFilter()
             Friend DateGroups As PivotDateGroups
+            Friend ItemGroups As PivotItemGroups
             Friend NativeDateFields As Dictionary(Of Integer, PivotAxis)
             Friend Date1904 As Boolean
             Friend DateFilters As PivotDateSelection()

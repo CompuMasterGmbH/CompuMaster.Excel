@@ -100,10 +100,11 @@ Namespace ExcelOps
 
         Private Function PreparePivotChartTransfers(assigned As Dictionary(Of String, String),
                                                      pivots As Dictionary(Of WorksheetPart, PivotTransfer()),
-                                                     formulaMode As CopyWorksheetFormulaMode) As Dictionary(Of Uri, String)
+                                                     formulaMode As CopyWorksheetFormulaMode, move As Boolean) As Dictionary(Of Uri, String)
             Dim result As New Dictionary(Of Uri, String)
             For Each reference In WorkbookSheets()
                 Dim transferred = assigned.ContainsKey(reference.Name.Value)
+                If Not transferred AndAlso Not move Then Continue For
                 Dim sheet = WorkbookPart.GetPartById(reference.Id.Value)
                 Dim drawing = If(TryCast(sheet, WorksheetPart)?.DrawingsPart, TryCast(sheet, ChartsheetPart)?.DrawingsPart)
                 If drawing Is Nothing Then Continue For
@@ -113,16 +114,47 @@ Namespace ExcelOps
                     Dim target = pivots.SelectMany(Function(pair) pair.Value).
                         SingleOrDefault(Function(plan) SamePivotChartSource(source, plan.OriginalSheet, plan.Definition.Name.Value))
                     If Not transferred AndAlso target Is Nothing Then Continue For
-                    Dim assignedReport As String = Nothing
-                    If Not transferred OrElse target Is Nothing OrElse source.Sheet Is Nothing OrElse
-                        Not assigned.TryGetValue(source.Sheet, assignedReport) OrElse formulaMode <> CopyWorksheetFormulaMode.ExcelCompatible Then
-                        Throw UnsupportedOperation("Transferring a PivotChart requires its drawing, local PivotTable and source range in the same Excel-compatible operation")
+                    If source.Sheet Is Nothing OrElse formulaMode <> CopyWorksheetFormulaMode.ExcelCompatible Then
+                        Throw UnsupportedOperation("Transferring a PivotChart requires a local report reference and an Excel-compatible operation")
                     End If
-                    result(chart.Uri) = PivotChartSourceName(assignedReport, target.Name)
+                    ' A missing target name means the chart keeps a static snapshot of its displayed series.
+                    result(chart.Uri) = If(transferred AndAlso target IsNot Nothing,
+                        PivotChartSourceName(assigned(source.Sheet), target.Name), Nothing)
                 Next
             Next
             Return result
         End Function
+
+        Private Sub DetachTransferredPivotChart(chart As ChartXml.ChartSpace)
+            chart.RemoveAllChildren(Of ChartXml.PivotSource)()
+            For Each extension In chart.Descendants().Where(Function(item) item.LocalName = "ext" AndAlso
+                String.Equals(PivotAttributeValue(item, "uri"), "{781A3756-C4B2-4CAC-9D66-4F8BD8637D16}", StringComparison.OrdinalIgnoreCase)).ToArray()
+                Dim container = extension.Parent
+                extension.Remove()
+                If Not container.HasChildren Then container.Remove()
+            Next
+            For Each formula In chart.Descendants(Of ChartXml.Formula)().ToArray()
+                Dim reference = formula.Parent
+                Dim parent = reference.Parent
+                Dim cache = reference.GetFirstChild(Of ChartXml.StringCache)()
+                Dim numbers = reference.GetFirstChild(Of ChartXml.NumberingCache)()
+                If TypeOf parent Is ChartXml.SeriesText AndAlso cache IsNot Nothing Then
+                    Dim caption = cache.Descendants(Of ChartXml.NumericValue)().FirstOrDefault()?.Text
+                    parent.ReplaceChild(New ChartXml.NumericValue(If(caption, String.Empty)), reference)
+                ElseIf TypeOf parent Is ChartXml.ChartText AndAlso cache IsNot Nothing Then
+                    Dim caption = cache.Descendants(Of ChartXml.NumericValue)().FirstOrDefault()?.Text
+                    Dim text As New DocumentFormat.OpenXml.Drawing.Text(If(caption, String.Empty))
+                    parent.ReplaceChild(New ChartXml.RichText(New DocumentFormat.OpenXml.Drawing.BodyProperties(),
+                        New DocumentFormat.OpenXml.Drawing.Paragraph(New DocumentFormat.OpenXml.Drawing.Run(text))), reference)
+                ElseIf cache IsNot Nothing Then
+                    parent.ReplaceChild(New ChartXml.StringLiteral(cache.ChildElements.Select(Function(item) item.CloneNode(True))), reference)
+                ElseIf numbers IsNot Nothing Then
+                    parent.ReplaceChild(New ChartXml.NumberLiteral(numbers.ChildElements.Select(Function(item) item.CloneNode(True))), reference)
+                Else
+                    Throw UnsupportedOperation("Transferring a PivotChart separately requires cached single-level chart series data")
+                End If
+            Next
+        End Sub
 
         Private Shared Sub RemapPivotNumberFormats(root As OpenXmlElement, styles As WorksheetStyleTransfer)
             If styles Is Nothing Then Return

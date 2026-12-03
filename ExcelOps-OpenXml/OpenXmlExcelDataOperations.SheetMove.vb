@@ -22,7 +22,8 @@ Namespace ExcelOps
                                           Optional formulaWorkbook As WorkbookPart = Nothing,
                                           Optional observeName As Action(Of String, String) = Nothing,
                                           Optional allowConditionalFormatting As Boolean = False,
-                                          Optional allowPivotControls As Boolean = False)
+                                          Optional allowPivotControls As Boolean = False,
+                                          Optional pivotCharts As Dictionary(Of Uri, String) = Nothing)
             For Each sheet In book.Workbook.Sheets.Elements(Of Sheet)()
                 Dim name = sheet.Name.Value
                 If excluded IsNot Nothing AndAlso excluded.ContainsKey(name) Then Continue For
@@ -60,14 +61,14 @@ Namespace ExcelOps
                     Dim drawing = worksheet.DrawingsPart
                     If drawing IsNot Nothing Then
                         Dim charts = PrepareDrawingChartCopy(drawing, name, CopyWorksheetFormulaMode.ExcelCompatible, rewriteQualifier,
-                                                            move:=True, retained:=True, formulaWorkbook:=formulaWorkbook,
+                                                            move:=True, retained:=True, formulaWorkbook:=formulaWorkbook, pivotCharts:=pivotCharts,
                                                             pivotControlViews:=If(allowPivotControls, PivotControlViewNames(worksheet), Nothing))
                         SaveTransferredCharts(drawing, charts)
                     End If
                 Else
                     Dim chartSheet = DirectCast(part, ChartsheetPart)
                     Dim charts = PrepareChartSheetCopy(chartSheet, name, CopyWorksheetFormulaMode.ExcelCompatible, rewriteQualifier,
-                                                       move:=True, retained:=True, formulaWorkbook:=formulaWorkbook)
+                                                       move:=True, retained:=True, formulaWorkbook:=formulaWorkbook, pivotCharts:=pivotCharts)
                     SaveTransferredCharts(chartSheet.DrawingsPart, charts)
                 End If
             Next

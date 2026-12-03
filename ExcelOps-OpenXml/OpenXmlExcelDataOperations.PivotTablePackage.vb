@@ -222,6 +222,13 @@ Namespace ExcelOps
                         New XAttribute("formula", calculated.Formula), New XAttribute("databaseField", 0)))
                     Continue For
                 End If
+                Dim manual As PivotItemGroupField = Nothing
+                If report.ItemGroups.Fields.TryGetValue(index, manual) Then
+                    Dim groupAxis As PivotAxis = Nothing
+                    axes.TryGetValue(index, groupAxis)
+                    fields.Add(PivotItemGroupCacheField(report, manual, groupAxis))
+                    Continue For
+                End If
                 Dim derived As PivotDateField = Nothing
                 Dim dates As PivotDateSource = Nothing
                 If report.DateGroups.Fields.TryGetValue(index, derived) Then
@@ -255,7 +262,11 @@ Namespace ExcelOps
                             dayItems.Select(Function(day) PivotValueXml(day)))))
                     Continue For
                 End If
-                axes.TryGetValue(index, axis)
+                If report.ItemGroups.Sources.TryGetValue(index, manual) Then
+                    axis = manual.SourceItems
+                Else
+                    axes.TryGetValue(index, axis)
+                End If
                 Dim items = PivotElement("sharedItems")
                 Dim kinds As New HashSet(Of String)(StringComparer.Ordinal)
                 Dim numeric As Boolean = True
@@ -281,7 +292,8 @@ Namespace ExcelOps
                             Return element
                         End Function))
                 End If
-                fields.Add(PivotElement("cacheField", New XAttribute("name", EncodeText(report.Fields(index))), New XAttribute("numFmtId", 0), items))
+                fields.Add(PivotElement("cacheField", New XAttribute("name", EncodeText(report.Fields(index))), New XAttribute("numFmtId", 0), items,
+                    If(manual Is Nothing, Nothing, PivotElement("fieldGroup", New XAttribute("par", manual.Target)))))
             Next
             cache.Add(fields)
             If report.CalculatedItems.Length > 0 Then
@@ -304,7 +316,10 @@ Namespace ExcelOps
                         Dim value = report.Values(row, index)
                         Dim axis As PivotAxis = Nothing
                         Dim dates As PivotDateSource = Nothing
-                        If report.DateGroups.Sources.TryGetValue(index, dates) Then
+                        Dim manual As PivotItemGroupField = Nothing
+                        If report.ItemGroups.Sources.TryGetValue(index, manual) Then
+                            axis = manual.SourceItems
+                        ElseIf report.DateGroups.Sources.TryGetValue(index, dates) Then
                             axis = dates.Axis
                         ElseIf Not report.NativeDateFields.TryGetValue(index, axis) Then
                             axes.TryGetValue(index, axis)

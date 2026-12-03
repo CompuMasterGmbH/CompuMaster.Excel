@@ -281,7 +281,7 @@ Namespace ExcelOps
             For Each field In reports.SelectMany(Function(report) report.Axes.Keys).Distinct().ToArray()
                 Dim index = field
                 Dim related = reports.Where(Function(report) report.Axes.ContainsKey(index)).ToArray()
-                If field = calculatedAxis OrElse reports(0).DateGroups.Fields.ContainsKey(field) Then
+                If field = calculatedAxis OrElse reports(0).DateGroups.Fields.ContainsKey(field) OrElse reports(0).ItemGroups.HasField(field) Then
                     axes.Add(field, related(0).Axes(field))
                     Continue For
                 End If
@@ -364,6 +364,7 @@ Namespace ExcelOps
             If pivotFields Is Nothing OrElse pivotFields.Length <> cacheFields.Length Then Throw New IO.InvalidDataException("A PivotTable has inconsistent field lists.")
             Dim fields = cacheFields.Select(Function(field) DecodeText(field.Name.Value)).ToArray()
             Dim dateGroups = ReadPivotDateGroups(cacheFields, fields)
+            Dim itemGroups = ReadPivotItemGroups(cacheFields, fields)
             Dim columnIndexes = If(columns, Array.Empty(Of String)()).Where(Function(item) item <> "-2").Select(
                 Function(item) PivotStoredFieldIndex(fields, item)).ToArray()
             Dim rowIndexes = rows.Select(Function(item) PivotStoredFieldIndex(fields, item)).ToArray()
@@ -432,7 +433,7 @@ Namespace ExcelOps
             Return New ExcelPivotTableLayout(rowIndexes.Select(Function(index) fields(index)), values) With {
                 .ColumnFields = columnIndexes.Select(Function(index) fields(index)).ToArray(), .ReportFilters = filters,
                 .AxisFilters = visibleItems, .DescendingFields = descending, .ValueFilters = valueFilters, .DateGroups = dateGroups,
-                .DateFilters = dateFilters, .CalculatedItems = ReadPivotCalculatedItems(cache, cacheFields),
+                .DateFilters = dateFilters, .ItemGroups = itemGroups, .CalculatedItems = ReadPivotCalculatedItems(cache, cacheFields),
                 .CalculatedFields = cacheFields.Where(Function(field) field.Formula IsNot Nothing).
                     Select(Function(field) New ExcelPivotCalculatedField(DecodeText(field.Name.Value), field.Formula.Value)).ToArray(),
                 .ShowRowSubtotals = ReadPivotSubtotals(pivotFields, rowIndexes),
@@ -588,10 +589,11 @@ Namespace ExcelOps
             For index = 0 To cache.Length - 1
                 Dim group = cache(index).GetFirstChild(Of FieldGroup)()
                 If group Is Nothing OrElse Not group.HasChildren Then Continue For
+                If group.GetFirstChild(Of DiscreteProperties)() IsNot Nothing Then Continue For
                 Dim range = group.GetFirstChild(Of RangeProperties)()
                 Dim baseField = PivotAttributeValue(group, "base")
                 If range Is Nothing OrElse baseField Is Nothing Then
-                    Throw UnsupportedOperation("Refreshing a PivotTable with manual grouping")
+                    Throw UnsupportedOperation("Refreshing a PivotTable with this grouping")
                 End If
                 Dim period As ExcelPivotDatePeriod
                 Select Case PivotAttributeValue(range, "groupBy")

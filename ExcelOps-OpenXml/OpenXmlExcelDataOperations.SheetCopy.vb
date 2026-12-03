@@ -53,7 +53,7 @@ Namespace ExcelOps
             Dim pivotControls = PreparePivotControlTransfers(assigned, destination, formulaMode, move, tables, retainedCaches)
             Dim pivotControlNames As New HashSet(Of String)(pivotControls.RemovedControls.Select(Function(control) control.Name), StringComparer.OrdinalIgnoreCase)
             Dim pivots = PreparePivotTransfers(assigned, destination, move, tables, formulaMode, retainedCaches)
-            Dim pivotCharts = PreparePivotChartTransfers(assigned, pivots, formulaMode)
+            Dim pivotCharts = PreparePivotChartTransfers(assigned, pivots, formulaMode, move)
             Dim workbook = WorkbookPart.Workbook
             Dim sheetOrder = WorkbookSheets()
             Dim names As New TransferNamePlan(workbook, destination.WorkbookPart.Workbook, sheetOrder, assigned)
@@ -257,7 +257,7 @@ Namespace ExcelOps
                                         Throw UnsupportedOperation("Moving a PivotTable control whose cache name is also used in a retained formula")
                                     End If
                                     names.ValidateRetainedReference(identifier, qualifier)
-                                End Sub, allowPivotControls:=True)
+                                End Sub, allowPivotControls:=True, pivotCharts:=pivotCharts)
                             sourceLinks.ApplyTo(bookPart)
                             RemoveTransferredPivotControls(bookPart, pivotControls, assigned)
                             RetargetRetainedPivotSources(bookPart, retainedCaches)
@@ -381,9 +381,13 @@ Namespace ExcelOps
                 Dim chartSpace = DirectCast(sourceChart.CloneNode(True), ChartXml.ChartSpace)
                 Dim pivotTarget As String = Nothing
                 If pivotCharts IsNot Nothing AndAlso pivotCharts.TryGetValue(chart.Uri, pivotTarget) Then
-                    Dim link = TryCast(chartSpace.GetFirstChild(Of ChartXml.PivotSource)()?.FirstChild, OpenXmlLeafTextElement)
-                    If link Is Nothing Then Throw New InvalidDataException("A linked PivotChart has no source name.")
-                    link.Text = pivotTarget
+                    If pivotTarget Is Nothing Then
+                        DetachTransferredPivotChart(chartSpace)
+                    Else
+                        Dim link = TryCast(chartSpace.GetFirstChild(Of ChartXml.PivotSource)()?.FirstChild, OpenXmlLeafTextElement)
+                        If link Is Nothing Then Throw New InvalidDataException("A linked PivotChart has no source name.")
+                        link.Text = pivotTarget
+                    End If
                 End If
                 Dim formulas = chartSpace.Descendants(Of ChartXml.Formula)().ToArray()
                 If formulas.Length > 0 AndAlso Not retained Then ValidateCopiedFormulaContext(move)

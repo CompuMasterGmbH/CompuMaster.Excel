@@ -1,5 +1,31 @@
 ﻿Namespace ExcelOps
 
+    ''' <summary>Defines a named group of source values in a classic PivotTable.</summary>
+    Public NotInheritable Class ExcelPivotItemGroup
+        ''' <summary>Creates a group in a derived PivotTable field.</summary>
+        ''' <param name="sourceField">Header of the original source column.</param>
+        ''' <param name="field">Name of the derived field to use in a report layout.</param>
+        ''' <param name="caption">Label shown for the grouped values.</param>
+        ''' <param name="members">The original source values that belong to the group.</param>
+        Public Sub New(sourceField As String, field As String, caption As String, members As IEnumerable(Of Object))
+            If members Is Nothing Then Throw New ArgumentNullException(NameOf(members))
+            Me.SourceField = sourceField
+            Me.Field = field
+            Me.Caption = caption
+            Me.Members = Array.AsReadOnly(members.ToArray())
+            If Me.Members.Count = 0 Then Throw New ArgumentException("Expected at least one group member.", NameOf(members))
+        End Sub
+
+        ''' <summary>Gets the header of the original source column.</summary>
+        Public ReadOnly Property SourceField As String
+        ''' <summary>Gets the name of the derived field.</summary>
+        Public ReadOnly Property Field As String
+        ''' <summary>Gets the label assigned to the grouped values.</summary>
+        Public ReadOnly Property Caption As String
+        ''' <summary>Gets the original values assigned to the group.</summary>
+        Public ReadOnly Property Members As IReadOnlyList(Of Object)
+    End Class
+
     ''' <summary>Defines the worksheet fields and appearance of a classic PivotTable.</summary>
     Public NotInheritable Class ExcelPivotTableLayout
 
@@ -25,6 +51,7 @@
             DescendingFields = Array.Empty(Of String)()
             ValueFilters = Array.Empty(Of ExcelPivotValueFilter)()
             DateGroups = Array.Empty(Of ExcelPivotDateGroup)()
+            ItemGroups = Array.Empty(Of ExcelPivotItemGroup)()
             DateFilters = Array.Empty(Of ExcelPivotDateFilter)()
             CalculatedFields = Array.Empty(Of ExcelPivotCalculatedField)()
             CalculatedItems = Array.Empty(Of ExcelPivotCalculatedItem)()
@@ -102,11 +129,14 @@
         ''' <summary>Gets or sets the row or column fields ordered by decreasing labels.</summary>
         Public Property DescendingFields As IReadOnlyList(Of String)
 
-        ''' <summary>Gets or sets the top and bottom group-count filters, in application order.</summary>
+        ''' <summary>Gets or sets the filters on aggregated group values, in application order.</summary>
         Public Property ValueFilters As IReadOnlyList(Of ExcelPivotValueFilter)
 
         ''' <summary>Gets or sets the derived calendar fields available to the report.</summary>
         Public Property DateGroups As IReadOnlyList(Of ExcelPivotDateGroup)
+
+        ''' <summary>Gets or sets the named groups of original source items available to the report.</summary>
+        Public Property ItemGroups As IReadOnlyList(Of ExcelPivotItemGroup)
 
         ''' <summary>Gets or sets inclusive calendar date filters applied to the source records.</summary>
         Public Property DateFilters As IReadOnlyList(Of ExcelPivotDateFilter)
