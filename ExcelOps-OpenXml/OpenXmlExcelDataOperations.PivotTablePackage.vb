@@ -426,12 +426,23 @@ Namespace ExcelOps
                         New XElement(spreadsheet2010 + "pivotFilter", New XAttribute("useWholeDay", 1))))))
             Next
             For Each item In report.ValueFilters
-                filters.Add(PivotElement("filter", New XAttribute("fld", item.Field), New XAttribute("type", "count"),
+                Dim rule = item.Rule
+                Dim type = "count"
+                Dim criterion As XElement
+                If rule.Comparison.HasValue Then
+                    type = "value" & rule.Comparison.ToString()
+                    criterion = PivotValueComparisonXml(rule)
+                Else
+                    If rule.Ranking.HasValue Then type = ExcelStyleToken(rule.Ranking.ToString())
+                    Dim threshold = If(rule.Ranking.HasValue, rule.Value, rule.Count)
+                    criterion = PivotElement("top10", New XAttribute("val", threshold), New XAttribute("filterVal", threshold),
+                        If(rule.TakeLowest, New XAttribute("top", 0), Nothing),
+                        If(rule.Ranking.HasValue AndAlso rule.Ranking.Value = ExcelPivotRanking.Percent, New XAttribute("percent", 1), Nothing))
+                End If
+                filters.Add(PivotElement("filter", New XAttribute("fld", item.Field), New XAttribute("type", type),
                     New XAttribute("evalOrder", filters.Count - 1), New XAttribute("id", filters.Count + 1),
                     New XAttribute("iMeasureFld", item.Measure), PivotElement("autoFilter", New XAttribute("ref", "A1"),
-                        PivotElement("filterColumn", New XAttribute("colId", 0), PivotElement("top10",
-                            New XAttribute("val", item.Count), New XAttribute("filterVal", item.Count),
-                            If(item.TakeLowest, New XAttribute("top", 0), Nothing))))))
+                        PivotElement("filterColumn", New XAttribute("colId", 0), criterion))))
             Next
             If filters.Count > 0 Then definition.Add(PivotElement("filters", New XAttribute("count", filters.Count), filters))
             If measuresOnly Then
@@ -441,6 +452,25 @@ Namespace ExcelOps
                     New XElement(PivotSlicerNamespace + "pivotTableDefinition", New XAttribute("hideValuesRow", 1)))))
             End If
             Return definition
+        End Function
+
+        Private Shared Function PivotValueComparisonXml(rule As ExcelPivotValueFilter) As XElement
+            Dim operators = PivotValueComparisonOperators(rule.Comparison.Value)
+            Dim comparison = PivotElement("customFilters",
+                If(rule.Comparison.Value = ExcelRuleOperator.Between, New XAttribute("and", 1), Nothing),
+                PivotElement("customFilter", New XAttribute("operator", operators(0)), New XAttribute("val", rule.Value)))
+            If rule.UpperValue.HasValue Then
+                comparison.Add(PivotElement("customFilter", New XAttribute("operator", operators(1)), New XAttribute("val", rule.UpperValue.Value)))
+            End If
+            Return comparison
+        End Function
+
+        Private Shared Function PivotValueComparisonOperators(comparison As ExcelRuleOperator) As String()
+            Select Case comparison
+                Case ExcelRuleOperator.Between : Return {"greaterThanOrEqual", "lessThanOrEqual"}
+                Case ExcelRuleOperator.NotBetween : Return {"lessThan", "greaterThan"}
+                Case Else : Return {ExcelStyleToken(comparison.ToString())}
+            End Select
         End Function
 
         Private Shared Function PivotFieldListXml(name As String, fields As Integer()) As XElement

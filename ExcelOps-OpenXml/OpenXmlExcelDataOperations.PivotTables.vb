@@ -464,22 +464,74 @@ Namespace ExcelOps
             If filters Is Nothing Then Return Array.Empty(Of ExcelPivotValueFilter)()
             Dim result As New List(Of ExcelPivotValueFilter)
             For Each filter In filters.ChildElements
-                If PivotAttributeValue(filter, "type") = "dateBetween" Then Continue For
-                Dim selection = filter.GetFirstChild(Of AutoFilter)()?.GetFirstChild(Of FilterColumn)()?.GetFirstChild(Of Top10)()
-                Dim count As Integer
-                If PivotAttributeValue(filter, "type") <> "count" OrElse selection Is Nothing OrElse PivotTrue(selection, "percent") OrElse
-                    Not Integer.TryParse(PivotAttributeValue(selection, "val"), count) OrElse count < 1 Then
+                Dim type = PivotAttributeValue(filter, "type")
+                If type = "dateBetween" Then Continue For
+                If type Is Nothing OrElse (type <> "count" AndAlso type <> "percent" AndAlso type <> "sum" AndAlso
+                    Not type.StartsWith("value", StringComparison.Ordinal)) Then
                     Throw UnsupportedOperation("Refreshing a PivotTable with this value filter")
                 End If
+                Dim column = filter.GetFirstChild(Of AutoFilter)()?.GetFirstChild(Of FilterColumn)()
                 Dim field = fields(PivotStoredFieldIndex(fields, PivotAttributeValue(filter, "fld")))
                 Dim index As Integer
                 If Not Integer.TryParse(PivotAttributeValue(filter, "iMeasureFld"), index) OrElse index < 0 OrElse index >= values.Length Then
                     Throw New IO.InvalidDataException("A PivotTable filter points outside the value fields.")
                 End If
-                Dim top = PivotAttributeValue(selection, "top")
-                result.Add(New ExcelPivotValueFilter(field, values(index).Caption, count, top = "0" OrElse top = "false"))
+                Dim caption = values(index).Caption
+                If type.StartsWith("value", StringComparison.Ordinal) Then
+                    result.Add(ReadPivotValueComparison(field, caption, type, column?.GetFirstChild(Of CustomFilters)()))
+                Else
+                    result.Add(ReadPivotRankingFilter(field, caption, type, column?.GetFirstChild(Of Top10)()))
+                End If
             Next
             Return result
+        End Function
+
+        Private Function ReadPivotRankingFilter(field As String, caption As String, type As String, selection As Top10) As ExcelPivotValueFilter
+            Dim threshold As Double
+            Dim percent = type = "percent"
+            If selection Is Nothing OrElse PivotTrue(selection, "percent") <> percent OrElse
+                Not Double.TryParse(PivotAttributeValue(selection, "val"), Globalization.NumberStyles.Float,
+                    Globalization.CultureInfo.InvariantCulture, threshold) OrElse Double.IsNaN(threshold) OrElse
+                Double.IsInfinity(threshold) OrElse threshold < 0 OrElse (percent AndAlso threshold > 100) Then
+                Throw UnsupportedOperation("Refreshing a PivotTable with this value ranking filter")
+            End If
+            Dim top = PivotAttributeValue(selection, "top")
+            Dim takeLowest = top = "0" OrElse top = "false"
+            If type <> "count" Then
+                Return New ExcelPivotValueFilter(field, caption, If(percent, ExcelPivotRanking.Percent, ExcelPivotRanking.Sum), threshold, takeLowest)
+            End If
+            If threshold < 1 OrElse threshold > Integer.MaxValue OrElse threshold <> System.Math.Truncate(threshold) Then
+                Throw UnsupportedOperation("Refreshing a PivotTable with this value ranking filter")
+            End If
+            Return New ExcelPivotValueFilter(field, caption, CInt(threshold), takeLowest)
+        End Function
+
+        Private Function ReadPivotValueComparison(field As String, caption As String, type As String,
+                                                  selections As CustomFilters) As ExcelPivotValueFilter
+            Dim comparison As ExcelRuleOperator
+            If Not [Enum].TryParse(type.Substring("value".Length), comparison) OrElse Not [Enum].IsDefined(GetType(ExcelRuleOperator), comparison) OrElse
+                type <> "value" & comparison.ToString() OrElse selections Is Nothing Then
+                Throw UnsupportedOperation("Refreshing a PivotTable with this value comparison filter")
+            End If
+            Dim operators = PivotValueComparisonOperators(comparison)
+            If selections.ChildElements.Count <> operators.Length OrElse
+                (operators.Length = 2 AndAlso PivotTrue(selections, "and") <> (comparison = ExcelRuleOperator.Between)) Then
+                Throw UnsupportedOperation("Refreshing a PivotTable with this value comparison filter")
+            End If
+            Dim thresholds = operators.Select(
+                Function(comparisonOperator)
+                    Dim condition = selections.Elements(Of CustomFilter)().FirstOrDefault(
+                        Function(item) If(PivotAttributeValue(item, "operator"), "equal") = comparisonOperator)
+                    Dim threshold As Double
+                    If condition Is Nothing OrElse
+                        Not Double.TryParse(PivotAttributeValue(condition, "val"), Globalization.NumberStyles.Float,
+                            Globalization.CultureInfo.InvariantCulture, threshold) Then
+                        Throw UnsupportedOperation("Refreshing a PivotTable with this value comparison filter")
+                    End If
+                    Return threshold
+                End Function).ToArray()
+            Return New ExcelPivotValueFilter(field, caption, comparison, thresholds(0),
+                If(thresholds.Length = 2, CType(thresholds(1), Double?), Nothing))
         End Function
 
         Private Function ReadPivotDateFilters(definition As PivotTableDefinition, fields As String()) As IReadOnlyList(Of ExcelPivotDateFilter)

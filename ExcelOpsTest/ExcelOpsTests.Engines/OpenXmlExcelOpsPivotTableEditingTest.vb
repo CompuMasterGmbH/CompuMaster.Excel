@@ -72,6 +72,103 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
+    Friend Shared ReadOnly PivotValueFilterRows As Object(,) = {
+        {"Region", "Sales"}, {"A", 4}, {"B", 2}, {"B", 5}, {"C", 12}, {"D", 20}
+    }
+
+    <TestCase(ExcelRuleOperator.Equal, 7, 7)>
+    <TestCase(ExcelRuleOperator.NotEqual, 7, 36)>
+    <TestCase(ExcelRuleOperator.LessThan, 7, 4)>
+    <TestCase(ExcelRuleOperator.LessThanOrEqual, 7, 11)>
+    <TestCase(ExcelRuleOperator.GreaterThan, 7, 32)>
+    <TestCase(ExcelRuleOperator.GreaterThanOrEqual, 7, 39)>
+    <TestCase(ExcelRuleOperator.Between, 7, 19, 12)>
+    <TestCase(ExcelRuleOperator.NotBetween, 7, 24, 12)>
+    Public Sub PivotValueComparisonFiltersAggregateGroupsAndRoundTrip(comparison As ExcelRuleOperator, threshold As Integer,
+                                                                     expected As Integer, Optional upper As Integer = -1)
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
+        Const cached = FormulaCalculationMode.UseCachedValueOnly
+        Dim bound = If(upper = -1, Nothing, CType(upper, Double?))
+        Using snapshot As New MemoryStream()
+            Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+                workbook.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), PivotValueFilterRows)
+                Dim layout As New ExcelPivotTableLayout("Region", "Sales") With {
+                    .ValueFilters = {New ExcelPivotValueFilter("Region", "Sum of Sales", comparison, threshold, bound)}
+                }
+                workbook.AddPivotTable("SalesPivot", New ExcelRange("Sheet1", "A1:B6"),
+                    New ExcelCell("Sheet1", "D1", ExcelCell.ValueTypes.All), layout, cached)
+                AssertPivotValueComparisonTotal(workbook, expected)
+                workbook.SaveCopyTo(snapshot, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            End Using
+            AssertWorkbookSchema(snapshot)
+            snapshot.Position = 0
+            Using workbook As New OpenXmlExcelDataOperations(snapshot, options)
+                Dim rule = workbook.GetPivotTableLayout("Sheet1", "SalesPivot").ValueFilters.Single()
+                Assert.That(rule.Comparison, [Is].EqualTo(comparison))
+                Assert.That(rule.Value, [Is].EqualTo(threshold))
+                Assert.That(rule.UpperValue, [Is].EqualTo(bound))
+                workbook.RefreshPivotTable("Sheet1", "SalesPivot", cached)
+                AssertPivotValueComparisonTotal(workbook, expected)
+            End Using
+        End Using
+    End Sub
+
+    Friend Shared ReadOnly PivotCumulativeRankingCases As Object()() = {
+        New Object() {ExcelPivotRanking.Percent, 50.0, False, 4, 7, 12, 20, 32},
+        New Object() {ExcelPivotRanking.Percent, 50.0, True, 4, 7, 12, 20, 23},
+        New Object() {ExcelPivotRanking.Percent, 100.0, False, -10, 1, 7, 20, 20},
+        New Object() {ExcelPivotRanking.Percent, 50.0, False, -10, -8, -2, -1, -11},
+        New Object() {ExcelPivotRanking.Percent, 50.0, True, -10, -8, -2, -1, -18},
+        New Object() {ExcelPivotRanking.Percent, 50.0, False, -4, 1, 1, 2, 0},
+        New Object() {ExcelPivotRanking.Sum, 11.1, True, 4, 7, 12, 20, 23},
+        New Object() {ExcelPivotRanking.Sum, 11.0, True, 4, 7, 12, 20, 11},
+        New Object() {ExcelPivotRanking.Sum, 11.0, False, 4, 7, 12, 12, 12},
+        New Object() {ExcelPivotRanking.Sum, 0.0, False, 4, 7, 12, 20, 20},
+        New Object() {ExcelPivotRanking.Sum, 15.0, True, -10, 1, 7, 20, 18}
+    }
+
+    <TestCaseSource(GetType(OpenXmlExcelOpsTest), NameOf(PivotCumulativeRankingCases))>
+    Public Sub PivotCumulativeRankingRoundTrips(ranking As ExcelPivotRanking, target As Double, lowest As Boolean,
+                                                a As Integer, b As Integer, c As Integer, d As Integer, expected As Integer)
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
+        Using snapshot As New MemoryStream()
+            Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+                CreatePivotWithRanking(workbook, ranking, target, lowest, a, b, c, d)
+                AssertPivotValueComparisonTotal(workbook, expected)
+                workbook.SaveCopyTo(snapshot, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            End Using
+            AssertWorkbookSchema(snapshot)
+            snapshot.Position = 0
+            Using workbook As New OpenXmlExcelDataOperations(snapshot, options)
+                Dim rule = workbook.GetPivotTableLayout("Sheet1", "SalesPivot").ValueFilters.Single()
+                Assert.That(rule.Ranking, [Is].EqualTo(ranking))
+                Assert.That(rule.Value, [Is].EqualTo(target))
+                Assert.That(rule.TakeLowest, [Is].EqualTo(lowest))
+                workbook.RefreshPivotTable("Sheet1", "SalesPivot", FormulaCalculationMode.UseCachedValueOnly)
+                AssertPivotValueComparisonTotal(workbook, expected)
+            End Using
+        End Using
+    End Sub
+
+    Friend Shared Sub CreatePivotWithRanking(workbook As OpenXmlExcelDataOperations, ranking As ExcelPivotRanking, target As Double,
+                                            lowest As Boolean, a As Integer, b As Integer, c As Integer, d As Integer)
+        workbook.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), New Object(,) {
+            {"Region", "Sales"}, {"A", a}, {"B", b}, {"C", c}, {"D", d}
+        })
+        Dim layout As New ExcelPivotTableLayout("Region", "Sales") With {
+            .ValueFilters = {New ExcelPivotValueFilter("Region", "Sum of Sales", ranking, target, lowest)}
+        }
+        workbook.AddPivotTable("SalesPivot", New ExcelRange("Sheet1", "A1:B5"),
+            New ExcelCell("Sheet1", "D1", ExcelCell.ValueTypes.All), layout, FormulaCalculationMode.UseCachedValueOnly)
+    End Sub
+
+    Friend Shared Sub AssertPivotValueComparisonTotal(workbook As OpenXmlExcelDataOperations, expected As Integer)
+        Const cached = FormulaCalculationMode.UseCachedValueOnly
+        Dim endCell = workbook.GetPivotTables("Sheet1").Single().Address.Split(":"c).Last()
+        Assert.That(workbook.LookupCellValue(Of Double)(New ExcelCell("Sheet1", endCell, ExcelCell.ValueTypes.All), cached),
+            [Is].EqualTo(expected))
+    End Sub
+
     <Test>
     Public Sub OversizePivotRangeIsRejectedBeforeGeneratingItsRecordCache()
         Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite) With {

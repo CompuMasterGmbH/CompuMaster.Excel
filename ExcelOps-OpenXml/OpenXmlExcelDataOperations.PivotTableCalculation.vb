@@ -189,8 +189,8 @@ Namespace ExcelOps
                     If Not axisFields.Contains(field) OrElse measure < 0 Then
                         Throw New ArgumentException("A value filter requires a row or column field and a displayed value caption.", NameOf(layout))
                     End If
-                    If calculatedFields.ContainsKey(measures(measure).Field) Then Throw UnsupportedOperation("Ranking PivotTable groups by a calculated field")
-                    Return New PivotTopFilter With {.Field = field, .Measure = measure, .Count = filter.Count, .TakeLowest = filter.TakeLowest}
+                    If calculatedFields.ContainsKey(measures(measure).Field) Then Throw UnsupportedOperation("Filtering PivotTable groups by a calculated field")
+                    Return New PivotValueFilter With {.Field = field, .Measure = measure, .Rule = filter}
                 End Function).ToArray()
             Dim rowPath(rowFields.Length - 1) As Integer
             Dim columnPath(columnFields.Length - 1) As Integer
@@ -199,11 +199,11 @@ Namespace ExcelOps
                 Dim columnRecords = included
                 For Each filter In report.ValueFilters
                     If rowFields.Contains(filter.Field) Then
-                        rowRecords = FilterPivotRowsByRank(report, rowRecords, filter)
+                        rowRecords = FilterPivotRowsByValue(report, rowRecords, filter)
                     Else
-                        columnRecords = FilterPivotRowsByRank(report, columnRecords, filter)
+                        columnRecords = FilterPivotRowsByValue(report, columnRecords, filter)
                     End If
-                    included = FilterPivotRowsByRank(report, included, filter)
+                    included = FilterPivotRowsByValue(report, included, filter)
                 Next
                 For Each row In rowRecords
                     FillPivotPath(report, row, rowFields, rowPath)
@@ -252,7 +252,7 @@ Namespace ExcelOps
             Next
         End Sub
 
-        Private Shared Function FilterPivotRowsByRank(report As PivotReport, included As Integer(), filter As PivotTopFilter) As Integer()
+        Private Shared Function FilterPivotRowsByValue(report As PivotReport, included As Integer(), filter As PivotValueFilter) As Integer()
             Dim axis = report.Axes(filter.Field)
             Dim measure = report.Measures(filter.Measure)
             Dim groups As New Dictionary(Of Integer, PivotAggregate)
@@ -267,13 +267,58 @@ Namespace ExcelOps
             Next
             Dim ranked = groups.Select(Function(entry) (Key:=entry.Key, Value:=entry.Value.Value(measure.Aggregation))).
                 Where(Function(item) Not TypeOf item.Value Is FormulaError)
-            Dim ordered = If(filter.TakeLowest, ranked.OrderBy(Function(item) CDbl(item.Value)),
-                ranked.OrderByDescending(Function(item) CDbl(item.Value))).ToArray()
-            If ordered.Length <= filter.Count Then Return included
-            Dim threshold = CDbl(ordered(filter.Count - 1).Value)
-            Dim selected = New HashSet(Of Integer)(ordered.TakeWhile(
-                Function(item) If(filter.TakeLowest, CDbl(item.Value) <= threshold, CDbl(item.Value) >= threshold)).Select(Function(item) item.Key))
+            Dim rule = filter.Rule
+            Dim selected As HashSet(Of Integer)
+            If rule.Comparison.HasValue Then
+                selected = New HashSet(Of Integer)(ranked.Where(Function(item) MatchesPivotValue(CDbl(item.Value), rule)).
+                    Select(Function(item) item.Key))
+            Else
+                Dim ordered = If(rule.TakeLowest, ranked.OrderBy(Function(item) CDbl(item.Value)),
+                    ranked.OrderByDescending(Function(item) CDbl(item.Value))).ToArray()
+                If rule.Ranking.HasValue Then
+                    selected = SelectCumulativePivotGroups(ordered, rule)
+                Else
+                    If ordered.Length <= rule.Count Then Return included
+                    Dim threshold = CDbl(ordered(rule.Count - 1).Value)
+                    selected = New HashSet(Of Integer)(ordered.TakeWhile(
+                        Function(item) If(rule.TakeLowest, CDbl(item.Value) <= threshold, CDbl(item.Value) >= threshold)).Select(Function(item) item.Key))
+                End If
+            End If
             Return included.Where(Function(row) selected.Contains(axis.IndexOf(report.Values(row, filter.Field)))).ToArray()
+        End Function
+
+        Private Shared Function SelectCumulativePivotGroups(ordered As (Key As Integer, Value As Object)(),
+                                                           rule As ExcelPivotValueFilter) As HashSet(Of Integer)
+            Dim selected As New HashSet(Of Integer)
+            Dim target = rule.Value
+            Dim sign = 1
+            If target > 0 AndAlso rule.Ranking.Value = ExcelPivotRanking.Percent Then
+                Dim total = ordered.Sum(Function(item) CDbl(item.Value))
+                If total = 0 Then Return New HashSet(Of Integer)(ordered.Select(Function(item) item.Key))
+                If total < 0 Then sign = -1
+                target = System.Math.Abs(total) * (target / 100)
+            End If
+            Dim accumulated = 0.0
+            For Each item In ordered
+                selected.Add(item.Key)
+                accumulated += CDbl(item.Value) * sign
+                If target = 0 OrElse accumulated >= target Then Exit For
+            Next
+            Return selected
+        End Function
+
+        Private Shared Function MatchesPivotValue(value As Double, filter As ExcelPivotValueFilter) As Boolean
+            Select Case filter.Comparison.Value
+                Case ExcelRuleOperator.Equal : Return value = filter.Value
+                Case ExcelRuleOperator.NotEqual : Return value <> filter.Value
+                Case ExcelRuleOperator.LessThan : Return value < filter.Value
+                Case ExcelRuleOperator.LessThanOrEqual : Return value <= filter.Value
+                Case ExcelRuleOperator.GreaterThan : Return value > filter.Value
+                Case ExcelRuleOperator.GreaterThanOrEqual : Return value >= filter.Value
+                Case ExcelRuleOperator.Between : Return value >= filter.Value AndAlso value <= filter.UpperValue.Value
+                Case ExcelRuleOperator.NotBetween : Return value < filter.Value OrElse value > filter.UpperValue.Value
+                Case Else : Throw New ArgumentOutOfRangeException(NameOf(filter))
+            End Select
         End Function
 
         Private Shared Function NormalizePivotFilterValue(value As Object, isCalendarGroup As Boolean) As Object
@@ -414,7 +459,7 @@ Namespace ExcelOps
             Friend Filters As PivotFilter()
             Friend VisibleItems As Dictionary(Of Integer, PivotFilter)
             Friend DescendingFields As HashSet(Of Integer)
-            Friend ValueFilters As PivotTopFilter()
+            Friend ValueFilters As PivotValueFilter()
             Friend DateGroups As PivotDateGroups
             Friend NativeDateFields As Dictionary(Of Integer, PivotAxis)
             Friend Date1904 As Boolean
@@ -460,11 +505,10 @@ Namespace ExcelOps
             Friend Selection As HashSet(Of Integer)
         End Class
 
-        Private NotInheritable Class PivotTopFilter
+        Private NotInheritable Class PivotValueFilter
             Friend Field As Integer
             Friend Measure As Integer
-            Friend Count As Integer
-            Friend TakeLowest As Boolean
+            Friend Rule As ExcelPivotValueFilter
         End Class
 
         Private NotInheritable Class PivotBand

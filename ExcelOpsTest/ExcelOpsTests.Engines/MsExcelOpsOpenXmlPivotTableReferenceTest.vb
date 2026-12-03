@@ -116,6 +116,92 @@ Namespace ExcelOpsTests.Engines
             End Try
         End Sub
 
+        <TestCase(ExcelRuleOperator.Equal, 7, 7)>
+        <TestCase(ExcelRuleOperator.NotEqual, 7, 36)>
+        <TestCase(ExcelRuleOperator.LessThan, 7, 4)>
+        <TestCase(ExcelRuleOperator.LessThanOrEqual, 7, 11)>
+        <TestCase(ExcelRuleOperator.GreaterThan, 7, 32)>
+        <TestCase(ExcelRuleOperator.GreaterThanOrEqual, 7, 39)>
+        <TestCase(ExcelRuleOperator.Between, 7, 19, 12)>
+        <TestCase(ExcelRuleOperator.NotBetween, 7, 24, 12)>
+        Public Sub ExcelRefreshesOpenXmlPivotValueComparison(comparison As ExcelRuleOperator, threshold As Integer,
+                                                           expected As Integer, Optional upper As Integer = -1)
+            Dim output = Path.Combine(Path.GetTempPath(), "ExcelOps-value-filter-" & Guid.NewGuid().ToString("N") & ".xlsx")
+            Dim copied = Path.Combine(Path.GetTempPath(), "ExcelOps-value-filter-excel-" & Guid.NewGuid().ToString("N") & ".xlsx")
+            Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {
+                .DisableInitialCalculation = True
+            }
+            Const cached = FormulaCalculationMode.UseCachedValueOnly
+            Dim excel As MsExcelDataOperations = Nothing
+            Dim bound = If(upper = -1, Nothing, CType(upper, Double?))
+            Try
+                Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+                    workbook.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), OpenXmlExcelOpsTest.PivotValueFilterRows)
+                    Dim layout As New ExcelPivotTableLayout("Region", "Sales") With {
+                        .ValueFilters = {New ExcelPivotValueFilter("Region", "Sum of Sales", comparison, threshold, bound)}
+                    }
+                    workbook.AddPivotTable("SalesPivot", New ExcelRange("Sheet1", "A1:B6"),
+                        New ExcelCell("Sheet1", "D1", ExcelCell.ValueTypes.All), layout, cached)
+                    workbook.SaveCopyAs(output, SaveOptionsForDisabledCalculationEngines.NoReset)
+                End Using
+                excel = CreateInstance(output, OpenMode.OpenExistingFile, options)
+                Dim sheet = DirectCast(excel.Workbook.Worksheets.Item("Sheet1"), NativeExcel.Worksheet)
+                Dim pivot = DirectCast(sheet.PivotTables("SalesPivot"), NativeExcel.PivotTable)
+                Dim region = DirectCast(pivot.PivotFields("Region"), NativeExcel.PivotField)
+                Assert.That(region.PivotFilters.Count, [Is].EqualTo(1))
+                Assert.That(pivot.RefreshTable(), [Is].True)
+                Dim range = pivot.TableRange1
+                Assert.That(CDbl(DirectCast(range.Cells(range.Rows.Count, range.Columns.Count), NativeExcel.Range).Value2), [Is].EqualTo(expected))
+                excel.Workbook.SaveCopyAs(copied)
+                Using reopened As New OpenXmlExcelDataOperations(copied, OpenMode.OpenExistingFile, options)
+                    reopened.RefreshPivotTable("Sheet1", "SalesPivot", cached)
+                    OpenXmlExcelOpsTest.AssertPivotValueComparisonTotal(reopened, expected)
+                End Using
+            Finally
+                If excel IsNot Nothing AndAlso Not excel.IsClosed Then excel.Close()
+                File.Delete(output)
+                File.Delete(copied)
+            End Try
+        End Sub
+
+        <TestCaseSource(GetType(OpenXmlExcelOpsTest), NameOf(OpenXmlExcelOpsTest.PivotCumulativeRankingCases))>
+        Public Sub ExcelRefreshesOpenXmlPivotCumulativeRanking(ranking As ExcelPivotRanking, target As Double, lowest As Boolean,
+                                                              a As Integer, b As Integer, c As Integer, d As Integer, expected As Integer)
+            Dim output = Path.Combine(Path.GetTempPath(), "ExcelOps-pivot-ranking-" & Guid.NewGuid().ToString("N") & ".xlsx")
+            Dim copied = Path.Combine(Path.GetTempPath(), "ExcelOps-pivot-ranking-excel-" & Guid.NewGuid().ToString("N") & ".xlsx")
+            Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {
+                .DisableInitialCalculation = True
+            }
+            Dim excel As MsExcelDataOperations = Nothing
+            Try
+                Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+                    OpenXmlExcelOpsTest.CreatePivotWithRanking(workbook, ranking, target, lowest, a, b, c, d)
+                    workbook.SaveCopyAs(output, SaveOptionsForDisabledCalculationEngines.NoReset)
+                End Using
+                excel = CreateInstance(output, OpenMode.OpenExistingFile, options)
+                Dim sheet = DirectCast(excel.Workbook.Worksheets.Item("Sheet1"), NativeExcel.Worksheet)
+                Dim pivot = DirectCast(sheet.PivotTables("SalesPivot"), NativeExcel.PivotTable)
+                Dim field = DirectCast(pivot.PivotFields("Region"), NativeExcel.PivotField)
+                Assert.That(field.PivotFilters.Count, [Is].EqualTo(1))
+                Dim expectedType = If(ranking = ExcelPivotRanking.Percent,
+                    If(lowest, NativeExcel.XlPivotFilterType.xlBottomPercent, NativeExcel.XlPivotFilterType.xlTopPercent),
+                    If(lowest, NativeExcel.XlPivotFilterType.xlBottomSum, NativeExcel.XlPivotFilterType.xlTopSum))
+                Assert.That(field.PivotFilters.Item(1).FilterType, [Is].EqualTo(expectedType))
+                Assert.That(pivot.RefreshTable(), [Is].True)
+                Dim range = pivot.TableRange1
+                Assert.That(CDbl(DirectCast(range.Cells(range.Rows.Count, range.Columns.Count), NativeExcel.Range).Value2), [Is].EqualTo(expected))
+                excel.Workbook.SaveCopyAs(copied)
+                Using reopened As New OpenXmlExcelDataOperations(copied, OpenMode.OpenExistingFile, options)
+                    reopened.RefreshPivotTable("Sheet1", "SalesPivot", FormulaCalculationMode.UseCachedValueOnly)
+                    OpenXmlExcelOpsTest.AssertPivotValueComparisonTotal(reopened, expected)
+                End Using
+            Finally
+                If excel IsNot Nothing AndAlso Not excel.IsClosed Then excel.Close()
+                File.Delete(output)
+                File.Delete(copied)
+            End Try
+        End Sub
+
         <Test>
         Public Sub ExcelRefreshesOpenXmlCalendarPivotTable()
             Dim output = Path.Combine(Path.GetTempPath(), "ExcelOps-calendar-pivot-" & Guid.NewGuid().ToString("N") & ".xlsx")

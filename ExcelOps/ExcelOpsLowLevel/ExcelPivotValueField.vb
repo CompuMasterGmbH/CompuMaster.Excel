@@ -58,7 +58,15 @@
         Public ReadOnly Property SelectedValues As IReadOnlyList(Of Object)
     End Class
 
-    ''' <summary>Limits a PivotTable field to the highest or lowest groups for a value field.</summary>
+    ''' <summary>Specifies the cumulative target used to rank PivotTable groups.</summary>
+    Public Enum ExcelPivotRanking
+        ''' <summary>Uses a percentage of the total of the group values.</summary>
+        Percent
+        ''' <summary>Uses an absolute sum of group values.</summary>
+        Sum
+    End Enum
+
+    ''' <summary>Filters the groups of a PivotTable field by an aggregated value.</summary>
     Public NotInheritable Class ExcelPivotValueFilter
         ''' <summary>Creates a group-count filter.</summary>
         ''' <param name="field">Row or column field whose groups are ranked.</param>
@@ -73,14 +81,62 @@
             Me.TakeLowest = takeLowest
         End Sub
 
-        ''' <summary>Gets the field whose groups are ranked.</summary>
+        ''' <summary>Creates a filter that ranks groups until their cumulative value reaches a target.</summary>
+        ''' <param name="field">Row or column field whose groups are ranked.</param>
+        ''' <param name="valueCaption">Caption of the value field used for ranking.</param>
+        ''' <param name="ranking">Whether the target is a percentage or a sum.</param>
+        ''' <param name="value">A percentage from 0 to 100 or a finite nonnegative sum.</param>
+        ''' <param name="takeLowest">True to start with the lowest group value.</param>
+        Public Sub New(field As String, valueCaption As String, ranking As ExcelPivotRanking, value As Double,
+                       Optional takeLowest As Boolean = False)
+            If Not [Enum].IsDefined(GetType(ExcelPivotRanking), ranking) Then Throw New ArgumentOutOfRangeException(NameOf(ranking))
+            If Double.IsNaN(value) OrElse Double.IsInfinity(value) OrElse value < 0 OrElse
+                (ranking = ExcelPivotRanking.Percent AndAlso value > 100) Then Throw New ArgumentOutOfRangeException(NameOf(value))
+            Me.Field = field
+            Me.ValueCaption = valueCaption
+            Me.Ranking = ranking
+            Me.Value = value
+            Me.TakeLowest = takeLowest
+        End Sub
+
+        ''' <summary>Creates a numeric comparison filter for a value field.</summary>
+        ''' <param name="field">Row or column field whose groups are filtered.</param>
+        ''' <param name="valueCaption">Caption of the value field used for comparison.</param>
+        ''' <param name="comparison">Comparison applied to each group's aggregate.</param>
+        ''' <param name="value">Finite comparison value or lower interval boundary.</param>
+        ''' <param name="upperValue">Upper boundary for an interval comparison.</param>
+        Public Sub New(field As String, valueCaption As String, comparison As ExcelRuleOperator, value As Double,
+                       Optional upperValue As Double? = Nothing)
+            If Not [Enum].IsDefined(GetType(ExcelRuleOperator), comparison) Then Throw New ArgumentOutOfRangeException(NameOf(comparison))
+            If Double.IsNaN(value) OrElse Double.IsInfinity(value) Then Throw New ArgumentOutOfRangeException(NameOf(value))
+            Dim interval = comparison = ExcelRuleOperator.Between OrElse comparison = ExcelRuleOperator.NotBetween
+            If interval <> upperValue.HasValue OrElse (upperValue.HasValue AndAlso
+                (Double.IsNaN(upperValue.Value) OrElse Double.IsInfinity(upperValue.Value) OrElse upperValue.Value < value)) Then
+                Throw New ArgumentException("Supply an ordered finite upper boundary only for an interval comparison.", NameOf(upperValue))
+            End If
+            Me.Field = field
+            Me.ValueCaption = valueCaption
+            Me.Comparison = comparison
+            Me.Value = value
+            Me.UpperValue = upperValue
+        End Sub
+
+        ''' <summary>Gets the field whose groups are filtered.</summary>
         Public ReadOnly Property Field As String
-        ''' <summary>Gets the caption of the value field used for ranking.</summary>
+        ''' <summary>Gets the caption of the value field used for filtering.</summary>
         Public ReadOnly Property ValueCaption As String
         ''' <summary>Gets the requested number of groups before ties.</summary>
         Public ReadOnly Property Count As Integer
         ''' <summary>Gets whether the lowest groups are kept.</summary>
         Public ReadOnly Property TakeLowest As Boolean
+        ''' <summary>Gets the comparison operator, or null for ranking filters.</summary>
+        Public ReadOnly Property Comparison As ExcelRuleOperator?
+        ''' <summary>Gets the cumulative ranking mode, or null for count and comparison filters.</summary>
+        Public ReadOnly Property Ranking As ExcelPivotRanking?
+        ''' <summary>Gets the comparison value, lower interval boundary or cumulative ranking target.</summary>
+        Public ReadOnly Property Value As Double
+        ''' <summary>Gets the upper boundary for an interval comparison.</summary>
+        Public ReadOnly Property UpperValue As Double?
     End Class
 
 End Namespace
