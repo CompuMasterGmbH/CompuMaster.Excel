@@ -113,6 +113,47 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
+    <TestCase(5)>
+    <TestCase(10)>
+    Public Sub PivotValueFilterUsesEachParentGroup(threshold As Integer)
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
+        Const cached = FormulaCalculationMode.UseCachedValueOnly
+        Using snapshot As New MemoryStream(), workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+            CreateNestedComparisonPivot(workbook, threshold)
+            AssertNestedComparisonPivot(workbook, threshold)
+            workbook.SaveCopyTo(snapshot, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            AssertWorkbookSchema(snapshot)
+            snapshot.Position = 0
+            Using reopened As New OpenXmlExcelDataOperations(snapshot, options)
+                reopened.RefreshPivotTable("Sheet1", "SalesPivot", cached)
+                AssertNestedComparisonPivot(reopened, threshold)
+            End Using
+        End Using
+    End Sub
+
+    Friend Shared Sub CreateNestedComparisonPivot(workbook As OpenXmlExcelDataOperations, threshold As Integer)
+        workbook.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), New Object(,) {
+            {"Region", "Company", "Sales"}, {"X", "A", 1}, {"X", "B", 8}, {"Y", "A", 10}, {"Y", "B", 1}
+        })
+        Dim layout As New ExcelPivotTableLayout({"Region", "Company"}, {New ExcelPivotValueField("Sales")}) With {
+            .ValueFilters = {New ExcelPivotValueFilter("Company", "Sum of Sales", ExcelRuleOperator.GreaterThan, threshold)}
+        }
+        workbook.AddPivotTable("SalesPivot", New ExcelRange("Sheet1", "A1:C5"),
+            New ExcelCell("Sheet1", "E1", ExcelCell.ValueTypes.All), layout, FormulaCalculationMode.UseCachedValueOnly)
+    End Sub
+
+    Friend Shared Sub AssertNestedComparisonPivot(workbook As OpenXmlExcelDataOperations, threshold As Integer)
+        Const cached = FormulaCalculationMode.UseCachedValueOnly
+        If threshold = 10 Then
+            Assert.That(workbook.IsEmptyCell(New ExcelCell("Sheet1", "E2", ExcelCell.ValueTypes.All)), [Is].True)
+            Assert.That(workbook.IsEmptyCell(New ExcelCell("Sheet1", "F2", ExcelCell.ValueTypes.All)), [Is].True)
+        Else
+            Assert.That(workbook.LookupCellValue(Of String)("Sheet1", 2, 4, cached), [Is].EqualTo("B"))
+            Assert.That(workbook.LookupCellValue(Of String)("Sheet1", 4, 4, cached), [Is].EqualTo("A"))
+            AssertPivotValueComparisonTotal(workbook, 18)
+        End If
+    End Sub
+
     Friend Shared ReadOnly PivotCumulativeRankingCases As Object()() = {
         New Object() {ExcelPivotRanking.Percent, 50.0, False, 4, 7, 12, 20, 32},
         New Object() {ExcelPivotRanking.Percent, 50.0, True, 4, 7, 12, 20, 23},
@@ -209,6 +250,58 @@ Partial Public Class OpenXmlExcelOpsTest
             }
         workbook.AddPivotTable("SalesPivot", New ExcelRange("Sheet1", "A1:B6"),
             New ExcelCell("Sheet1", "D1", ExcelCell.ValueTypes.All), layout, FormulaCalculationMode.UseCachedValueOnly)
+    End Sub
+
+    <TestCase(False)>
+    <TestCase(True)>
+    Public Sub PivotNumberGroupsKeepRawSourceValuesAndRoundTrip(fractional As Boolean)
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite) With {
+            .FormulaEvaluationCulture = Globalization.CultureInfo.InvariantCulture
+        }
+        Const cached = FormulaCalculationMode.UseCachedValueOnly
+        Using snapshot As New MemoryStream()
+            Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+                CreateNumericGroupPivot(workbook, fractional)
+                AssertNumericGroupPivot(workbook, fractional)
+                workbook.SaveCopyTo(snapshot, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            End Using
+            AssertWorkbookSchema(snapshot)
+            snapshot.Position = 0
+            Using workbook As New OpenXmlExcelDataOperations(snapshot, options)
+                Dim group = workbook.GetPivotTableLayout("Sheet1", "SalesPivot").NumberGroups.Single()
+                Assert.That(group.Interval, [Is].EqualTo(If(fractional, 0.5, 5)))
+                Assert.That(group.StartValue, [Is].EqualTo(If(fractional, 0.5, 0)))
+                Assert.That(group.EndValue, [Is].EqualTo(If(fractional, 2.5, 20)))
+                workbook.RefreshPivotTable("Sheet1", "SalesPivot", cached)
+                AssertNumericGroupPivot(workbook, fractional)
+            End Using
+        End Using
+    End Sub
+
+    Friend Shared Sub CreateNumericGroupPivot(workbook As OpenXmlExcelDataOperations, fractional As Boolean)
+        Dim rows As Object(,) = If(fractional,
+            New Object(,) {{"Amount", "Sales"}, {0.25, 1}, {0.5, 2}, {1.0, 3}, {1.25, 4}, {1.5, 5}, {2.0, 6}, {2.5, 7}, {2.6, 8}},
+            New Object(,) {{"Amount", "Sales"}, {2, 1}, {7, 2}, {10, 3}, {12, 4}, {20, 5}, {25, 6}})
+        workbook.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), rows)
+        Dim target As New ExcelCell("Sheet1", "D1", ExcelCell.ValueTypes.All)
+        Dim layout As New ExcelPivotTableLayout("Amount", "Sales") With {
+            .NumberGroups = If(fractional, {New ExcelPivotNumberGroup("Amount", 0.5, 0.5, 2.5)},
+                {New ExcelPivotNumberGroup("Amount", 5, 0, 20)})
+        }
+        workbook.AddPivotTable("SalesPivot", New ExcelRange("Sheet1", "A1:B" & rows.GetLength(0).ToString(Globalization.CultureInfo.InvariantCulture)),
+            target, layout, FormulaCalculationMode.UseCachedValueOnly)
+    End Sub
+
+    Friend Shared Sub AssertNumericGroupPivot(workbook As OpenXmlExcelDataOperations, fractional As Boolean)
+        Const cached = FormulaCalculationMode.UseCachedValueOnly
+        Dim labels = If(fractional, {"<0.5", "0.5-1", "1-1.5", "1.5-2", "2-2.5", ">2.5"},
+            {"0-4", "5-9", "10-14", "15-20", ">20"})
+        Dim totals = If(fractional, {1, 2, 7, 5, 13, 8}, {1, 2, 7, 5, 6})
+        For index = 0 To labels.Length - 1
+            Assert.That(workbook.LookupCellValue(Of String)("Sheet1", index + 1, 3, cached), [Is].EqualTo(labels(index)))
+            Assert.That(workbook.LookupCellValue(Of Double)("Sheet1", index + 1, 4, cached), [Is].EqualTo(totals(index)))
+        Next
+        AssertPivotValueComparisonTotal(workbook, totals.Sum())
     End Sub
 
     <Test>

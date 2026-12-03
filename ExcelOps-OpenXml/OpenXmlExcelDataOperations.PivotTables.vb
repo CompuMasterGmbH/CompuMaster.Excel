@@ -281,7 +281,7 @@ Namespace ExcelOps
             For Each field In reports.SelectMany(Function(report) report.Axes.Keys).Distinct().ToArray()
                 Dim index = field
                 Dim related = reports.Where(Function(report) report.Axes.ContainsKey(index)).ToArray()
-                If field = calculatedAxis OrElse reports(0).DateGroups.Fields.ContainsKey(field) OrElse reports(0).ItemGroups.HasField(field) Then
+                If field = calculatedAxis OrElse reports(0).DateGroups.Fields.ContainsKey(field) OrElse reports(0).ItemGroups.HasField(field) OrElse reports(0).NumberGroups.ContainsKey(field) Then
                     axes.Add(field, related(0).Axes(field))
                     Continue For
                 End If
@@ -365,6 +365,7 @@ Namespace ExcelOps
             Dim fields = cacheFields.Select(Function(field) DecodeText(field.Name.Value)).ToArray()
             Dim dateGroups = ReadPivotDateGroups(cacheFields, fields)
             Dim itemGroups = ReadPivotItemGroups(cacheFields, fields)
+            Dim numberGroups = ReadPivotNumberGroups(cacheFields, fields)
             Dim columnIndexes = If(columns, Array.Empty(Of String)()).Where(Function(item) item <> "-2").Select(
                 Function(item) PivotStoredFieldIndex(fields, item)).ToArray()
             Dim rowIndexes = rows.Select(Function(item) PivotStoredFieldIndex(fields, item)).ToArray()
@@ -433,7 +434,7 @@ Namespace ExcelOps
             Return New ExcelPivotTableLayout(rowIndexes.Select(Function(index) fields(index)), values) With {
                 .ColumnFields = columnIndexes.Select(Function(index) fields(index)).ToArray(), .ReportFilters = filters,
                 .AxisFilters = visibleItems, .DescendingFields = descending, .ValueFilters = valueFilters, .DateGroups = dateGroups,
-                .DateFilters = dateFilters, .ItemGroups = itemGroups, .CalculatedItems = ReadPivotCalculatedItems(cache, cacheFields),
+                .DateFilters = dateFilters, .ItemGroups = itemGroups, .NumberGroups = numberGroups, .CalculatedItems = ReadPivotCalculatedItems(cache, cacheFields),
                 .CalculatedFields = cacheFields.Where(Function(field) field.Formula IsNot Nothing).
                     Select(Function(field) New ExcelPivotCalculatedField(DecodeText(field.Name.Value), field.Formula.Value)).ToArray(),
                 .ShowRowSubtotals = ReadPivotSubtotals(pivotFields, rowIndexes),
@@ -597,6 +598,7 @@ Namespace ExcelOps
                 End If
                 Dim period As ExcelPivotDatePeriod
                 Select Case PivotAttributeValue(range, "groupBy")
+                    Case Nothing, "range" : Continue For
                     Case "years" : period = ExcelPivotDatePeriod.Year
                     Case "quarters" : period = ExcelPivotDatePeriod.Quarter
                     Case "months" : period = ExcelPivotDatePeriod.Month

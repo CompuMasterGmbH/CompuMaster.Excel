@@ -164,6 +164,44 @@ Namespace ExcelOpsTests.Engines
             End Try
         End Sub
 
+        <TestCase(5)>
+        <TestCase(10)>
+        Public Sub ExcelRefreshesOpenXmlNestedPivotValueFilter(threshold As Integer)
+            Dim output = Path.Combine(Path.GetTempPath(), "ExcelOps-nested-value-filter-" & Guid.NewGuid().ToString("N") & ".xlsx")
+            Dim copied = Path.Combine(Path.GetTempPath(), "ExcelOps-nested-value-filter-excel-" & Guid.NewGuid().ToString("N") & ".xlsx")
+            Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {
+                .DisableInitialCalculation = True
+            }
+            Dim excel As MsExcelDataOperations = Nothing
+            Try
+                Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+                    OpenXmlExcelOpsTest.CreateNestedComparisonPivot(workbook, threshold)
+                    workbook.SaveCopyAs(output, SaveOptionsForDisabledCalculationEngines.NoReset)
+                End Using
+                excel = CreateInstance(output, OpenMode.OpenExistingFile, options)
+                Dim sheet = DirectCast(excel.Workbook.Worksheets.Item("Sheet1"), NativeExcel.Worksheet)
+                Dim pivot = DirectCast(sheet.PivotTables("SalesPivot"), NativeExcel.PivotTable)
+                Assert.That(pivot.RefreshTable(), [Is].True)
+                If threshold = 10 Then
+                    Assert.That(sheet.Range("E2").Value2, [Is].Null)
+                    Assert.That(sheet.Range("F2").Value2, [Is].Null)
+                Else
+                    Assert.That(sheet.Range("E3").Value2, [Is].EqualTo("B"))
+                    Assert.That(sheet.Range("E5").Value2, [Is].EqualTo("A"))
+                    Assert.That(sheet.Range("F6").Value2, [Is].EqualTo(18))
+                End If
+                excel.Workbook.SaveCopyAs(copied)
+                Using reopened As New OpenXmlExcelDataOperations(copied, OpenMode.OpenExistingFile, options)
+                    reopened.RefreshPivotTable("Sheet1", "SalesPivot", FormulaCalculationMode.UseCachedValueOnly)
+                    OpenXmlExcelOpsTest.AssertNestedComparisonPivot(reopened, threshold)
+                End Using
+            Finally
+                If excel IsNot Nothing AndAlso Not excel.IsClosed Then excel.Close()
+                File.Delete(output)
+                File.Delete(copied)
+            End Try
+        End Sub
+
         <TestCaseSource(GetType(OpenXmlExcelOpsTest), NameOf(OpenXmlExcelOpsTest.PivotCumulativeRankingCases))>
         Public Sub ExcelRefreshesOpenXmlPivotCumulativeRanking(ranking As ExcelPivotRanking, target As Double, lowest As Boolean,
                                                               a As Integer, b As Integer, c As Integer, d As Integer, expected As Integer)
@@ -236,6 +274,41 @@ Namespace ExcelOpsTests.Engines
                     Assert.That(group.Members, [Is].EquivalentTo({"East", "North"}))
                     reopened.RefreshPivotTable("Sheet1", "SalesPivot", FormulaCalculationMode.UseCachedValueOnly)
                     OpenXmlExcelOpsTest.AssertPivotValueComparisonTotal(reopened, 20)
+                End Using
+            Finally
+                If excel IsNot Nothing AndAlso Not excel.IsClosed Then excel.Close()
+                File.Delete(output)
+                File.Delete(copied)
+            End Try
+        End Sub
+
+        <TestCase(False)>
+        <TestCase(True)>
+        Public Sub ExcelRefreshesOpenXmlPivotNumberGroups(fractional As Boolean)
+            Dim output = Path.Combine(Path.GetTempPath(), "ExcelOps-number-groups-" & Guid.NewGuid().ToString("N") & ".xlsx")
+            Dim copied = Path.Combine(Path.GetTempPath(), "ExcelOps-number-groups-excel-" & Guid.NewGuid().ToString("N") & ".xlsx")
+            Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {
+                .DisableInitialCalculation = True, .FormulaEvaluationCulture = Globalization.CultureInfo.InvariantCulture
+            }
+            Dim excel As MsExcelDataOperations = Nothing
+            Try
+                Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+                    OpenXmlExcelOpsTest.CreateNumericGroupPivot(workbook, fractional)
+                    workbook.SaveCopyAs(output, SaveOptionsForDisabledCalculationEngines.NoReset)
+                End Using
+                excel = CreateInstance(output, OpenMode.OpenExistingFile, options)
+                Dim sheet = DirectCast(excel.Workbook.Worksheets.Item("Sheet1"), NativeExcel.Worksheet)
+                Dim pivot = DirectCast(sheet.PivotTables("SalesPivot"), NativeExcel.PivotTable)
+                Assert.That(pivot.RefreshTable(), [Is].True)
+                Dim values = If(fractional, {1, 2, 7, 5, 13, 8, 36}, {1, 2, 7, 5, 6, 21})
+                Assert.That(pivot.TableRange1.Rows.Count, [Is].EqualTo(values.Length + 1))
+                For index = 0 To values.Length - 1
+                    Assert.That(CDbl(DirectCast(pivot.TableRange1.Cells(index + 2, 2), NativeExcel.Range).Value2), [Is].EqualTo(values(index)))
+                Next
+                excel.Workbook.SaveCopyAs(copied)
+                Using reopened As New OpenXmlExcelDataOperations(copied, OpenMode.OpenExistingFile, options)
+                    reopened.RefreshPivotTable("Sheet1", "SalesPivot", FormulaCalculationMode.UseCachedValueOnly)
+                    OpenXmlExcelOpsTest.AssertNumericGroupPivot(reopened, fractional)
                 End Using
             Finally
                 If excel IsNot Nothing AndAlso Not excel.IsClosed Then excel.Close()

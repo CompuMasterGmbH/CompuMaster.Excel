@@ -222,6 +222,11 @@ Namespace ExcelOps
                         New XAttribute("formula", calculated.Formula), New XAttribute("databaseField", 0)))
                     Continue For
                 End If
+                Dim numberGroup As PivotNumberField = Nothing
+                If report.NumberGroups.TryGetValue(index, numberGroup) Then
+                    fields.Add(PivotNumberGroupCacheField(report.Fields(index), index, numberGroup))
+                    Continue For
+                End If
                 Dim manual As PivotItemGroupField = Nothing
                 If report.ItemGroups.Fields.TryGetValue(index, manual) Then
                     Dim groupAxis As PivotAxis = Nothing
@@ -316,8 +321,12 @@ Namespace ExcelOps
                         Dim value = report.Values(row, index)
                         Dim axis As PivotAxis = Nothing
                         Dim dates As PivotDateSource = Nothing
+                        Dim numberGroup As PivotNumberField = Nothing
                         Dim manual As PivotItemGroupField = Nothing
-                        If report.ItemGroups.Sources.TryGetValue(index, manual) Then
+                        If report.NumberGroups.TryGetValue(index, numberGroup) Then
+                            value = numberGroup.Raw(row)
+                            axis = numberGroup.SourceItems
+                        ElseIf report.ItemGroups.Sources.TryGetValue(index, manual) Then
                             axis = manual.SourceItems
                         ElseIf report.DateGroups.Sources.TryGetValue(index, dates) Then
                             axis = dates.Axis
@@ -674,7 +683,7 @@ Namespace ExcelOps
                 Dim band = report.RowBands(index)
                 Dim row = rows(report.FirstDataRow + index)
                 If band.Path.Length = 0 Then
-                    WritePivotCell(row, firstColumn, report.Layout.TotalCaption)
+                    If report.ValueFilters.Length = 0 OrElse report.Results.Count > 0 Then WritePivotCell(row, firstColumn, report.Layout.TotalCaption)
                 ElseIf report.Layout.RowLayout <> ExcelPivotRowLayout.Compact Then
                     Dim sharedDepth = PivotSharedPrefix(previousRow, band)
                     For level = sharedDepth To band.Path.Length - 1

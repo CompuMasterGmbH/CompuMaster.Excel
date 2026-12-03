@@ -26,6 +26,36 @@
         Public ReadOnly Property Members As IReadOnlyList(Of Object)
     End Class
 
+    ''' <summary>Defines equally sized numeric groups in a PivotTable source field.</summary>
+    Public NotInheritable Class ExcelPivotNumberGroup
+        ''' <summary>Creates a numeric grouping rule for a source field.</summary>
+        ''' <param name="field">Header of the source field to group in place.</param>
+        ''' <param name="interval">Finite positive interval width.</param>
+        ''' <param name="startValue">Optional lower boundary. Null uses the smallest source value.</param>
+        ''' <param name="endValue">Optional upper boundary. Null uses the largest source value.</param>
+        Public Sub New(field As String, interval As Double, Optional startValue As Double? = Nothing, Optional endValue As Double? = Nothing)
+            If Double.IsNaN(interval) OrElse Double.IsInfinity(interval) OrElse interval <= 0 Then Throw New ArgumentOutOfRangeException(NameOf(interval))
+            If startValue.HasValue AndAlso (Double.IsNaN(startValue.Value) OrElse Double.IsInfinity(startValue.Value)) Then
+                Throw New ArgumentOutOfRangeException(NameOf(startValue))
+            End If
+            If endValue.HasValue AndAlso (Double.IsNaN(endValue.Value) OrElse Double.IsInfinity(endValue.Value) OrElse
+                (startValue.HasValue AndAlso endValue.Value < startValue.Value)) Then Throw New ArgumentOutOfRangeException(NameOf(endValue))
+            Me.Field = field
+            Me.Interval = interval
+            Me.StartValue = startValue
+            Me.EndValue = endValue
+        End Sub
+
+        ''' <summary>Gets the source field to group.</summary>
+        Public ReadOnly Property Field As String
+        ''' <summary>Gets the grouping interval width.</summary>
+        Public ReadOnly Property Interval As Double
+        ''' <summary>Gets the fixed starting value, or null for automatic bounds.</summary>
+        Public ReadOnly Property StartValue As Double?
+        ''' <summary>Gets the fixed ending value, or null for automatic bounds.</summary>
+        Public ReadOnly Property EndValue As Double?
+    End Class
+
     ''' <summary>Defines the worksheet fields and appearance of a classic PivotTable.</summary>
     Public NotInheritable Class ExcelPivotTableLayout
 
@@ -52,6 +82,7 @@
             ValueFilters = Array.Empty(Of ExcelPivotValueFilter)()
             DateGroups = Array.Empty(Of ExcelPivotDateGroup)()
             ItemGroups = Array.Empty(Of ExcelPivotItemGroup)()
+            NumberGroups = Array.Empty(Of ExcelPivotNumberGroup)()
             DateFilters = Array.Empty(Of ExcelPivotDateFilter)()
             CalculatedFields = Array.Empty(Of ExcelPivotCalculatedField)()
             CalculatedItems = Array.Empty(Of ExcelPivotCalculatedItem)()
@@ -137,6 +168,9 @@
 
         ''' <summary>Gets or sets the named groups of original source items available to the report.</summary>
         Public Property ItemGroups As IReadOnlyList(Of ExcelPivotItemGroup)
+
+        ''' <summary>Gets or sets the numerical intervals applied to original source fields.</summary>
+        Public Property NumberGroups As IReadOnlyList(Of ExcelPivotNumberGroup)
 
         ''' <summary>Gets or sets inclusive calendar date filters applied to the source records.</summary>
         Public Property DateFilters As IReadOnlyList(Of ExcelPivotDateFilter)
