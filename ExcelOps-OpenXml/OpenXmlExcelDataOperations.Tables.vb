@@ -27,6 +27,8 @@ Namespace ExcelOps
             Friend AddsDataRows As Boolean
             Friend RemovesFirstDataRow As Boolean
             Friend RemovesTotalsRow As Boolean
+            Friend AddsTotalsRow As Boolean
+            Friend TogglesTotalsRow As Boolean
             Friend ClearsDataBody As Boolean
             Friend ClearsFilterCriteria As Boolean
             Friend ReadOnly ReappliedFilters As New List(Of (Column As Integer, Match As Func(Of Double, Boolean)))
@@ -125,13 +127,18 @@ Namespace ExcelOps
                     If table.RemovesTotalsRow Then
                         replacement.TotalsRowShown = False
                         replacement.TotalsRowCount = Nothing
+                    ElseIf table.AddsTotalsRow Then
+                        replacement.TotalsRowShown = True
+                        replacement.TotalsRowCount = 1UI
                     End If
                     Dim filter = replacement.GetFirstChild(Of AutoFilter)()
-                    If replacement.GetFirstChild(Of SortState)() IsNot Nothing OrElse filter?.GetFirstChild(Of SortState)() IsNot Nothing Then
+                    If Not table.TogglesTotalsRow AndAlso (replacement.GetFirstChild(Of SortState)() IsNot Nothing OrElse
+                        filter?.GetFirstChild(Of SortState)() IsNot Nothing) Then
                         Throw UnsupportedOperation("Shifting a table with a saved sort state")
                     End If
                     If filter IsNot Nothing Then
-                        filter.Reference = table.FormatRange(table.TargetLastRow - If(table.RemovesTotalsRow, 0, table.TotalsCount))
+                        Dim totalCount = If(table.RemovesTotalsRow, 0, If(table.AddsTotalsRow, 1, table.TotalsCount))
+                        filter.Reference = table.FormatRange(table.TargetLastRow - totalCount)
                     End If
                 End If
 
@@ -144,6 +151,7 @@ Namespace ExcelOps
                     EditTableColumns(replacement.GetFirstChild(Of TableColumns)(), columns, table, shift, fills)
                     columns = replacement.GetFirstChild(Of TableColumns)().Elements(Of TableColumn)().ToArray()
                 End If
+                If table.TogglesTotalsRow Then ApplyExcelTableTotals(columns, shift.TableTotalsDefinitions)
                 For columnIndex = 0 To columns.Length - 1
                     Dim column = columns(columnIndex)
                     Dim calculation = column.CalculatedColumnFormula
@@ -175,7 +183,7 @@ Namespace ExcelOps
                     End If
 
                     Dim totals = column.TotalsRowFormula
-                    If table.RemovesTotalsRow Then
+                    If table.RemovesTotalsRow AndAlso Not table.TogglesTotalsRow Then
                         column.TotalsRowLabel = Nothing
                         column.TotalsRowFunction = Nothing
                         column.TotalsRowFormula = Nothing
@@ -186,6 +194,12 @@ Namespace ExcelOps
                         If text <> totals.Text Then
                             totals.Text = text
                             changed = True
+                        End If
+                    End If
+                    If table.AddsTotalsRow Then
+                        Dim content = ReadTotalCellContent(column)
+                        If content.Formula IsNot Nothing OrElse content.Label IsNot Nothing Then
+                            fills.Add((table.TargetLastRow, table.First.Column + columnIndex, content.Formula, content.Label))
                         End If
                     End If
                 Next

@@ -146,4 +146,108 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
+    <Test>
+    Public Sub TableHeadersToggleWithoutMovingDataAndPivotRefreshUsesSavedColumnNames()
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite) With {
+            .DisableInitialCalculation = True, .DisableCalculationEngine = False
+        }
+        Const cached = FormulaCalculationMode.UseCachedValueOnly
+        Using book As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options),
+              output As New MemoryStream()
+            book.AddSheet("Summary")
+            book.WriteRangeValues(New ExcelRange("Sheet1", "A1:C6").AddressStart, PivotSampleRows)
+            book.AddExcelTable(New ExcelRange("Sheet1", "A1:C6"), "HiddenHeaders")
+            book.AddPivotTableFromExcelTable("HeaderPivot", "HiddenHeaders", New ExcelCell("Summary", "B3", ExcelCell.ValueTypes.All),
+                New ExcelPivotTableLayout("Region", "Sales"), cached)
+            book.SetExcelTableValueFilters("Sheet1", "HiddenHeaders", {New ExcelValueFilter(0, {"East"})})
+            book.SetWorkbookProtection(structureLocked:=True)
+            Assert.That(book.GetRowOutline("Sheet1", 1).Hidden, [Is].True)
+            book.SetExcelTableHeadersVisible("Sheet1", "HiddenHeaders", False)
+            Dim table = book.GetExcelTables("Sheet1").Single()
+            Assert.That(table.HasHeaders, [Is].False)
+            Assert.That(table.Address, [Is].EqualTo("A2:C6"))
+            Assert.That(table.ColumnNames, [Is].EqualTo({"Region", "Year", "Sales"}))
+            Assert.That(book.GetValueFilters("Sheet1", "HiddenHeaders"), [Is].Empty)
+            Assert.That(book.GetRowOutline("Sheet1", 1).Hidden, [Is].False)
+            Assert.That(book.IsEmptyCell(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All)), [Is].True)
+            Assert.That(book.LookupCellValue(Of String)("Sheet1", 1, 0, cached), [Is].EqualTo("West"))
+            book.WriteCellValue("Sheet1", 1, 2, 20)
+            book.RefreshPivotTable("Summary", "HeaderPivot", cached)
+            Assert.That(book.LookupCellValue(Of Double)("Summary", 5, 2, cached), [Is].EqualTo(43))
+
+            book.WriteCellValue("Sheet1", 0, 0, "Existing contents")
+            Assert.Throws(Of NotSupportedException)(Sub() book.SetExcelTableHeadersVisible("Sheet1", "HiddenHeaders", True))
+            Assert.That(book.LookupCellValue(Of String)("Sheet1", 0, 0, cached), [Is].EqualTo("Existing contents"))
+            Assert.That(book.GetExcelTables("Sheet1").Single().HasHeaders, [Is].False)
+            book.WriteCellValue("Sheet1", 0, 0, DirectCast(Nothing, String))
+            book.SetExcelTableHeadersVisible("Sheet1", "HiddenHeaders", True)
+            Assert.That(book.GetExcelTables("Sheet1").Single().HasHeaders, [Is].True)
+            Assert.That(book.LookupCellValue(Of String)("Sheet1", 0, 0, cached), [Is].EqualTo("Region"))
+            book.SaveCopyTo(output, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            AssertWorkbookSchema(output)
+            output.Position = 0
+            Using file = SpreadsheetDocument.Open(output, False)
+                Dim saved = file.WorkbookPart.WorksheetParts.First().TableDefinitionParts.Single().Table
+                Assert.That(saved.GetFirstChild(Of AutoFilter)().Reference.Value, [Is].EqualTo("A1:C6"))
+            End Using
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub TableTotalsShiftOnlyTableColumnsAndRetainCustomSettingsWhenHidden()
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite) With {
+            .DisableInitialCalculation = True, .DisableCalculationEngine = False
+        }
+        Const cached = FormulaCalculationMode.UseCachedValueOnly
+        Using book As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options),
+              output As New MemoryStream(), hidden As New MemoryStream()
+            book.AddSheet("Summary")
+            book.WriteRangeValues(New ExcelRange("Sheet1", "A1:B4").AddressStart,
+                New Object(,) {{"Region", "Sales"}, {"East", 12}, {"West", 20}, {"Below", 99}})
+            book.WriteCellValue("Sheet1", 3, 2, "Outside")
+            book.AddExcelTable(New ExcelRange("Sheet1", "A1:B3"), "SalesTotals")
+            book.SetExcelTableValueFilters("Sheet1", "SalesTotals", {New ExcelValueFilter(0, {"East"})})
+            book.SortExcelTable("Sheet1", "SalesTotals", {New ExcelSortKey("Sales", descending:=True)})
+            book.WriteCellFormula("Summary", 0, 7, "Sheet1!$B$4", False)
+            book.AddPivotTableFromExcelTable("TotalsPivot", "SalesTotals", New ExcelCell("Summary", "B3", ExcelCell.ValueTypes.All),
+                New ExcelPivotTableLayout("Region", "Sales"), cached)
+
+            Dim totals = {ExcelTableTotal.ForLabel(0, "Sum"), New ExcelTableTotal(1, ExcelTableTotalFunction.Sum)}
+            book.SetExcelTableTotalsRow("Sheet1", "SalesTotals", True, totals)
+            Assert.That(book.GetExcelTables("Sheet1").Single().HasTotalsRow, [Is].True)
+            Assert.That(book.GetExcelTables("Sheet1").Single().Address, [Is].EqualTo("A1:B4"))
+            Assert.That(book.LookupCellFormula("Sheet1", 3, 1), [Is].EqualTo("SUBTOTAL(109,[Sales])"))
+            Assert.That(book.LookupCellFormula("Summary", 0, 7), [Is].EqualTo("Sheet1!$B$5"))
+            Assert.That(book.LookupCellValue(Of Double)("Sheet1", 4, 1, cached), [Is].EqualTo(99))
+            Assert.That(book.LookupCellValue(Of String)("Sheet1", 3, 2, cached), [Is].EqualTo("Outside"))
+            Assert.That(book.GetRowOutline("Sheet1", 2).Hidden, [Is].True)
+            book.RecalculateCell("Sheet1", 3, 1)
+            Assert.That(book.LookupCellValue(Of Double)("Sheet1", 3, 1, cached), [Is].EqualTo(12))
+            book.RefreshPivotTable("Summary", "TotalsPivot", cached)
+            Assert.That(book.LookupCellValue(Of Double)("Summary", 5, 2, cached), [Is].EqualTo(32))
+
+            book.SetExcelTableTotalsRow("Sheet1", "SalesTotals", True, {ExcelTableTotal.ForFormula(1, "=SUBTOTAL(109,[Sales])+1")})
+            book.SetExcelTableTotalsRow("Sheet1", "SalesTotals", False)
+            Assert.That(book.GetExcelTables("Sheet1").Single().HasTotalsRow, [Is].False)
+            Assert.That(book.LookupCellFormula("Summary", 0, 7), [Is].EqualTo("Sheet1!$B$4"))
+            Assert.That(book.LookupCellValue(Of Double)("Sheet1", 3, 1, cached), [Is].EqualTo(99))
+            book.SaveCopyTo(hidden, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            AssertWorkbookSchema(hidden)
+            hidden.Position = 0
+            Using reopened As New OpenXmlExcelDataOperations(hidden, options)
+                Assert.That(reopened.GetExcelTableTotals("Sheet1", "SalesTotals").Single().Calculation, [Is].EqualTo(ExcelTableTotalFunction.Custom))
+                reopened.SetExcelTableTotalsRow("Sheet1", "SalesTotals", True)
+                Assert.That(reopened.LookupCellFormula("Sheet1", 3, 1), [Is].EqualTo("SUBTOTAL(109,[Sales])+1"))
+                reopened.SaveCopyTo(output, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            End Using
+            AssertWorkbookSchema(output)
+            output.Position = 0
+            Using file = SpreadsheetDocument.Open(output, False)
+                Dim saved = file.WorkbookPart.WorksheetParts.First().TableDefinitionParts.Single().Table
+                Assert.That(saved.GetFirstChild(Of AutoFilter)().Reference.Value, [Is].EqualTo("A1:B3"))
+                Assert.That(saved.GetFirstChild(Of SortState)().Reference.Value, [Is].EqualTo("A2:B3"))
+            End Using
+        End Using
+    End Sub
+
 End Class

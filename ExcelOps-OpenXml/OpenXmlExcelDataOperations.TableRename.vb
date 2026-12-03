@@ -26,8 +26,7 @@ Namespace ExcelOps
                 Dim table = CurrentTable(part)
                 Dim oldName = table.DisplayName.Value
                 If String.Equals(oldName, newName, StringComparison.Ordinal) Then Return
-                If If(WorkbookPart.Workbook.WorkbookProtection?.LockStructure?.Value, False) OrElse
-                   If(sheet.Worksheet.GetFirstChild(Of SheetProtection)()?.Sheet?.Value, False) Then Throw UnsupportedOperation("Renaming a table in a protected workbook or worksheet")
+                ValidateLocallyEditableTable(sheet, part, table, "Renaming a table")
 
                 Dim nameConflict = WorkbookPart.Workbook.DefinedNames?.Elements(Of DefinedName)().
                     Any(Function(name) TableNamesEqual(name.Name?.Value, newName))
@@ -35,9 +34,6 @@ Namespace ExcelOps
                     Any(Function(item) item IsNot part AndAlso
                         (TableNamesEqual(CurrentTable(item).DisplayName?.Value, newName) OrElse TableNamesEqual(CurrentTable(item).Name?.Value, newName))) Then
                     Throw New ArgumentException("The new name conflicts with a table or defined name.", NameOf(newName))
-                End If
-                If If(table.TableType?.Value, TableValues.Worksheet) <> TableValues.Worksheet OrElse part.Parts.Any() OrElse part.ExternalRelationships.Any() Then
-                    Throw UnsupportedOperation("Renaming a table with external or XML-mapped data")
                 End If
 
                 Dim sheetId = WorkbookPart.GetIdOfPart(sheet)

@@ -20,18 +20,13 @@ Namespace ExcelOps
                 Dim sheet = GetWorksheetPart(sheetName)
                 Dim target = sheet.TableDefinitionParts.SingleOrDefault(Function(part) TableNamesEqual(CurrentTable(part).DisplayName?.Value, tableName))
                 If target Is Nothing Then Return False
-                If If(WorkbookPart.Workbook.WorkbookProtection?.LockStructure?.Value, False) OrElse
-                   If(sheet.Worksheet.GetFirstChild(Of SheetProtection)()?.Sheet?.Value, False) Then
-                    Throw UnsupportedOperation("Converting a table in a protected workbook or worksheet")
-                End If
                 Dim table = CurrentTable(target)
-                If If(table.TableType?.Value, TableValues.Worksheet) <> TableValues.Worksheet OrElse target.Parts.Any() OrElse
-                   target.ExternalRelationships.Any() Then Throw UnsupportedOperation("Converting a table with external or XML-mapped data")
+                ValidateLocallyEditableTable(sheet, target, table, "Converting a table")
 
                 Dim removed As New StructuralTable(sheet, sheetName, target, table)
                 Dim filter = table.GetFirstChild(Of AutoFilter)()
                 Dim visibility As IReadOnlyList(Of (Index As Integer, Hidden As Boolean)) = Nothing
-                If filter IsNot Nothing AndAlso filter.Elements(Of FilterColumn)().Any(Function(column) column.HasChildren) Then
+                If HasTableFilterCriteria(filter) Then
                     Dim range = TableFilterRange(sheetName, table)
                     EnsureNoOtherFiltersInRange(sheet, range, target)
                     visibility = PrepareValueFilterVisibility(range, filter, Nothing, Nothing, Nothing)
@@ -52,12 +47,7 @@ Namespace ExcelOps
                             worksheet.DeletePart(tableId)
                             If visibility IsNot Nothing Then
                                 ApplyValueFilterVisibility(GetSheetData(worksheet), visibility)
-                                If worksheet.Worksheet.SheetProperties IsNot Nothing Then
-                                    Dim filters = worksheet.TableDefinitionParts.Select(Function(part) part.Table.GetFirstChild(Of AutoFilter)()).
-                                        Concat({worksheet.Worksheet.GetFirstChild(Of AutoFilter)()})
-                                    worksheet.Worksheet.SheetProperties.FilterMode =
-                                        filters.Any(Function(item) item IsNot Nothing AndAlso item.Elements(Of FilterColumn)().Any(Function(column) column.HasChildren))
-                                End If
+                                RefreshTableWorksheetFilterMode(worksheet)
                             End If
                             SaveWorksheet(worksheet.Worksheet, worksheet)
                         End Sub)

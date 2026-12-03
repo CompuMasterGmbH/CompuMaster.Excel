@@ -16,6 +16,8 @@ Namespace ExcelOps
             Private ReadOnly _expandedTables As New List(Of StructuralTable)
             Private ReadOnly _tablesWithDeletedColumns As New List(Of StructuralTable)
             Private ReadOnly _emptiedTable As StructuralTable
+            Friend TableTotalsTarget As TableDefinitionPart
+            Friend TableTotalsDefinitions As ExcelTableTotal()
 
             Friend Sub New(vertical As Boolean, start As Integer, count As Integer, otherStart As Integer, otherCount As Integer, inserting As Boolean)
                 Me.Vertical = vertical
@@ -92,6 +94,10 @@ Namespace ExcelOps
 
             Friend Function Includes(otherIndex As Integer) As Boolean
                 Return otherIndex >= _otherStart AndAlso otherIndex < _otherStart + _otherCount
+            End Function
+
+            Friend Function OverlapsOtherAxis(first As Integer, last As Integer) As Boolean
+                Return first < _otherStart + _otherCount AndAlso last >= _otherStart
             End Function
 
             Friend Function MoveIndex(index As Integer) As Integer
@@ -171,6 +177,13 @@ Namespace ExcelOps
             End Function
 
             Friend Sub PlanTableShift(table As StructuralTable)
+                If TableTotalsTarget IsNot Nothing AndAlso table.Part Is TableTotalsTarget Then
+                    table.TargetLastRow += If(Inserting, 1, -1)
+                    table.AddsTotalsRow = Inserting
+                    table.RemovesTotalsRow = Not Inserting
+                    table.TogglesTotalsRow = True
+                    Return
+                End If
                 If table Is _emptiedTable Then
                     table.TargetLastRow -= Count
                     table.ClearsDataBody = True
@@ -567,7 +580,9 @@ Namespace ExcelOps
 
             ' Verify and stage all changes before modifying the open workbook.
             Dim allowSpills = HasSupportedSpillMetadata(FormulaCellMetadata)
-            ValidateWorkbookStructure(allowChartSheets:=True, allowSpillMetadata:=allowSpills)
+            Dim totalsShift = shift?.TableTotalsTarget IsNot Nothing
+            ValidateWorkbookStructure(allowChartSheets:=True, allowSpillMetadata:=allowSpills, allowPivotCaches:=totalsShift)
+            If totalsShift Then ValidateTableTotalsPivotShift(editedPart, originalName, shift)
             Dim tables = GetStructuralTables(sheets)
             If shift IsNot Nothing Then shift = shift.RetainEmptyTableRow(editedPart, tables)
             Dim originalColumns As Columns = Nothing
@@ -597,7 +612,7 @@ Namespace ExcelOps
                 Dim part = TryCast(WorkbookPart.GetPartById(sheet.Id.Value), WorksheetPart)
                 If part Is Nothing Then Continue For
                 Dim sheetShift = If(part Is editedPart, shift, Nothing)
-                ValidateWorksheetStructure(part, sheetShift, allowSpills)
+                ValidateWorksheetStructure(part, sheetShift, allowSpills, allowPivotTables:=totalsShift)
                 Dim originalData = GetSheetData(part)
                 Dim data = If(updateFormulasAndReferences OrElse sheetShift IsNot Nothing,
                               ExpandSharedFormulas(originalData, sheet.Name.Value, tableNames, allowSpills), originalData)

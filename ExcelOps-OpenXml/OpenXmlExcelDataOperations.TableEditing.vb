@@ -151,8 +151,16 @@ Namespace ExcelOps
             Dim style = table.GetFirstChild(Of TableStyleInfo)()
             Dim columns = table.GetFirstChild(Of TableColumns)().Elements(Of TableColumn)().Select(Function(column) column.Name.Value).ToArray()
             Return New ExcelTableInfo(table.DisplayName.Value, sheetName, table.Reference.Value, columns, style?.Name?.Value,
-                                      If(style?.ShowRowStripes?.Value, False), If(table.TotalsRowCount?.Value, 0UI) > 0)
+                                      If(style?.ShowRowStripes?.Value, False), If(table.TotalsRowCount?.Value, 0UI) > 0, If(table.HeaderRowCount?.Value, 1UI) > 0)
         End Function
+
+        Private Sub ValidateLocallyEditableTable(sheet As WorksheetPart, part As TableDefinitionPart, table As Table, operation As String)
+            If If(sheet.Worksheet.GetFirstChild(Of SheetProtection)()?.Sheet?.Value, False) Then
+                Throw UnsupportedOperation(operation & " in a protected worksheet")
+            End If
+            If If(table.TableType?.Value, TableValues.Worksheet) <> TableValues.Worksheet OrElse part.Parts.Any() OrElse
+                part.ExternalRelationships.Any() Then Throw UnsupportedOperation(operation & " with external or XML-mapped data")
+        End Sub
 
         Private Shared Function ValidateTableStyleName(style As String) As String
             If style Is Nothing Then Return "TableStyleMedium2"
