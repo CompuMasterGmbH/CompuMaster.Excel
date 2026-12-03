@@ -712,6 +712,12 @@ Use the culture overload to choose text comparison for the current sort. Excel s
 
 For formula cells used as value keys, provide a saved result first. Relative references in moved formulas are translated and those cells' cached results are cleared. References in formulas elsewhere keep their original coordinates. A shared-formula group can be sorted if all of its cells are included and visible. Its members become ordinary formulas that can be translated individually. Use explicit recalculation to refresh dependent results. The engine rejects unsupported cases before changing worksheet cells. These include partial shared groups, array and data-table formulas, unsupported filter criteria, merges, cell annotations, intersecting data validation, extended workbook rules, and existing PivotTable output. [Excel sorting options](https://support.microsoft.com/en-us/excel/sort-data-in-a-range-or-table-in-excel)
 
+#### Select special cells
+
+`FindSpecialCells(new ExcelRange("Summary", "B2:H100"), ExcelSpecialCellKind.Blanks)` returns matching, nonoverlapping rectangles. Use `Visible` to exclude hidden rows and columns, `Notes` for legacy worksheet notes, or `LastUsedCell` to inspect the full worksheet. Other selections stay within the supplied rectangle, including a one-cell range. The first cell supplies the reference rule for the same-validation and same-conditional-formatting selections. A cell can qualify by sharing one conditional formatting rule with that reference cell.
+
+`Constants` and `Formulas` accept flags for numbers, text, logical values, or errors. Specific formula result types require cached results or `CalculateIfMissing`. A fixed array's cells count as formulas. A dynamic spill's anchor counts as a formula and its output cells count as occupied cells. An empty string returned by a formula is text. [Excel XlCellType](https://learn.microsoft.com/en-us/office/vba/api/excel.xlcelltype)
+
 #### Find, replace, and paste values
 
 `FindRangeCells` searches displayed values or stored formulas and supports Excel wildcards, whole-cell matches, and case-sensitive searches. `ReplaceRangeText` replaces matches in text constants and retains cell styles. A match in a rich-text cell or a grouped formula output is rejected before edits begin. Use `PasteRangeValues` with `transpose: true` to exchange rows and columns. It reads a complete snapshot before writing, so overlapping ranges are supported. Formula cells contribute results in the selected calculation mode, and error values retain their cell type.
