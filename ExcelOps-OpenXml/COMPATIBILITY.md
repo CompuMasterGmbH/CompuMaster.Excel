@@ -889,8 +889,33 @@ The table describes worksheet and workbook operations in desktop Excel and their
 | Views, protection and printing | Reads view settings, worksheet and workbook permission flags, editable ranges and print settings. | Sets freeze and split panes, password-free permissions and editable ranges, print areas and titles, dimensions, and ordinary, first-page and even-page headers and footers. Existing password and identity restrictions and advanced custom views require Excel or further support. See [#96](https://github.com/CompuMasterGmbH/CompuMaster.Excel/issues/96). |
 | Charts and drawings | Lists supported charts and pictures and retains supported drawing parts. | Creates, edits, renders and removes supported classic charts, and edits embedded pictures. ChartEx authoring, sparklines, advanced chart presentation, shapes and form controls are tracked in [#97](https://github.com/CompuMasterGmbH/CompuMaster.Excel/issues/97). |
 | Classic PivotTables and controls | Reads supported reports, their layouts, chart links, slicers and timelines. | Authors, edits and refreshes classic worksheet PivotTables and PivotCharts and adds slicers. Applies selections to existing slicers and timelines. Remaining timeline authoring, control transfers and report variations are tracked in [#97](https://github.com/CompuMasterGmbH/CompuMaster.Excel/issues/97). |
-| What-If Analysis | Reads formula groups and retains the stored scenario and Data Table records through supported saves. | Recalculates supported stored Data Tables. Authoring Data Tables, applying scenarios, Goal Seek and Solver are tracked in [#98](https://github.com/CompuMasterGmbH/CompuMaster.Excel/issues/98). |
+| What-If Analysis | Reads stored Data Table inputs, Scenario Manager records and summary references. | Authors and recalculates supported Data Tables, creates and applies scenarios, and finds a single bounded Goal Seek input. Excel supplies generated Scenario Summary reports and the Solver add-in. |
 | External data, formats and application services | Retains supported workbook links, saved results, query or model parts and macro content in the applicable formats. | Resolves supported linked-workbook formulas and application-provided functions. Query refresh, data models, Strict output, legacy formats and Excel application services have separate compatibility and runtime requirements. See [#99](https://github.com/CompuMasterGmbH/CompuMaster.Excel/issues/99). |
+
+## What-If Analysis
+
+### Create and recalculate Data Tables
+
+`SetWhatIfDataTable` uses the Excel layout that includes a top row and left column. For a two-input table in `D2:F4`, put the model formula in D2, the row-input trials in E2:F2, and the column-input trials in D3:D4. The table stores results in E3:F4.
+
+```csharp
+result.SetWhatIfDataTable(new ExcelRange("Summary", "D2:F4"),
+    rowInputCell: new ExcelRange("Summary", "A1").AddressStart,
+    columnInputCell: new ExcelRange("Summary", "B1").AddressStart,
+    immediatelyCalculate: true);
+```
+
+For a single row input, put one or more output formulas in the left column beneath the corner. For a single column input, put them in the top row to the right of the corner. Use `GetWhatIfDataTables` to read the output ranges and associated model cells. `RemoveWhatIfDataTable` clears the group and keeps its headers and styles. To resize a table, remove it before creating the new rectangle.
+
+Omit `immediatelyCalculate` to write the formula without results. Recalculate explicitly before a cached-only read, or open in Excel and recalculate. An automatic calculation after editing respects Excel's Automatic Except Data Tables mode. The fresh evaluator handles supported scalar formulas and rejects nested Data Tables or iterative circular models. [Excel Data Tables](https://support.microsoft.com/en-us/excel/calculate-multiple-results-by-using-a-data-table)
+
+### Work with scenarios and goal values
+
+`SetWorksheetScenario` stores up to 32 changing cells. `GetWorksheetScenarios` reads their saved values and `ApplyWorksheetScenario` writes them to the model. Invariant numbers are converted to worksheet numbers and text stays literal. For example, a stored `20.25` becomes a number and `TRUE` remains text, consistent with sampled Excel Scenario Manager records. Stored number format IDs are available for inspection. Applying a scenario keeps the existing changing cells' styles. Use `GetWorksheetScenarioSummaryRanges` to inspect saved result ranges. A Scenario Summary worksheet is a snapshot. Use Excel to generate a new report when its inputs change. [Excel Scenario Manager](https://support.microsoft.com/en-us/excel/switch-between-various-sets-of-values-by-using-scenarios) · [Scenario input storage](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/2682468c-c87f-48c5-a82b-b5f915749eb0)
+
+`TryFindGoalSeekInput` searches a finite interval for one changing-cell value whose formula result is within the requested tolerance. For example, a formula `=A1^2+2` and target 102 yield 10 on the interval [3, 21]. The search uses bisection and leaves the workbook untouched. Apply a successful result with `WriteCellValue` and recalculate. Use a continuous model and an interval bracketing the desired result. Discontinuous, invalid or unbracketed results can return false. [Excel Goal Seek](https://support.microsoft.com/en-au/excel/use-goal-seek-to-find-the-result-you-want-by-adjusting-an-input-value)
+
+Solver models require objective and changing cells plus any bounds, constraints, or integer requirements. Use the Excel Solver add-in to edit or execute those models. A headless optimizer can evaluate a model through ordinary workbook formulas and store the accepted inputs with `WriteRangeValues`. Goal Seek supplies a separate single-variable, bounded search. [Excel Solver](https://support.microsoft.com/en-us/excel/define-and-solve-a-problem-by-using-solver)
 
 ## Functions that require other engines or data sources
 
