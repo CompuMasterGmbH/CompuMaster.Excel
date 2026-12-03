@@ -623,7 +623,7 @@ result.SetColumnHidden("Summary", columnIndex: 2, hidden: false);
 
 #### Read the unsaved-changes state
 
-`ExcelDataOperationsBase.HasUnsavedChanges` returns a nullable Boolean. Open XML returns `false` for a clean open workbook, `true` for pending workbook edits, and `null` when there is no open workbook. A successful `Save` or `SaveAs` clears the state. Saving a copy leaves the current workbook's state intact. Engines without change tracking return `null`.
+`ExcelDataOperationsBase.HasUnsavedChanges` returns a nullable Boolean. Open XML returns `false` for a clean open workbook, `true` for pending workbook edits, and `null` when there is no open workbook. A successful `Save` or `SaveAs` clears the state. Saving a copy leaves the current workbook's state intact. If the destination is the current workbook path, Open XML raises an argument error. Call `Save` to update the current workbook. Engines without change tracking return `null`.
 
 ```csharp
 bool? pendingChanges = workbook.HasUnsavedChanges;

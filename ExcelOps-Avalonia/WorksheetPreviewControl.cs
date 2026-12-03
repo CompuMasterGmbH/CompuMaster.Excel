@@ -720,7 +720,8 @@ public sealed partial class WorksheetPreviewControl : UserControl
     }
 
     private static bool IsPreviewException(Exception exception) =>
-        exception is IOException or ArgumentException or InvalidOperationException or NotSupportedException;
+        exception is IOException or ArgumentException or InvalidOperationException or NotSupportedException
+            or FormatException or OverflowException;
 
     private void UpdateStatus()
     {

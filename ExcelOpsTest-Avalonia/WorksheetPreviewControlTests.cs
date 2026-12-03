@@ -89,6 +89,28 @@ public sealed class WorksheetPreviewControlTests
         }
     }
 
+    /// <summary>Reports a broken shared-string reference and keeps other worksheets accessible.</summary>
+    [AvaloniaTest]
+    public void MissingSharedStringLeavesOtherWorksheetsAccessible()
+    {
+        using var workbook = CreateWorkbook(missingSharedString: true);
+        var control = new WorksheetPreviewControl { Workbook = workbook };
+        var window = Show(control);
+        try
+        {
+            var status = Find<TextBlock>(control, "WorksheetCellStatus");
+            Assert.That(status.Text, Is.EqualTo("The visible worksheet area could not be read."));
+
+            control.SelectedWorksheet = "Details";
+            Dispatcher.UIThread.RunJobs();
+            Assert.That(status.Text, Does.Contain("Details heading"));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
     /// <summary>Verifies visible sheet switching updates both a host binding and the viewport.</summary>
     [AvaloniaTest]
     public void SheetSelectionFlowsThroughBindingAndUpdatesTheVisibleCells()
@@ -417,7 +439,7 @@ public sealed class WorksheetPreviewControlTests
         Dispatcher.UIThread.RunJobs();
     }
 
-    private static OpenXmlExcelDataOperations CreateWorkbook(string overview = "Overview")
+    private static OpenXmlExcelDataOperations CreateWorkbook(string overview = "Overview", bool missingSharedString = false)
     {
         using var stream = new MemoryStream();
         using (var document = SpreadsheetDocument.Create(stream, SpreadsheetDocumentType.Workbook))
@@ -435,7 +457,9 @@ public sealed class WorksheetPreviewControlTests
                 new Borders(new SpreadsheetBorder()) { Count = 1U },
                 new CellStyleFormats(new CellFormat()) { Count = 1U },
                 new CellFormats(new CellFormat(), new CellFormat { FillId = 2U, ApplyFill = true }) { Count = 2U });
-            var heading = TextCell("A1", $"{overview} heading");
+            var heading = missingSharedString
+                ? new Cell(new CellValue("0")) { CellReference = "A1", DataType = CellValues.SharedString }
+                : TextCell("A1", $"{overview} heading");
             heading.StyleIndex = 1U;
             AddSheet(part, sheets, overview, new SheetData(
                 new Row(heading) { RowIndex = 1U },
