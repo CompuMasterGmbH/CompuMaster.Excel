@@ -49,6 +49,18 @@
         Public Property Header As String
         ''' <summary>Gets or sets the Excel control string for the ordinary page footer.</summary>
         Public Property Footer As String
+        ''' <summary>Gets or sets the first-page header. An empty string clears it.</summary>
+        Public Property FirstPageHeader As String
+        ''' <summary>Gets or sets the first-page footer. An empty string clears it.</summary>
+        Public Property FirstPageFooter As String
+        ''' <summary>Gets or sets the even-page header. An empty string clears it.</summary>
+        Public Property EvenPageHeader As String
+        ''' <summary>Gets or sets the even-page footer. An empty string clears it.</summary>
+        Public Property EvenPageFooter As String
+        ''' <summary>Gets or sets whether to use the first-page header and footer.</summary>
+        Public Property DifferentFirstPage As Boolean?
+        ''' <summary>Gets or sets whether even pages use their own header and footer.</summary>
+        Public Property DifferentOddAndEvenPages As Boolean?
 
         ''' <summary>Gets or sets whether to print gridlines.</summary>
         Public Property Gridlines As Boolean?

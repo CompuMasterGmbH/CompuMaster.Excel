@@ -86,12 +86,20 @@ Namespace ExcelOps
                     If column.Style IsNot Nothing Then column.Style = MapCellFormat(column.Style.Value)
                 Next
                 For Each rule In worksheet.Descendants(Of ConditionalFormattingRule)()
-                    If rule.FormatId Is Nothing Then Continue For
-                    If _target.DifferentialFormats Is Nothing Then _target.DifferentialFormats = New DifferentialFormats()
-                    rule.FormatId = MapStyleRecord(Of DifferentialFormat)(_source.DifferentialFormats, _target.DifferentialFormats,
-                                                                        _differentialFormats, rule.FormatId.Value)
+                    If rule.FormatId IsNot Nothing Then rule.FormatId = MapDifferentialFormat(rule.FormatId.Value)
+                Next
+                For Each filter In worksheet.Descendants(Of ColorFilter)()
+                    If filter.FormatId IsNot Nothing Then filter.FormatId = MapDifferentialFormat(filter.FormatId.Value)
+                Next
+                For Each condition In worksheet.Descendants(Of SortCondition)()
+                    If condition.FormatId IsNot Nothing Then condition.FormatId = MapDifferentialFormat(condition.FormatId.Value)
                 Next
             End Sub
+
+            Private Function MapDifferentialFormat(index As UInteger) As UInteger
+                If _target.DifferentialFormats Is Nothing Then _target.DifferentialFormats = New DifferentialFormats()
+                Return MapStyleRecord(Of DifferentialFormat)(_source.DifferentialFormats, _target.DifferentialFormats, _differentialFormats, index)
+            End Function
 
             Friend Function MapCellFormat(index As UInteger) As UInteger
                 Dim mapped As UInteger

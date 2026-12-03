@@ -127,6 +127,64 @@ Namespace ExcelOps
             End Using
         End Sub
 
+        ''' <summary>Reads the positions and scroll origin of an unfrozen split in the first workbook view.</summary>
+        ''' <param name="sheetName">Name of the worksheet.</param>
+        ''' <returns>Divider positions in points and the scrollable pane's first cell, or zero positions for a view without an unfrozen split.</returns>
+        Public Function GetSplitPanes(sheetName As String) As (HorizontalPoints As Double, VerticalPoints As Double, TopLeftCell As String)
+            Using LockWorkbookOperation()
+                Dim pane = GetWorksheetView(GetWorksheetPart(sheetName), 0UI, False)?.GetFirstChild(Of Pane)()
+                If pane Is Nothing OrElse If(pane.State?.Value, PaneStateValues.Split) <> PaneStateValues.Split Then Return (0, 0, Nothing)
+                Return (If(pane.HorizontalSplit?.Value, 0) / 20, If(pane.VerticalSplit?.Value, 0) / 20, pane.TopLeftCell?.Value)
+            End Using
+        End Function
+
+        ''' <summary>Splits the first workbook view into independently scrollable panes.</summary>
+        ''' <param name="sheetName">Name of the worksheet.</param>
+        ''' <param name="horizontalPoints">Distance of the vertical divider from the left in points. Zero omits that divider.</param>
+        ''' <param name="verticalPoints">Distance of the horizontal divider from the top in points. Zero omits that divider.</param>
+        ''' <param name="topLeftCell">Optional unqualified A1 address of the scrollable pane's first cell.</param>
+        ''' <remarks>Two zero distances remove any existing split or freeze. The position is stored in twentieths of a point.</remarks>
+        Public Sub SetSplitPanes(sheetName As String, horizontalPoints As Double, verticalPoints As Double, Optional topLeftCell As String = Nothing)
+            Dim horizontal = ValidateSplitDistance(horizontalPoints, NameOf(horizontalPoints))
+            Dim vertical = ValidateSplitDistance(verticalPoints, NameOf(verticalPoints))
+            If horizontal = 0 AndAlso vertical = 0 Then
+                SetFrozenPanes(sheetName, 0, 0)
+                Return
+            End If
+            Dim scrollOrigin = If(topLeftCell Is Nothing, Nothing, New ExcelCell(sheetName, topLeftCell, ExcelCell.ValueTypes.All))
+            If scrollOrigin IsNot Nothing Then ValidateCoordinates(scrollOrigin.RowIndex, scrollOrigin.ColumnIndex)
+            Using LockWorkbookOperation()
+                Dim part = GetWorksheetPart(sheetName)
+                GetOrCreateFirstWorkbookView()
+                Dim view = GetWorksheetView(part, 0UI, True)
+                Dim original = view.GetFirstChild(Of Pane)()
+                Dim activePane = If(original?.ActivePane?.Value, PaneValues.TopLeft)
+                Dim oldSelection = view.Elements(Of Selection)().FirstOrDefault(
+                    Function(selection) If(selection.Pane?.Value, PaneValues.TopLeft) = activePane)
+                Dim address = If(oldSelection?.ActiveCell?.Value, If(scrollOrigin?.Address, "A1"))
+                Dim pane As New Pane With {
+                    .State = PaneStateValues.Split, .TopLeftCell = scrollOrigin?.Address,
+                    .ActivePane = If(vertical > 0, If(horizontal > 0, PaneValues.BottomRight, PaneValues.BottomLeft), PaneValues.TopRight)
+                }
+                If horizontal > 0 Then pane.HorizontalSplit = horizontal
+                If vertical > 0 Then pane.VerticalSplit = vertical
+                original?.Remove()
+                view.RemoveAllChildren(Of Selection)()
+                view.AddChild(pane)
+                view.AddChild(New Selection With {
+                    .Pane = pane.ActivePane.Value, .ActiveCell = address, .SequenceOfReferences = New ListValue(Of StringValue) With {.InnerText = address}
+                })
+                _changedSheets.Add(part)
+            End Using
+        End Sub
+
+        Private Shared Function ValidateSplitDistance(points As Double, parameter As String) As Double
+            If Double.IsNaN(points) OrElse Double.IsInfinity(points) OrElse points < 0 OrElse points > Integer.MaxValue / 20.0 Then
+                Throw New ArgumentOutOfRangeException(parameter)
+            End If
+            Return System.Math.Round(points * 20, MidpointRounding.AwayFromZero)
+        End Function
+
         ''' <summary>Reads whether the first workbook view shows gridlines.</summary>
         ''' <param name="sheetName">Name of the worksheet.</param>
         ''' <returns>True when gridlines are displayed.</returns>

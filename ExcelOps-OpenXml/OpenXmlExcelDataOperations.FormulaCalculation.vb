@@ -179,7 +179,7 @@ Namespace ExcelOps
                 End If
                 For Each sheet In owner.WorkbookSheets()
                     Dim part = TryCast(owner.WorkbookPart.GetPartById(sheet.Id.Value), WorksheetPart)
-                    If part IsNot Nothing Then _worksheets.Add(sheet.Name.Value, New WorksheetSnapshot(owner.FormulaCellMetadata, sheet.Name.Value, part))
+                    If part IsNot Nothing Then _worksheets.Add(sheet.Name.Value, New WorksheetSnapshot(owner, sheet.Name.Value, part))
                 Next
             End Sub
 
@@ -722,7 +722,7 @@ Namespace ExcelOps
                 Friend ReadOnly SpillResults As New Dictionary(Of SpillArea, FormulaMatrix)
                 Friend ReadOnly SpillChildren As New Dictionary(Of (RowIndex As Integer, ColumnIndex As Integer), SpillArea)
 
-                Friend Sub New(metadata As Metadata, name As String, part As WorksheetPart)
+                Friend Sub New(owner As OpenXmlExcelDataOperations, name As String, part As WorksheetPart)
                     Me.Name = name
                     Me.Part = part
                     TransitionEvaluation = If(part.Worksheet.SheetProperties?.TransitionEvaluation?.Value, False)
@@ -737,9 +737,9 @@ Namespace ExcelOps
                     HasActiveRowFilter = New Lazy(Of Boolean)(
                         Function() If(part.Worksheet.SheetProperties?.FilterMode?.Value, False) OrElse
                             HasRowFilterCriteria(part.Worksheet.GetFirstChild(Of AutoFilter)()) OrElse
-                            part.TableDefinitionParts.Any(Function(tablePart) HasRowFilterCriteria(tablePart.Table?.AutoFilter)))
+                            part.TableDefinitionParts.Any(Function(tablePart) HasRowFilterCriteria(owner.CurrentTable(tablePart).AutoFilter)))
                     _spillAnchors = New Lazy(Of Dictionary(Of (RowIndex As Integer, ColumnIndex As Integer), SpillArea))(
-                        Function() ReadCalculatedArrayRanges(metadata, Cells.Values).ToDictionary(Function(item) (item.First.Row, item.First.Column)))
+                        Function() ReadCalculatedArrayRanges(owner.FormulaCellMetadata, Cells.Values).ToDictionary(Function(item) (item.First.Row, item.First.Column)))
                 End Sub
 
                 Friend Sub New(source As WorksheetSnapshot)
