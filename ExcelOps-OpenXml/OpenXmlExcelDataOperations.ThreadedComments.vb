@@ -13,7 +13,8 @@ Namespace ExcelOps
             Using LockWorkbookOperation()
                 Return Array.AsReadOnly(ThreadedPeople(WorkbookPart).Select(
                     Function(person) New ExcelThreadedCommentPerson(Guid.Parse(person.Id.Value), DecodeText(person.DisplayName.Value),
-                                                                   DecodeText(person.UserId?.Value), DecodeText(person.ProviderId?.Value))).ToArray())
+                                                                   If(person.UserId Is Nothing, Nothing, DecodeText(person.UserId.Value)),
+                                                                   If(person.ProviderId Is Nothing, Nothing, DecodeText(person.ProviderId.Value)))).ToArray())
             End Using
         End Function
 
