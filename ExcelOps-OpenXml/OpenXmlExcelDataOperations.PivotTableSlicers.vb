@@ -179,22 +179,21 @@ Namespace ExcelOps
         End Sub
 
         Private Shared Sub AddSlicerDrawing(sheet As WorksheetPart, anchor As ExcelRange, name As String)
-            Dim drawing = sheet.DrawingsPart
-            If drawing Is Nothing Then
-                drawing = sheet.AddNewPart(Of DrawingsPart)()
-                drawing.WorksheetDrawing = New Graphic.WorksheetDrawing()
-                sheet.Worksheet.AddChild(New Drawing With {.Id = sheet.GetIdOfPart(drawing)})
-            End If
-            Dim id = drawing.WorksheetDrawing.Descendants(Of Graphic.NonVisualDrawingProperties)().
-                Select(Function(item) If(item.Id?.Value, 0UI)).DefaultIfEmpty().Max() + 1UI
+            AddPivotControlDrawing(sheet, anchor, name, New OfficeSlicer.Slicer With {.Name = name},
+                                   "a14", "http://schemas.microsoft.com/office/drawing/2010/main")
+        End Sub
+
+        Private Shared Sub AddPivotControlDrawing(sheet As WorksheetPart, anchor As ExcelRange, name As String, control As OpenXmlElement,
+                                                  compatibilityPrefix As String, compatibilityNamespace As String)
+            Dim drawing = GetOrCreateWorksheetDrawing(sheet)
+            Dim id = NextWorksheetDrawingId(drawing)
             Dim frame As New Graphic.GraphicFrame(
                 New Graphic.NonVisualGraphicFrameProperties(New Graphic.NonVisualDrawingProperties With {.Id = id, .Name = name},
                     New Graphic.NonVisualGraphicFrameDrawingProperties()),
                 New Graphic.Transform(New Art.Offset With {.X = 0L, .Y = 0L}, New Art.Extents With {.Cx = 0L, .Cy = 0L}),
-                New Art.Graphic(New Art.GraphicData(New OfficeSlicer.Slicer With {.Name = name}) With {
-                    .Uri = "http://schemas.microsoft.com/office/drawing/2010/slicer"}))
-            Dim choice As New AlternateContentChoice With {.Requires = "a14"}
-            choice.AddNamespaceDeclaration("a14", "http://schemas.microsoft.com/office/drawing/2010/main")
+                New Art.Graphic(New Art.GraphicData(control) With {.Uri = control.NamespaceUri}))
+            Dim choice As New AlternateContentChoice With {.Requires = compatibilityPrefix}
+            choice.AddNamespaceDeclaration(compatibilityPrefix, compatibilityNamespace)
             choice.AppendChild(frame)
             Dim fallback As New Graphic.Shape(
                 New Graphic.NonVisualShapeProperties(New Graphic.NonVisualDrawingProperties With {.Id = 0UI, .Name = String.Empty},
