@@ -459,6 +459,7 @@ Namespace ExcelOps
                 (copyPivotControls AndAlso IsPivotControlViewPart(item.OpenXmlPart)))) OrElse
                part.ExternalRelationships.Any() OrElse part.HyperlinkRelationships.Any() OrElse
                part.Worksheet.ChildElements.Any(Function(item) Not StandardWorksheetElements.Contains(item.LocalName) AndAlso
+                   Not (TypeOf item Is AutoFilter OrElse TypeOf item Is SortState) AndAlso
                    Not (copyConditionalFormatting AndAlso IsConditionalFormattingContainer(item)) AndAlso
                    Not (copyPivotControls AndAlso IsPivotControlWorksheetExtensionList(item))) Then
                 Throw UnsupportedOperation("Copying a worksheet with related parts or unsupported worksheet elements")

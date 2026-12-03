@@ -161,23 +161,142 @@ Namespace ExcelOps
             EditWorksheetPackage(sheetName,
                 Sub(part)
                     Dim chartPart = FindClassicChartPart(part.DrawingsPart, id)
-                    Dim chart = chartPart.ChartSpace.GetFirstChild(Of Chart.Chart)()
-                    Dim heading = chart.GetFirstChild(Of Chart.Title)()
-                    If title Is Nothing Then
-                        heading?.Remove()
-                        chart.AutoTitleDeleted = New Chart.AutoTitleDeleted With {.Val = True}
-                    Else
-                        If heading Is Nothing Then
-                            heading = New Chart.Title()
-                            chart.AddChild(heading)
-                        End If
-                        heading.ChartText = New Chart.ChartText(New Chart.RichText(New Art.BodyProperties(), New Art.ListStyle(),
-                            New Art.Paragraph(New Art.Run(New Art.Text(title)))))
-                        chart.AutoTitleDeleted = New Chart.AutoTitleDeleted With {.Val = False}
-                    End If
+                    SetClassicChartTitle(chartPart.ChartSpace.GetFirstChild(Of Chart.Chart)(), title)
                     chartPart.ChartSpace.Save()
                 End Sub)
         End Sub
+
+        Private Shared Sub SetClassicChartTitle(chart As Chart.Chart, title As String)
+            Dim heading = chart.GetFirstChild(Of Chart.Title)()
+            If title Is Nothing Then
+                heading?.Remove()
+                chart.AutoTitleDeleted = New Chart.AutoTitleDeleted With {.Val = True}
+                Return
+            End If
+            If heading Is Nothing Then
+                heading = New Chart.Title()
+                chart.AddChild(heading)
+            End If
+            heading.ChartText = New Chart.ChartText(New Chart.RichText(New Art.BodyProperties(), New Art.ListStyle(),
+                New Art.Paragraph(New Art.Run(New Art.Text(title)))))
+            chart.AutoTitleDeleted = New Chart.AutoTitleDeleted With {.Val = False}
+        End Sub
+
+        ''' <summary>Creates a classic chart from worksheet ranges.</summary>
+        ''' <param name="anchor">Rectangle whose cell edges define the position and size.</param>
+        ''' <param name="name">Name displayed for the drawing in Excel.</param>
+        ''' <param name="chartType">Classic chart type to create.</param>
+        ''' <param name="series">Linked data series in display order. Pie and doughnut charts use one series.</param>
+        ''' <param name="title">Optional chart title.</param>
+        ''' <returns>Identifier of the new drawing.</returns>
+        Public Function AddWorksheetChart(anchor As ExcelRange, name As String, chartType As ExcelWorksheetChartType,
+                                          series As IReadOnlyList(Of ExcelWorksheetChartSeries), Optional title As String = Nothing) As UInteger
+            ValidateDrawingRange(anchor)
+            If String.IsNullOrWhiteSpace(name) Then Throw New ArgumentException("Expected a drawing name.", NameOf(name))
+            XmlConvert.VerifyXmlChars(name)
+            If title IsNot Nothing Then XmlConvert.VerifyXmlChars(title)
+            If Not [Enum].IsDefined(GetType(ExcelWorksheetChartType), chartType) Then Throw New ArgumentOutOfRangeException(NameOf(chartType))
+            Using LockWorkbookOperation()
+                Dim chartNamespace = OpenXmlChartModel.ChartNamespace
+                Dim circular = chartType = ExcelWorksheetChartType.Pie OrElse chartType = ExcelWorksheetChartType.Doughnut
+                Dim elements = LinkedChartSeries(series, chartType = ExcelWorksheetChartType.Line, circular)
+                Dim inner As New XElement(chartNamespace + "chart", NewClassicWorksheetChartPlot(chartType, elements),
+                    New XElement(chartNamespace + "legend", PivotChartSetting("legendPos", "r")),
+                    PivotChartSetting("plotVisOnly", 1), PivotChartSetting("dispBlanksAs", "gap"))
+                Dim space As New XElement(chartNamespace + "chartSpace",
+                    New XAttribute(XNamespace.Xmlns + "c", chartNamespace.NamespaceName), inner)
+                Dim id As UInteger
+                EditWorksheetPackage(anchor.SheetName,
+                    Sub(part) id = AddChartDrawing(part, anchor, name, space, title))
+                Return id
+            End Using
+        End Function
+
+        ''' <summary>Replaces all data series in a supported classic worksheet chart.</summary>
+        ''' <param name="sheetName">Worksheet containing the chart.</param>
+        ''' <param name="id">Identifier returned by GetWorksheetChartObjects.</param>
+        ''' <param name="series">Replacement series in display order.</param>
+        ''' <remarks>Retains the chart layout and axes. The new data series use the chart's default series formatting.</remarks>
+        Public Sub SetWorksheetChartSeries(sheetName As String, id As UInteger, series As IReadOnlyList(Of ExcelWorksheetChartSeries))
+            Using LockWorkbookOperation()
+                EditWorksheetPackage(sheetName,
+                    Sub(part)
+                        Dim chart = FindClassicChartPart(part.DrawingsPart, id)
+                        Dim ns = OpenXmlChartModel.ChartNamespace
+                        Dim xml = XElement.Parse(chart.ChartSpace.OuterXml, System.Xml.Linq.LoadOptions.PreserveWhitespace)
+                        Dim plots = xml.Element(ns + "chart")?.Element(ns + "plotArea")?.Elements().
+                            Where(Function(item) item.Elements(ns + "ser").Any()).ToArray()
+                        If xml.Element(ns + "pivotSource") IsNot Nothing OrElse plots Is Nothing OrElse plots.Length <> 1 Then
+                            Throw UnsupportedOperation("Replacing series on a PivotChart or chart with multiple plot types")
+                        End If
+                        Dim plot = plots(0)
+                        Dim kind = plot.Name.LocalName
+                        If Not {"barChart", "lineChart", "areaChart", "pieChart", "doughnutChart"}.Contains(kind) Then
+                            Throw UnsupportedOperation("Replacing series on this classic chart type")
+                        End If
+                        Dim elements = LinkedChartSeries(series, kind = "lineChart", kind = "pieChart" OrElse kind = "doughnutChart")
+                        Dim prior = plot.Elements(ns + "ser").ToArray()
+                        prior(0).AddBeforeSelf(elements)
+                        prior.Remove()
+                        chart.ChartSpace = New Chart.ChartSpace(xml.ToString(SaveOptions.DisableFormatting))
+                        chart.ChartSpace.Save()
+                    End Sub)
+            End Using
+        End Sub
+
+        ''' <summary>Removes a top-level classic chart from the worksheet.</summary>
+        ''' <param name="sheetName">Worksheet containing the chart.</param>
+        ''' <param name="id">Identifier returned by GetWorksheetChartObjects.</param>
+        ''' <remarks>Removes the chart relationship when no other drawing references it.</remarks>
+        Public Sub RemoveWorksheetChart(sheetName As String, id As UInteger)
+            EditWorksheetPackage(sheetName,
+                Sub(part)
+                    Dim drawing = part.DrawingsPart
+                    Dim frame = FindWorksheetChart(drawing, id)
+                    Dim chart = FindClassicChartPart(drawing, id)
+                    If chart.ChartSpace.GetFirstChild(Of Chart.PivotSource)() IsNot Nothing Then Throw UnsupportedOperation("Removing a linked PivotChart")
+                    Dim relationshipId = drawing.GetIdOfPart(chart)
+                    frame.Parent.Remove()
+                    If Not drawing.WorksheetDrawing.Descendants(Of Chart.ChartReference)().
+                           Any(Function(reference) reference.Id?.Value = relationshipId) Then drawing.DeletePart(chart)
+                    drawing.WorksheetDrawing.Save()
+                End Sub)
+        End Sub
+
+        Private Function LinkedChartSeries(series As IReadOnlyList(Of ExcelWorksheetChartSeries), line As Boolean, circular As Boolean) As XElement()
+            If series Is Nothing Then Throw New ArgumentNullException(NameOf(series))
+            Dim items = series.ToArray()
+            If items.Length = 0 OrElse (circular AndAlso items.Length <> 1) OrElse items.Length > 255 Then
+                Throw New ArgumentException("Expected a supported number of chart series.", NameOf(series))
+            End If
+            Dim ns = OpenXmlChartModel.ChartNamespace
+            Dim result(items.Length - 1) As XElement
+            For index = 0 To items.Length - 1
+                Dim item = items(index)
+                If item Is Nothing Then Throw New ArgumentException("Expected a chart series.", NameOf(series))
+                ValidateChartSeriesRange(item.Values)
+                GetWorksheetPart(item.Values.SheetName)
+                If item.Name IsNot Nothing Then XmlConvert.VerifyXmlChars(item.Name)
+                Dim entry = NewClassicWorksheetChartSeries(index, line, item.Name)
+                If item.Categories IsNot Nothing Then
+                    ValidateChartSeriesRange(item.Categories)
+                    GetWorksheetPart(item.Categories.SheetName)
+                    Dim count = Function(range As ExcelRange) range.AddressEnd.RowIndex - range.AddressStart.RowIndex +
+                        range.AddressEnd.ColumnIndex - range.AddressStart.ColumnIndex + 1
+                    If count(item.Categories) <> count(item.Values) Then
+                        Throw New ArgumentException("Expected one category for each value in the series.", NameOf(series))
+                    End If
+                    Dim category As New XElement(ns + "cat")
+                    ResetChartSeriesReference(category, item.Categories, category:=True)
+                    entry.Add(category)
+                End If
+                Dim values As New XElement(ns + "val")
+                ResetChartSeriesReference(values, item.Values, category:=False)
+                entry.Add(values)
+                result(index) = entry
+            Next
+            Return result
+        End Function
 
         ''' <summary>Changes the worksheet ranges used by an existing classic chart series.</summary>
         ''' <param name="sheetName">Worksheet containing the chart.</param>

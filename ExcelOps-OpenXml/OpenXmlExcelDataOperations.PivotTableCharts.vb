@@ -34,14 +34,14 @@ Namespace ExcelOps
                 RefreshSharedWorksheetPivot(pivot, calculationMode, prepareCharts:=
                     Sub(book)
                         Dim sheet = DirectCast(book.GetPartById(target), WorksheetPart)
-                        id = AddPivotChartDrawing(sheet, anchor, name, chartType, reportSheetName, existingName)
+                        id = AddChartDrawing(sheet, anchor, name, NewPivotChartSpace(reportSheetName, existingName, chartType))
                     End Sub)
                 Return id
             End Using
         End Function
 
-        Private Shared Function AddPivotChartDrawing(worksheet As WorksheetPart, anchor As ExcelRange, drawingName As String,
-                                                     chartType As ExcelPivotChartType, sourceSheet As String, pivotName As String) As UInteger
+        Private Shared Function AddChartDrawing(worksheet As WorksheetPart, anchor As ExcelRange, drawingName As String,
+                                                 chartSpace As XElement, Optional title As String = Nothing) As UInteger
             Dim drawing = worksheet.DrawingsPart
             If drawing Is Nothing Then
                 drawing = worksheet.AddNewPart(Of DrawingsPart)()
@@ -51,7 +51,8 @@ Namespace ExcelOps
             Dim id = drawing.WorksheetDrawing.Descendants(Of Graphic.NonVisualDrawingProperties)().
                 Select(Function(item) If(item.Id?.Value, 0UI)).DefaultIfEmpty().Max() + 1UI
             Dim part = drawing.AddNewPart(Of ChartPart)()
-            part.ChartSpace = New ChartXml.ChartSpace(NewPivotChartSpace(sourceSheet, pivotName, chartType).ToString(SaveOptions.DisableFormatting))
+            part.ChartSpace = New ChartXml.ChartSpace(chartSpace.ToString(SaveOptions.DisableFormatting))
+            If title IsNot Nothing Then SetClassicChartTitle(part.ChartSpace.GetFirstChild(Of ChartXml.Chart)(), title)
             part.ChartSpace.Save()
             Dim frame As New Graphic.GraphicFrame(
                 New Graphic.NonVisualGraphicFrameProperties(New Graphic.NonVisualDrawingProperties With {.Id = id, .Name = drawingName},
@@ -66,33 +67,9 @@ Namespace ExcelOps
         End Function
 
         Private Shared Function NewPivotChartSpace(sourceSheet As String, pivotName As String, chartType As ExcelPivotChartType) As XElement
+            Dim plot = NewClassicWorksheetChartPlot(CType(chartType, ExcelWorksheetChartType),
+                {NewClassicWorksheetChartSeries(0, chartType = ExcelPivotChartType.Line)})
             Dim chart = OpenXmlChartModel.ChartNamespace
-            Dim plotType As XElement
-            Select Case chartType
-                Case ExcelPivotChartType.Column, ExcelPivotChartType.Bar
-                    plotType = New XElement(chart + "barChart", PivotChartSetting("barDir", If(chartType = ExcelPivotChartType.Bar, "bar", "col")),
-                        PivotChartSetting("grouping", "clustered"))
-                Case ExcelPivotChartType.Line, ExcelPivotChartType.Area
-                    plotType = New XElement(chart + If(chartType = ExcelPivotChartType.Line, "lineChart", "areaChart"),
-                        PivotChartSetting("grouping", "standard"))
-                Case Else
-                    plotType = New XElement(chart + If(chartType = ExcelPivotChartType.Pie, "pieChart", "doughnutChart"))
-            End Select
-            Dim circular = chartType = ExcelPivotChartType.Pie OrElse chartType = ExcelPivotChartType.Doughnut
-            Dim series As New XElement(chart + "ser", PivotChartSetting("idx", 0), PivotChartSetting("order", 0))
-            If chartType = ExcelPivotChartType.Line Then
-                series.Add(New XElement(chart + "marker", PivotChartSetting("symbol", "none")))
-            End If
-            plotType.Add(PivotChartSetting("varyColors", If(circular, 1, 0)), series)
-            If chartType = ExcelPivotChartType.Line Then plotType.Add(PivotChartSetting("marker", 0))
-            If chartType = ExcelPivotChartType.Doughnut Then plotType.Add(PivotChartSetting("holeSize", 50))
-            Dim plot As New XElement(chart + "plotArea", New XElement(chart + "layout"), plotType)
-            If Not circular Then
-                plotType.Add(PivotChartSetting("axId", 1), PivotChartSetting("axId", 2))
-                Dim horizontal = chartType = ExcelPivotChartType.Bar
-                plot.Add(PivotChartAxis("catAx", 1, 2, If(horizontal, "l", "b")),
-                    PivotChartAxis("valAx", 2, 1, If(horizontal, "b", "l")))
-            End If
             Dim options As XNamespace = "http://schemas.microsoft.com/office/drawing/2007/8/2/chart"
             Return New XElement(chart + "chartSpace", New XAttribute(XNamespace.Xmlns + "c", chart.NamespaceName),
                 New XElement(chart + "pivotSource", New XElement(chart + "name", PivotChartSourceName(sourceSheet, pivotName)),
@@ -105,6 +82,41 @@ Namespace ExcelOps
                     New XElement(options + "pivotOptions",
                         {"dropZoneFilter", "dropZoneCategories", "dropZoneData", "dropZoneSeries", "dropZonesVisible"}.
                         Select(Function(setting) New XElement(options + setting, New XAttribute("val", 1)))))))
+        End Function
+
+        Private Shared Function NewClassicWorksheetChartPlot(chartType As ExcelWorksheetChartType, series As IEnumerable(Of XElement)) As XElement
+            Dim chart = OpenXmlChartModel.ChartNamespace
+            Dim plotType As XElement
+            Select Case chartType
+                Case ExcelWorksheetChartType.Column, ExcelWorksheetChartType.Bar
+                    plotType = New XElement(chart + "barChart", PivotChartSetting("barDir", If(chartType = ExcelWorksheetChartType.Bar, "bar", "col")),
+                        PivotChartSetting("grouping", "clustered"))
+                Case ExcelWorksheetChartType.Line, ExcelWorksheetChartType.Area
+                    plotType = New XElement(chart + If(chartType = ExcelWorksheetChartType.Line, "lineChart", "areaChart"),
+                        PivotChartSetting("grouping", "standard"))
+                Case Else
+                    plotType = New XElement(chart + If(chartType = ExcelWorksheetChartType.Pie, "pieChart", "doughnutChart"))
+            End Select
+            Dim circular = chartType = ExcelWorksheetChartType.Pie OrElse chartType = ExcelWorksheetChartType.Doughnut
+            plotType.Add(PivotChartSetting("varyColors", If(circular, 1, 0)), series)
+            If chartType = ExcelWorksheetChartType.Line Then plotType.Add(PivotChartSetting("marker", 0))
+            If chartType = ExcelWorksheetChartType.Doughnut Then plotType.Add(PivotChartSetting("holeSize", 50))
+            Dim plot As New XElement(chart + "plotArea", New XElement(chart + "layout"), plotType)
+            If Not circular Then
+                plotType.Add(PivotChartSetting("axId", 1), PivotChartSetting("axId", 2))
+                Dim horizontal = chartType = ExcelWorksheetChartType.Bar
+                plot.Add(PivotChartAxis("catAx", 1, 2, If(horizontal, "l", "b")),
+                    PivotChartAxis("valAx", 2, 1, If(horizontal, "b", "l")))
+            End If
+            Return plot
+        End Function
+
+        Private Shared Function NewClassicWorksheetChartSeries(index As Integer, marker As Boolean, Optional name As String = Nothing) As XElement
+            Dim chart = OpenXmlChartModel.ChartNamespace
+            Dim series As New XElement(chart + "ser", PivotChartSetting("idx", index), PivotChartSetting("order", index))
+            If name IsNot Nothing Then series.Add(New XElement(chart + "tx", New XElement(chart + "v", name)))
+            If marker Then series.Add(New XElement(chart + "marker", PivotChartSetting("symbol", "none")))
+            Return series
         End Function
 
         Private Shared Function PivotChartSourceName(sheet As String, pivotName As String) As String

@@ -46,7 +46,7 @@ Namespace ExcelOps
                         Dim index = WorksheetCellStyleIndex(worksheet.Worksheet, TryCast(cell.Parent, Row), cell, item.ColumnIndex)
                         Dim isDate As Boolean
                         If Not dateStyles.TryGetValue(index, isDate) Then
-                            isDate = IsCalendarDateNumberFormat(NumberFormatCode(sourceOwner.CurrentStyles, index))
+                            isDate = IsCalendarNumberFormat(NumberFormatCode(sourceOwner.CurrentStyles, index))
                             dateStyles.Add(index, isDate)
                         End If
                         If isDate Then
