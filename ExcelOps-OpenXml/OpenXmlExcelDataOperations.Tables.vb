@@ -25,13 +25,13 @@ Namespace ExcelOps
             Friend TargetFirstColumn As Integer
             Friend TargetLastColumn As Integer
             Friend AddsDataRows As Boolean
+            Friend ConsumesPlaceholder As Boolean
             Friend RemovesFirstDataRow As Boolean
             Friend RemovesTotalsRow As Boolean
             Friend AddsTotalsRow As Boolean
             Friend TogglesTotalsRow As Boolean
             Friend ClearsDataBody As Boolean
-            Friend ClearsFilterCriteria As Boolean
-            Friend ReadOnly ReappliedFilters As New List(Of (Column As Integer, Match As Func(Of Double, Boolean)))
+            Friend FilterVisibility As IReadOnlyList(Of (Index As Integer, Hidden As Boolean))
             Friend ColumnEditOffset As Integer = -1
             Friend ReadOnly DeletedColumnNames As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
 
@@ -120,10 +120,11 @@ Namespace ExcelOps
                 Dim replacement = DirectCast(table.Source.CloneNode(True), Table)
                 Dim changed = table.TargetFirstRow <> table.First.Row OrElse table.TargetLastRow <> table.Last.Row OrElse
                               table.TargetFirstColumn <> table.First.Column OrElse table.TargetLastColumn <> table.Last.Column OrElse
-                              table.ClearsDataBody
+                              table.ClearsDataBody OrElse table.ConsumesPlaceholder
                 If changed Then
                     replacement.Reference = table.FormatRange(table.TargetLastRow)
                     If table.ClearsDataBody Then replacement.InsertRow = True
+                    If table.ConsumesPlaceholder Then replacement.InsertRow = Nothing
                     If table.RemovesTotalsRow Then
                         replacement.TotalsRowShown = False
                         replacement.TotalsRowCount = Nothing
@@ -132,12 +133,12 @@ Namespace ExcelOps
                         replacement.TotalsRowCount = 1UI
                     End If
                     Dim filter = replacement.GetFirstChild(Of AutoFilter)()
-                    If Not table.TogglesTotalsRow AndAlso (replacement.GetFirstChild(Of SortState)() IsNot Nothing OrElse
-                        filter?.GetFirstChild(Of SortState)() IsNot Nothing) Then
-                        Throw UnsupportedOperation("Shifting a table with a saved sort state")
+                    Dim totalCount = If(table.RemovesTotalsRow, 0, If(table.AddsTotalsRow, 1, table.TotalsCount))
+                    If Not table.TogglesTotalsRow Then
+                        ShiftTableSortState(replacement.GetFirstChild(Of SortState)(), table, totalCount, shift)
+                        ShiftTableSortState(filter?.GetFirstChild(Of SortState)(), table, totalCount, shift)
                     End If
                     If filter IsNot Nothing Then
-                        Dim totalCount = If(table.RemovesTotalsRow, 0, If(table.AddsTotalsRow, 1, table.TotalsCount))
                         filter.Reference = table.FormatRange(table.TargetLastRow - totalCount)
                     End If
                 End If
@@ -169,7 +170,8 @@ Namespace ExcelOps
                             End If
                             ' Excel takes the template at the leading edge and copies relative rows for the added cells.
                             Dim fillTemplate = If(shift.Start = table.FirstDataRow, original, rewritten)
-                            For row = shift.Start To shift.Start + shift.Count - 1
+                            Dim first = If(table.ConsumesPlaceholder, table.FirstDataRow, shift.Start)
+                            For row = first To shift.Start + shift.Count - 1
                                 Dim formula = RewriteFormula(fillTemplate, table.SheetName, editedName, Nothing, Nothing, False,
                                                              tableNames, copyRowOffset:=row - table.FirstDataRow, allowSpillReferences:=allowSpillReferences)
                                 fills.Add((row, table.First.Column + columnIndex, formula, Nothing))
@@ -212,7 +214,7 @@ Namespace ExcelOps
                                             shift As StructuralShift, fills As List(Of (Row As Integer, Column As Integer, Formula As String, Header As String)))
             If shift.Inserting Then
                 Dim names As New HashSet(Of String)(columns.Select(Function(column) column.Name.Value), StringComparer.OrdinalIgnoreCase)
-                Dim anchor = columns(table.ColumnEditOffset)
+                Dim anchor = columns.ElementAtOrDefault(table.ColumnEditOffset)
                 Dim id = columns.Max(Function(column) column.Id.Value)
                 Dim number = 1
                 Dim prefix = If(CultureInfo.CurrentUICulture.TwoLetterISOLanguageName = "de", "Spalte", "Column")
@@ -236,7 +238,7 @@ Namespace ExcelOps
 
         Private Sub EditTableColumnFilters(filter As AutoFilter, table As StructuralTable, shift As StructuralShift)
             If filter Is Nothing Then Return
-            If filter.ChildElements.Any(Function(child) Not TypeOf child Is FilterColumn) Then
+            If filter.ChildElements.Any(Function(child) Not TypeOf child Is FilterColumn AndAlso Not TypeOf child Is SortState) Then
                 Throw UnsupportedOperation("Shifting Excel table columns with extended filter settings")
             End If
             Dim columns = filter.Elements(Of FilterColumn)().ToArray()
@@ -249,97 +251,56 @@ Namespace ExcelOps
                     Throw UnsupportedOperation("Shifting Excel table columns with extended filter criteria")
                 End If
                 Dim offset = CInt(column.ColumnId.Value)
-                If offset < table.ColumnEditOffset Then Continue For
-                If shift.Inserting Then
-                    column.ColumnId = CUInt(offset + shift.Count)
-                ElseIf offset >= table.ColumnEditOffset + shift.Count Then
-                    column.ColumnId = CUInt(offset - shift.Count)
-                Else
+                If Not shift.Inserting AndAlso offset >= table.ColumnEditOffset AndAlso offset < table.ColumnEditOffset + shift.Count Then
                     deletedCriteria = deletedCriteria OrElse column.HasChildren
                     column.Remove()
                 End If
             Next
             If deletedCriteria Then
-                For Each column In filter.Elements(Of FilterColumn)().Where(Function(item) item.HasChildren)
-                    table.ReappliedFilters.Add((table.TargetFirstColumn + CInt(column.ColumnId.Value), ReadNumericFilter(column)))
+                ' The surviving fields still point to their original cells while the filter is evaluated.
+                Dim range = TableFilterRange(table.SheetName, table.Source)
+                EnsureNoOtherFiltersInRange(table.Worksheet, range, table.Part)
+                Dim matches = BuildFilterRowPredicate(range, filter, refreshThresholds:=True)
+                Dim outline = OutlineHiddenRows(table.Worksheet, table.FirstDataRow, table.LastDataRow)
+                Dim visibility As New List(Of (Index As Integer, Hidden As Boolean))
+                Dim data = GetSheetData(table.Worksheet)
+                For row = table.FirstDataRow To table.LastDataRow
+                    Dim hidden = outline.Contains(row) OrElse Not matches(row)
+                    If If(FindRow(data, row, False)?.Hidden?.Value, False) <> hidden Then visibility.Add((row, hidden))
                 Next
+                table.FilterVisibility = visibility
             End If
-            table.ClearsFilterCriteria = deletedCriteria
-        End Sub
-
-        Private Function ReadNumericFilter(column As FilterColumn) As Func(Of Double, Boolean)
-            Dim filters = column.GetFirstChild(Of CustomFilters)()
-            Dim conditions = filters?.Elements(Of CustomFilter)().ToArray()
-            If column.ChildElements.Count <> 1 OrElse conditions Is Nothing OrElse conditions.Length = 0 OrElse
-               conditions.Length > 2 OrElse filters.ChildElements.Count <> conditions.Length Then
-                Throw UnsupportedOperation("Reapplying a table filter other than a simple numeric custom filter")
-            End If
-            Dim first = ReadNumericFilterCondition(conditions(0))
-            If conditions.Length = 1 Then Return first
-            Dim second = ReadNumericFilterCondition(conditions(1))
-            If If(filters.[And]?.Value, False) Then Return Function(value) first(value) AndAlso second(value)
-            Return Function(value) first(value) OrElse second(value)
-        End Function
-
-        Private Function ReadNumericFilterCondition(condition As CustomFilter) As Func(Of Double, Boolean)
-            Dim threshold As Double
-            If Not Double.TryParse(condition.Val?.Value, NumberStyles.Float, CultureInfo.InvariantCulture, threshold) OrElse
-               Double.IsNaN(threshold) OrElse Double.IsInfinity(threshold) Then
-                Throw UnsupportedOperation("Reapplying a non-numeric custom table filter")
-            End If
-            Select Case If(condition.Operator?.Value, FilterOperatorValues.Equal)
-                Case FilterOperatorValues.Equal
-                    Return Function(value) value = threshold
-                Case FilterOperatorValues.NotEqual
-                    Return Function(value) value <> threshold
-                Case FilterOperatorValues.LessThan
-                    Return Function(value) value < threshold
-                Case FilterOperatorValues.LessThanOrEqual
-                    Return Function(value) value <= threshold
-                Case FilterOperatorValues.GreaterThan
-                    Return Function(value) value > threshold
-                Case FilterOperatorValues.GreaterThanOrEqual
-                    Return Function(value) value >= threshold
-                Case Else
-                    Throw UnsupportedOperation("Reapplying a custom table filter with an unsupported operator")
-            End Select
-        End Function
-
-        Private Sub ApplyTableFilterVisibility(data As SheetData, tables As IEnumerable(Of StructuralTable))
-            Dim affected = tables.Where(Function(item) item.ClearsFilterCriteria).ToArray()
-            For Each table In affected
-                If table.ReappliedFilters.Count > 0 AndAlso affected.Any(
-                    Function(other) other IsNot table AndAlso other.FirstDataRow <= table.LastDataRow AndAlso table.FirstDataRow <= other.LastDataRow) Then
-                    Throw UnsupportedOperation("Reapplying table filters over overlapping worksheet rows in the same edit")
-                End If
-                Dim dataRows = 0
-                For Each row In data.Elements(Of Row)()
-                    Dim index = CInt(row.RowIndex.Value) - 1
-                    If index < table.FirstDataRow OrElse index > table.LastDataRow Then Continue For
-                    dataRows += 1
-                    Dim visible = table.ReappliedFilters.All(
-                        Function(filter) filter.Match(ReadNumericFilterOperand(row, index, filter.Column)))
-                    row.Hidden = If(visible, Nothing, New BooleanValue(True))
-                Next
-                If table.ReappliedFilters.Count > 0 AndAlso dataRows <> table.LastDataRow - table.FirstDataRow + 1 Then
-                    Throw UnsupportedOperation("Reapplying a numeric table filter to a table with missing data rows")
+            For Each column In filter.Elements(Of FilterColumn)()
+                If column.ColumnId.Value >= CUInt(table.ColumnEditOffset) Then
+                    column.ColumnId = CUInt(CInt(column.ColumnId.Value) + If(shift.Inserting, shift.Count, -shift.Count))
                 End If
             Next
         End Sub
-
-        Private Function ReadNumericFilterOperand(row As Row, index As Integer, column As Integer) As Double
-            Dim address = ExcelCell.LocalCellAddress(index, column)
-            Dim cell = row.Elements(Of Cell)().FirstOrDefault(Function(item) item.CellReference.Value = address)
-            Dim value As Double
-            If cell Is Nothing OrElse cell.CellFormula IsNot Nothing OrElse
-               If(row.StyleIndex?.Value, 0UI) <> 0UI OrElse If(cell.StyleIndex?.Value, 0UI) <> 0UI OrElse
-               If(cell.DataType?.Value, CellValues.Number) <> CellValues.Number OrElse
-               Not Double.TryParse(cell.CellValue?.Text, NumberStyles.Float, CultureInfo.InvariantCulture, value) OrElse
-               Double.IsNaN(value) OrElse Double.IsInfinity(value) Then
-                Throw UnsupportedOperation("Reapplying a numeric table filter to anything other than unformatted numeric constants")
+        Private Sub ShiftTableSortState(state As SortState, table As StructuralTable, totalCount As Integer, shift As StructuralShift)
+            If state Is Nothing Then Return
+            If If(state.ColumnSort?.Value, False) OrElse state.ChildElements.Any(Function(child) Not TypeOf child Is SortCondition) Then
+                Throw UnsupportedOperation("Shifting a table with extended or horizontal sort settings")
             End If
-            Return value
-        End Function
+            Dim first = table.TargetFirstRow + table.HeaderCount
+            Dim last = table.TargetLastRow - totalCount
+            If table.ClearsDataBody OrElse first > last Then
+                state.Remove()
+                Return
+            End If
+            state.Reference = TableRowRectangle(first, last, table.TargetFirstColumn, table.TargetLastColumn)
+            For Each key In state.Elements(Of SortCondition)().ToArray()
+                Dim bounds = ReadStructuralRange(key.Reference?.Value, allowAbsolute:=True)
+                If bounds.First.Column <> bounds.Last.Column OrElse bounds.First.Column < table.First.Column OrElse
+                    bounds.First.Column > table.Last.Column Then Throw UnsupportedOperation("Shifting a table with sort keys outside its columns")
+                Dim column = If(shift.Vertical, bounds.First.Column, shift.MoveIndex(bounds.First.Column))
+                If column < 0 Then
+                    key.Remove()
+                Else
+                    key.Reference = TableRowRectangle(first, last, column, column)
+                End If
+            Next
+            If Not state.HasChildren Then state.Remove()
+        End Sub
 
         Private Sub SaveChangedTables(source As WorkbookPart, target As WorkbookPart)
             For Each change In _changedTables

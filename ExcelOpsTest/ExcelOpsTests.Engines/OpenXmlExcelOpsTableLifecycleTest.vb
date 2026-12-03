@@ -250,4 +250,162 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
+    <Test>
+    Public Sub RemovingAFilteredAndSortedColumnReappliesDateGroupsAndKeepsTheRemainingKey()
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
+        Using book As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options),
+              output As New MemoryStream()
+            Dim range As New ExcelRange("Sheet1", "A1:C6")
+            book.WriteRangeValues(range.AddressStart, New Object(,) {
+                {"Region", "Date", "Sales"}, {"East", New DateTime(2026, 12, 1), 5}, {"West", New DateTime(2026, 12, 2), 8},
+                {"East", New DateTime(2026, 12, 3), 9}, {"West", New DateTime(2027, 1, 1), 10}, {"East", New DateTime(2027, 1, 2), 11}
+            })
+            book.AddExcelTable(range, "Selections")
+            book.GroupRows("Sheet1", 3, 3)
+            book.SetRowGroupCollapsed("Sheet1", 3, 3, True)
+            book.SetExcelTableDateGroupFilters("Sheet1", "Selections",
+                {New ExcelDateGroupFilter(1, {New ExcelDateFilterSelection(New DateTime(2026, 12, 1), ExcelDateFilterPrecision.Month)})},
+                {New ExcelValueFilter(0, {"East"})})
+            book.SortExcelTable("Sheet1", "Selections", {New ExcelSortKey("Region"), New ExcelSortKey("Sales", descending:=True)})
+            Assert.That(book.GetRowOutline("Sheet1", 2).Hidden, [Is].True)
+            book.RemoveColumns("Sheet1", 0, 1, updateFormulasAndReferences:=True)
+            Assert.That(book.GetRowOutline("Sheet1", 2).Hidden, [Is].False)
+            Assert.That(book.GetRowOutline("Sheet1", 3), [Is].EqualTo((1, True)))
+            Assert.That(book.GetRowOutline("Sheet1", 4).Hidden, [Is].True)
+            Assert.That(book.GetDateGroupFilters("Sheet1", "Selections").Single().ColumnIndex, [Is].Zero)
+            book.SaveCopyTo(output, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            AssertWorkbookSchema(output)
+            output.Position = 0
+            Using file = SpreadsheetDocument.Open(output, False)
+                Dim table = file.WorkbookPart.WorksheetParts.Single().TableDefinitionParts.Single().Table
+                Dim sort = table.GetFirstChild(Of SortState)()
+                Assert.That(table.Reference.Value, [Is].EqualTo("A1:B6"))
+                Assert.That(sort.Reference.Value, [Is].EqualTo("A2:B6"))
+                Assert.That(sort.Elements(Of SortCondition)().Single().Reference.Value, [Is].EqualTo("B2:B6"))
+                Assert.That(sort.Elements(Of SortCondition)().Single().Descending.Value, [Is].True)
+            End Using
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub TableBodyEditsKeepAdjacentCellsAndRestoreCalculatedColumnsAfterEmptying()
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite) With {
+            .DisableInitialCalculation = True, .DisableCalculationEngine = False
+        }
+        Const cached = FormulaCalculationMode.UseCachedValueOnly
+        Using original As New MemoryStream(), saved As New MemoryStream()
+            Using book As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+                book.WriteRangeValues(New ExcelRange("Sheet1", "A1:C4").AddressStart,
+                    New Object(,) {{"Region", "Sales", "Double"}, {"East", 12, Nothing}, {"West", 20, Nothing}, {"Below", 99, Nothing}})
+                book.WriteCellValue("Sheet1", 1, 3, "Right")
+                book.WriteCellValue("Sheet1", 3, 3, "Outside")
+                book.AddExcelTable(New ExcelRange("Sheet1", "A1:C3"), "SalesData")
+                For row = 1 To 2
+                    book.WriteCellFormula("Sheet1", row, 2, "[@Sales]*2", False)
+                Next
+                book.SaveCopyTo(original, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            End Using
+            original.Position = 0
+            Using file = SpreadsheetDocument.Open(original, True)
+                Dim table = file.WorkbookPart.WorksheetParts.Single().TableDefinitionParts.Single().Table
+                table.TableColumns.Elements(Of TableColumn)().Last().CalculatedColumnFormula = New CalculatedColumnFormula("[@Sales]*2")
+                table.Save()
+            End Using
+            original.Position = 0
+            Using book As New OpenXmlExcelDataOperations(original, options)
+                book.SetExcelTableValueFilters("Sheet1", "SalesData", {New ExcelValueFilter(0, {"East"})})
+                Assert.Throws(Of StructuralReferenceCompatibilityException)(Sub() book.AddExcelTableRows("Sheet1", "SalesData", 1, 1))
+                Assert.Throws(Of StructuralReferenceCompatibilityException)(Sub() book.RemoveExcelTableRows("Sheet1", "SalesData", 0, 1))
+                book.AddExcelTableRows("Sheet1", "SalesData", 2, 1)
+                Assert.That(book.GetExcelTables("Sheet1").Single().DataRowCount, [Is].EqualTo(3))
+                Assert.That(book.LookupCellFormula("Sheet1", 3, 2), [Is].EqualTo("[@Sales]*2"))
+                Assert.That(book.LookupCellValue(Of Double)("Sheet1", 4, 1, cached), [Is].EqualTo(99))
+                book.SetExcelTableValueFilters("Sheet1", "SalesData", Array.Empty(Of ExcelValueFilter)())
+                book.RemoveExcelTableRows("Sheet1", "SalesData", 2, 1)
+
+                book.AddExcelTableRows("Sheet1", "SalesData", 1, 1)
+                Assert.That(book.GetExcelTables("Sheet1").Single().DataRowCount, [Is].EqualTo(3))
+                Assert.That(book.LookupCellFormula("Sheet1", 2, 2), [Is].EqualTo("[@Sales]*2"))
+                Assert.That(book.LookupCellValue(Of Double)("Sheet1", 3, 1, cached), [Is].EqualTo(20))
+                Assert.That(book.LookupCellValue(Of String)("Sheet1", 3, 3, cached), [Is].EqualTo("Outside"))
+                book.RemoveExcelTableRows("Sheet1", "SalesData", 1, 1)
+                Assert.That(book.LookupCellValue(Of Double)("Sheet1", 2, 1, cached), [Is].EqualTo(20))
+                Assert.That(book.LookupCellValue(Of Double)("Sheet1", 3, 1, cached), [Is].EqualTo(99))
+
+                book.AddExcelTableColumns("Sheet1", "SalesData", 3, 1)
+                Assert.That(book.LookupCellValue(Of String)("Sheet1", 1, 4, cached), [Is].EqualTo("Right"))
+                Assert.That(book.LookupCellValue(Of String)("Sheet1", 3, 3, cached), [Is].EqualTo("Outside"))
+                book.RemoveExcelTableColumns("Sheet1", "SalesData", 3, 1)
+                Assert.That(book.LookupCellValue(Of String)("Sheet1", 1, 3, cached), [Is].EqualTo("Right"))
+
+                book.SetExcelTableValueFilters("Sheet1", "SalesData", Array.Empty(Of ExcelValueFilter)())
+                book.RemoveExcelTableRows("Sheet1", "SalesData", 0, 2)
+                Assert.That(book.GetExcelTables("Sheet1").Single().DataRowCount, [Is].Zero)
+                Assert.That(book.GetExcelTables("Sheet1").Single().Address, [Is].EqualTo("A1:C2"))
+                Assert.That(book.LookupCellValue(Of Double)("Sheet1", 2, 1, cached), [Is].EqualTo(99))
+                book.AddExcelTableRows("Sheet1", "SalesData", 0, 2)
+                Assert.That(book.GetExcelTables("Sheet1").Single().Address, [Is].EqualTo("A1:C3"))
+                Assert.That(book.GetExcelTables("Sheet1").Single().DataRowCount, [Is].EqualTo(2))
+                Assert.That(book.LookupCellFormula("Sheet1", 1, 2), [Is].EqualTo("[@Sales]*2"))
+                Assert.That(book.LookupCellFormula("Sheet1", 2, 2), [Is].EqualTo("[@Sales]*2"))
+                Assert.That(book.LookupCellValue(Of Double)("Sheet1", 3, 1, cached), [Is].EqualTo(99))
+                book.SaveCopyTo(saved, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            End Using
+            AssertWorkbookSchema(saved)
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub TableDuplicateRemovalKeepsFirstHiddenRecordReappliesRankAndRetainsTotals()
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite) With {
+            .DisableInitialCalculation = True, .DisableCalculationEngine = False
+        }
+        Const cached = FormulaCalculationMode.UseCachedValueOnly
+        Using book As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options),
+              output As New MemoryStream()
+            Dim range As New ExcelRange("Sheet1", "A1:D6")
+            book.WriteRangeValues(range.AddressStart, New Object(,) {
+                {"Key", "Region", "Sales", "Double"},
+                {"A", "Hide", 9, Nothing}, {"A", "Show", 90, Nothing}, {"B", "Show", 18, Nothing},
+                {"C", "Show", 12, Nothing}, {"B", "Show", 45, Nothing}
+            })
+            book.AddExcelTable(range, "Duplicates")
+            For row = 1 To 5
+                book.WriteCellFormula("Sheet1", row, 3, "C" & (row + 1).ToString() & "*2", False)
+            Next
+            book.WriteCellValue("Sheet1", 8, 0, "Outside below")
+            book.WriteCellValue("Sheet1", 4, 4, "Outside right")
+            book.WriteCellFormula("Sheet1", 0, 6, "D5", False)
+            book.SetExcelTableTotalsRow("Sheet1", "Duplicates", True,
+                {ExcelTableTotal.ForLabel(0, "Total"), New ExcelTableTotal(2, ExcelTableTotalFunction.Sum)})
+            book.SetExcelTableTopFilters("Sheet1", "Duplicates", {New ExcelTopFilter(2, 1)},
+                {New ExcelComparisonFilter(1, ExcelRuleOperator.Equal, "Show")})
+            Assert.That(book.GetRowOutline("Sheet1", 1).Hidden, [Is].True)
+            Assert.That(book.GetRowOutline("Sheet1", 2).Hidden, [Is].False)
+
+            Assert.That(book.RemoveExcelTableDuplicates("Sheet1", "Duplicates", {0}), [Is].EqualTo(2))
+            Assert.That(book.GetExcelTables("Sheet1").Single().Address, [Is].EqualTo("A1:D5"))
+            Assert.That(book.GetExcelTables("Sheet1").Single().HasTotalsRow, [Is].True)
+            Assert.That(book.LookupCellValue(Of String)("Sheet1", 1, 1, cached), [Is].EqualTo("Hide"))
+            Assert.That(book.LookupCellFormula("Sheet1", 2, 3), [Is].EqualTo("C3*2"))
+            Assert.That(book.LookupCellFormula("Sheet1", 3, 3), [Is].EqualTo("C4*2"))
+            Assert.That(book.LookupCellFormula("Sheet1", 4, 2), [Is].EqualTo("SUBTOTAL(109,[Sales])"))
+            Assert.That(book.LookupCellFormula("Sheet1", 0, 6), [Is].EqualTo("D5"))
+            Assert.That(book.LookupCellValue(Of String)("Sheet1", 4, 4, cached), [Is].EqualTo("Outside right"))
+            Assert.That(book.LookupCellValue(Of String)("Sheet1", 9, 0, cached), [Is].EqualTo("Outside below"))
+            Assert.That(Enumerable.Range(1, 3).Where(Function(row) Not book.GetRowOutline("Sheet1", row).Hidden), [Is].EqualTo({2}))
+            Assert.That(book.RemoveExcelTableDuplicates("Sheet1", "Duplicates", {0}), [Is].Zero)
+            book.RecalculateCell("Sheet1", 4, 2)
+            Assert.That(book.LookupCellValue(Of Double)("Sheet1", 4, 2, cached), [Is].EqualTo(18))
+            book.SaveCopyTo(output, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            AssertWorkbookSchema(output)
+            output.Position = 0
+            Using file = SpreadsheetDocument.Open(output, False)
+                Dim filter = file.WorkbookPart.WorksheetParts.Single().TableDefinitionParts.Single().Table.GetFirstChild(Of AutoFilter)()
+                Assert.That(filter.Reference.Value, [Is].EqualTo("A1:D4"))
+                Assert.That(filter.Descendants(Of Top10)().Single().FilterValue.Value, [Is].EqualTo(18))
+            End Using
+        End Using
+    End Sub
+
 End Class

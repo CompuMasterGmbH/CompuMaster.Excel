@@ -152,13 +152,15 @@ Namespace ExcelOps
             Return ("SUBTOTAL(" & TableTotalSubtotalCodes(operation).ToString(CultureInfo.InvariantCulture) & ",[" & selector & "])", Nothing)
         End Function
 
-        Private Sub ValidateTableTotalsPivotShift(sheet As WorksheetPart, sheetName As String, shift As StructuralShift)
+        Private Sub ValidatePivotShiftAroundTable(sheet As WorksheetPart, sheetName As String, shift As StructuralShift)
+            If shift.Count = 0 Then Return
             For Each pivot In sheet.PivotTableParts
                 Dim address = pivot.PivotTableDefinition.Location?.Reference?.Value
                 If address Is Nothing Then Continue For
                 Dim area = ReadStructuralRange(address)
-                If area.Last.Row >= shift.Start AndAlso shift.OverlapsOtherAxis(area.First.Column, area.Last.Column) Then
-                    Throw UnsupportedOperation("Shifting cells under a table through a PivotTable report")
+                If If(shift.Vertical, area.Last.Row, area.Last.Column) >= shift.Start AndAlso
+                    shift.OverlapsOtherAxis(If(shift.Vertical, area.First.Column, area.First.Row), If(shift.Vertical, area.Last.Column, area.Last.Row)) Then
+                    Throw UnsupportedOperation("Shifting table cells through a PivotTable report")
                 End If
             Next
             For Each cache In WorkbookPart.PivotTableCacheDefinitionParts
@@ -166,8 +168,9 @@ Namespace ExcelOps
                 If source Is Nothing OrElse source.Name IsNot Nothing OrElse source.Reference Is Nothing OrElse
                     Not TableNamesEqual(source.Sheet?.Value, sheetName) Then Continue For
                 Dim area = ReadStructuralRange(source.Reference.Value)
-                If area.Last.Row >= shift.Start AndAlso shift.OverlapsOtherAxis(area.First.Column, area.Last.Column) Then
-                    Throw UnsupportedOperation("Shifting cells under a table through a fixed PivotTable source")
+                If If(shift.Vertical, area.Last.Row, area.Last.Column) >= shift.Start AndAlso
+                    shift.OverlapsOtherAxis(If(shift.Vertical, area.First.Column, area.First.Row), If(shift.Vertical, area.Last.Column, area.Last.Row)) Then
+                    Throw UnsupportedOperation("Shifting table cells through a fixed PivotTable source")
                 End If
             Next
         End Sub
