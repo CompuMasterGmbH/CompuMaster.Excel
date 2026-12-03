@@ -93,6 +93,24 @@ using var workbook = new OpenXmlExcelDataOperations("excel-2003.xml", OpenMode.O
 workbook.SaveCopyAs("migrated.xlsx", false, SaveOptionsForDisabledCalculationEngines.NoReset);
 ```
 
+## Workbook filename extensions
+
+Open XML uses the standard Office filename extensions by default. Set `ExcelDataOperationsOptions.OpenXmlWorkbookFileFormats` to `OpenXmlWorkbookFileFormats.CompuMaster` to enable `.cmxlsx`, `.cmxlsm`, `.cmxltx`, `.cmxltm` and `.cmxlam` for output. Use `OfficeAndCompuMaster` to enable both sets. Both CompuMaster profiles prefer `.cmxlsx` as the default. Each alias maps to the same Open XML package type and macro handling as its Office counterpart.
+
+The output filename must have an extension included in the selected policy. The engine still detects the package type from the file contents when opening an existing workbook. An application can define its own extension mapping with the `OpenXmlWorkbookFileFormats` constructor.
+
+```csharp
+using CompuMaster.Excel.ExcelOps;
+using static CompuMaster.Excel.ExcelOps.ExcelDataOperationsBase;
+
+var options = new ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly)
+{
+    OpenXmlWorkbookFileFormats = OpenXmlWorkbookFileFormats.OfficeAndCompuMaster
+};
+using var workbook = new OpenXmlExcelDataOperations("report.xlsx", OpenMode.OpenExistingFile, options);
+workbook.SaveCopyAs("report.cmxlsx", false, SaveOptionsForDisabledCalculationEngines.NoReset);
+```
+
 ## Password-encrypted workbooks
 
 Open an Office Agile or Standard AES workbook by setting `ExcelDataOperationsOptions.PasswordForOpening` before opening it from a path, byte array or stream. A missing or incorrect password raises `FilePasswordProtectedMismatchException`. The opening password applies only to encrypted input. The engine verifies Agile integrity before opening the decrypted ZIP package. Standard verifies the password and the package structure and has no equivalent authenticated integrity tag. The load limits cover the encrypted input, password work and the decrypted package. [Microsoft Office encryption specification](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-offcrypto/2995dc93-0564-468c-891a-d950464479fb)
@@ -594,6 +612,26 @@ result.SetWorkbookProtection(structureLocked: true);
 ```
 
 Set editable ranges before protecting the sheet. Use `GetWorksheetEditableRanges`, `GetWorksheetAllowedActions`, and `GetWorkbookProtection` to read the saved configuration. Cell styles retain their locked and unlocked flags. Excel enforces the spreadsheet permissions. Use Excel for protection changes that require an existing password or identity. File encryption is configured separately. [Excel worksheet protection](https://support.microsoft.com/en-us/excel/protect-a-worksheet)
+
+To make a single input cell editable on a protected sheet, use `SetCellLocked` before protecting the sheet. Use `SetRowHidden` and `SetColumnHidden` to change the visibility of individual dimensions by zero-based index. These methods preserve existing sizes and outline levels. On protected sheets, the corresponding row or column formatting permission must be enabled.
+
+```csharp
+result.SetCellLocked(new ExcelCell("Summary", "B2", ExcelCell.ValueTypes.All), locked: false);
+result.SetRowHidden("Summary", rowIndex: 9, hidden: true);
+result.SetColumnHidden("Summary", columnIndex: 2, hidden: false);
+```
+
+#### Read the unsaved-changes state
+
+`ExcelDataOperationsBase.HasUnsavedChanges` returns a nullable Boolean. Open XML returns `false` for a clean open workbook, `true` for pending workbook edits, and `null` when there is no open workbook. A successful `Save` or `SaveAs` clears the state. Saving a copy leaves the current workbook's state intact. Engines without change tracking return `null`.
+
+```csharp
+bool? pendingChanges = workbook.HasUnsavedChanges;
+if (pendingChanges == true)
+{
+    workbook.Save();
+}
+```
 
 ### Edit rules and tables and exchange data
 

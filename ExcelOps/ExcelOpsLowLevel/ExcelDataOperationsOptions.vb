@@ -178,6 +178,11 @@ Namespace ExcelOps
         ''' <remarks>The Open XML engine applies these limits to file paths, byte arrays and streams.</remarks>
         Public Property OpenXmlPackageLoadLimits As OpenXmlPackageLoadLimits
 
+        ''' <summary>Gets or sets the extension policy for creating and saving Open XML workbooks.</summary>
+        ''' <value>The permitted output extensions, or <see langword="Nothing"/> to use the standard Office profile.</value>
+        ''' <remarks>Set this option before opening or creating a workbook. The Open XML engine detects input package types from their contents.</remarks>
+        Public Property OpenXmlWorkbookFileFormats As OpenXmlWorkbookFileFormats = Global.CompuMaster.Excel.ExcelOps.OpenXmlWorkbookFileFormats.Office
+
         ''' <summary>Allows structural edits with known differences from Microsoft Excel.</summary>
         ''' <value>True to run an engine's existing implementation despite a detected Excel compatibility limitation. The default is false.</value>
         ''' <remarks>
@@ -204,6 +209,7 @@ Namespace ExcelOps
                 .FormulaLocalClock = Me.FormulaLocalClock,
                 .FormulaSession = Me.FormulaSession,
                 .OpenXmlPackageLoadLimits = Me.OpenXmlPackageLoadLimits,
+                .OpenXmlWorkbookFileFormats = Me.OpenXmlWorkbookFileFormats,
                 .OpenXmlCertificateForOpening = Me.OpenXmlCertificateForOpening,
                 .OpenXmlExtensibleEncryptionProvider = Me.OpenXmlExtensibleEncryptionProvider,
                 .OpenXmlLegacyHeaderFooterCulture = Me.OpenXmlLegacyHeaderFooterCulture,

@@ -1,0 +1,70 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="Worksheets" xml:space="preserve">
+    <value>Arbeitsblätter</value>
+  </data>
+  <data name="AddWorksheet" xml:space="preserve">
+    <value>Arbeitsblatt hinzufügen</value>
+  </data>
+  <data name="PreviousWorksheet" xml:space="preserve">
+    <value>Vorheriges Arbeitsblatt</value>
+  </data>
+  <data name="NextWorksheet" xml:space="preserve">
+    <value>Nächstes Arbeitsblatt</value>
+  </data>
+  <data name="WorksheetHorizontalScroll" xml:space="preserve">
+    <value>Horizontaler Bildlauf im Arbeitsblatt</value>
+  </data>
+  <data name="WorksheetVerticalScroll" xml:space="preserve">
+    <value>Vertikaler Bildlauf im Arbeitsblatt</value>
+  </data>
+  <data name="WorksheetGrid" xml:space="preserve">
+    <value>Arbeitsblattraster</value>
+  </data>
+  <data name="WorksheetGridWithStatus" xml:space="preserve">
+    <value>Arbeitsblattraster, {0}</value>
+    <comment>{0} is the active cell address and display value.</comment>
+  </data>
+  <data name="RenameWorksheet" xml:space="preserve">
+    <value>Arbeitsblatt umbenennen</value>
+  </data>
+  <data name="ChangeWorksheetTabColor" xml:space="preserve">
+    <value>Registerfarbe…</value>
+  </data>
+  <data name="DeleteWorksheet" xml:space="preserve">
+    <value>Arbeitsblatt löschen</value>
+  </data>
+  <data name="NoWorkbookSelected" xml:space="preserve">
+    <value>Keine Arbeitsmappe ausgewählt</value>
+  </data>
+  <data name="NoVisibleWorksheet" xml:space="preserve">
+    <value>Kein sichtbares Arbeitsblatt</value>
+  </data>
+  <data name="NoActiveWorksheet" xml:space="preserve">
+    <value>Die Vorschau hat kein aktives Arbeitsblatt.</value>
+  </data>
+  <data name="WorkbookPreviewUnavailable" xml:space="preserve">
+    <value>Die Arbeitsmappe konnte für die Vorschau nicht geöffnet werden.</value>
+  </data>
+  <data name="WorksheetPreviewUnavailable" xml:space="preserve">
+    <value>Das Arbeitsblatt konnte für die Vorschau nicht geöffnet werden.</value>
+  </data>
+  <data name="WorksheetAreaUnreadable" xml:space="preserve">
+    <value>Der sichtbare Arbeitsblattbereich konnte nicht gelesen werden.</value>
+  </data>
+  <data name="FormulaResultUnavailable" xml:space="preserve">
+    <value>Formelergebnis nicht verfügbar</value>
+  </data>
+</root>

@@ -33,6 +33,7 @@ Namespace ExcelOps
             Using LockWorkbookOperation()
                 If IsClosed Then Throw New InvalidOperationException("No workbook is open.")
                 _fileEncryption = New OfficeFileEncryption(password:=password, method:=method)
+                MarkUnsaved()
             End Using
         End Sub
 
@@ -41,6 +42,7 @@ Namespace ExcelOps
         Public Sub RemoveFileEncryption()
             Using LockWorkbookOperation()
                 If IsClosed Then Throw New InvalidOperationException("No workbook is open.")
+                If _fileEncryption IsNot Nothing Then MarkUnsaved()
                 _fileEncryption = Nothing
             End Using
         End Sub
@@ -84,6 +86,7 @@ Namespace ExcelOps
             Using LockWorkbookOperation()
                 If IsClosed Then Throw New InvalidOperationException("No workbook is open.")
                 _fileEncryption = New OfficeFileEncryption(certificate:=recipient.RawData)
+                MarkUnsaved()
             End Using
         End Sub
 
@@ -98,6 +101,7 @@ Namespace ExcelOps
             Using LockWorkbookOperation()
                 If IsClosed Then Throw New InvalidOperationException("No workbook is open.")
                 _fileEncryption = New OfficeFileEncryption(provider:=provider)
+                MarkUnsaved()
             End Using
         End Sub
 

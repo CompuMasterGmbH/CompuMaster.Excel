@@ -13,9 +13,9 @@ Namespace ExcelOps
 
         Private Const ExtendedChartNamespace As String = "http://schemas.microsoft.com/office/drawing/2014/chartex"
         Private Const DrawingRelationshipNamespace As String = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-        Private ReadOnly _changedCharts As New Dictionary(Of ChartPart, ChartXml.ChartSpace)
-        Private ReadOnly _changedExtendedCharts As New Dictionary(Of ExtendedChartPart, ExtendedChartXml.ChartSpace)
-        Private ReadOnly _changedDrawings As New Dictionary(Of DrawingsPart, DrawingXml.WorksheetDrawing)
+        Private ReadOnly _changedCharts As New ChangedPartDictionary(Of ChartPart, ChartXml.ChartSpace)(AddressOf MarkUnsaved)
+        Private ReadOnly _changedExtendedCharts As New ChangedPartDictionary(Of ExtendedChartPart, ExtendedChartXml.ChartSpace)(AddressOf MarkUnsaved)
+        Private ReadOnly _changedDrawings As New ChangedPartDictionary(Of DrawingsPart, DrawingXml.WorksheetDrawing)(AddressOf MarkUnsaved)
 
         Private Function StageChartChanges(sheets As IEnumerable(Of Sheet), editedPart As WorksheetPart, editedSheet As String,
                                            shift As StructuralShift, newSheetName As String,

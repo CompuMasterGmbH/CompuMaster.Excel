@@ -492,6 +492,16 @@ Namespace ExcelOps
         ''' <returns><see langword="True"/> if the workbook is closed; otherwise, <see langword="False"/>.</returns>
         Public MustOverride ReadOnly Property IsClosed As Boolean
 
+        ''' <summary>Gets whether the open workbook has changes that have not been saved.</summary>
+        ''' <returns><see langword="True"/> for unsaved changes, <see langword="False"/> for a clean workbook,
+        ''' or <see langword="Nothing"/> if the engine cannot determine the state or no workbook is open.</returns>
+        ''' <remarks>Saving a copy does not save the current workbook. Edits still pending in a caller's user interface are outside this property.</remarks>
+        Public Overridable ReadOnly Property HasUnsavedChanges As Boolean?
+            Get
+                Return Nothing
+            End Get
+        End Property
+
         ''' <summary>
         ''' Closes the external Excel engine application (if applicable).
         ''' </summary>
@@ -530,6 +540,7 @@ Namespace ExcelOps
             If SerializeWorkbookOperations Then WorkbookApplicationCallback.ThrowIfActive()
             SyncLock WorkbookSaveLock
                 SaveCurrentFile(recalculateWorkbook, cachedCalculationsOption)
+                OnSaved()
             End SyncLock
         End Sub
 
@@ -622,6 +633,7 @@ Namespace ExcelOps
             SyncLock WorkbookSaveLock
                 Me.SaveAs_Internal(filePath, recalculateWorkbook, cachedCalculationsOption, SaveMethodMode.SaveAs)
                 OnSavedAs(Me.FilePath)
+                OnSaved()
             End SyncLock
         End Sub
 
@@ -674,6 +686,11 @@ Namespace ExcelOps
         ''' <summary>Updates engine state after the workbook has been saved to a new path.</summary>
         ''' <param name="destination">The new workbook path.</param>
         Protected Overridable Sub OnSavedAs(destination As String)
+        End Sub
+
+        ''' <summary>Updates engine state after successfully saving the current workbook.</summary>
+        ''' <remarks>Called after save-specific settings have been restored and the destination has been accepted.</remarks>
+        Protected Overridable Sub OnSaved()
         End Sub
 
         Private Enum SaveMethodMode As Byte

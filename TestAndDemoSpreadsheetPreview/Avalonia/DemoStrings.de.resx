@@ -1,0 +1,442 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="FileMenu" xml:space="preserve">
+    <value>_Datei</value>
+  </data>
+  <data name="EditMenu" xml:space="preserve">
+    <value>_Bearbeiten</value>
+  </data>
+  <data name="ViewMenu" xml:space="preserve">
+    <value>_Ansicht</value>
+  </data>
+  <data name="WindowMenu" xml:space="preserve">
+    <value>_Fenster</value>
+  </data>
+  <data name="NewWorkbook" xml:space="preserve">
+    <value>_Neue Arbeitsmappe</value>
+  </data>
+  <data name="OpenWorkbook" xml:space="preserve">
+    <value>_Öffnen…</value>
+  </data>
+  <data name="SaveWorkbook" xml:space="preserve">
+    <value>_Speichern</value>
+  </data>
+  <data name="SaveAs" xml:space="preserve">
+    <value>Speichern _unter…</value>
+  </data>
+  <data name="CloseWorkbook" xml:space="preserve">
+    <value>Arbeitsmappe s_chließen</value>
+  </data>
+  <data name="Exit" xml:space="preserve">
+    <value>Be_enden</value>
+  </data>
+  <data name="ClearCell" xml:space="preserve">
+    <value>_Zellinhalt löschen</value>
+  </data>
+  <data name="Recalculate" xml:space="preserve">
+    <value>_Arbeitsmappe neu berechnen</value>
+  </data>
+  <data name="ShowWorksheetTabs" xml:space="preserve">
+    <value>_Blattregister</value>
+  </data>
+  <data name="CellAddress" xml:space="preserve">
+    <value>Zelladresse</value>
+  </data>
+  <data name="CellValue" xml:space="preserve">
+    <value>Zellwert oder Formel</value>
+  </data>
+  <data name="CellInputPlaceholder" xml:space="preserve">
+    <value>Wert oder =Formel</value>
+  </data>
+  <data name="Untitled" xml:space="preserve">
+    <value>Unbenannt</value>
+  </data>
+  <data name="NextWorkbook" xml:space="preserve">
+    <value>_Nächste Arbeitsmappe</value>
+  </data>
+  <data name="PreviousWorkbook" xml:space="preserve">
+    <value>_Vorherige Arbeitsmappe</value>
+  </data>
+  <data name="OpenDialog" xml:space="preserve">
+    <value>Arbeitsmappe öffnen</value>
+  </data>
+  <data name="SaveAsDialog" xml:space="preserve">
+    <value>Arbeitsmappe speichern unter</value>
+  </data>
+  <data name="WorkbookFileType" xml:space="preserve">
+    <value>Open-XML-Arbeitsmappe</value>
+  </data>
+  <data name="DefaultWorkbookName" xml:space="preserve">
+    <value>Arbeitsmappe</value>
+  </data>
+  <data name="ChooseLocalFile" xml:space="preserve">
+    <value>Wählen Sie eine Arbeitsmappe im lokalen Dateisystem aus.</value>
+  </data>
+  <data name="WorkbookSaved" xml:space="preserve">
+    <value>Arbeitsmappe gespeichert.</value>
+  </data>
+  <data name="UnsavedChanges" xml:space="preserve">
+    <value>Ungespeicherte Änderungen</value>
+  </data>
+  <data name="SaveChangesQuestion" xml:space="preserve">
+    <value>Änderungen an {0} speichern?</value>
+  </data>
+  <data name="DiscardChangesQuestion" xml:space="preserve">
+    <value>Ungespeicherte Änderungen an {0} verwerfen?</value>
+  </data>
+  <data name="ThisWorkbook" xml:space="preserve">
+    <value>dieser Arbeitsmappe</value>
+  </data>
+  <data name="Save" xml:space="preserve">
+    <value>Speichern</value>
+  </data>
+  <data name="Discard" xml:space="preserve">
+    <value>Verwerfen</value>
+  </data>
+  <data name="Cancel" xml:space="preserve">
+    <value>Abbrechen</value>
+  </data>
+  <data name="AddWorksheet" xml:space="preserve">
+    <value>Arbeitsblatt hinzufügen</value>
+  </data>
+  <data name="RenameWorksheet" xml:space="preserve">
+    <value>Arbeitsblatt umbenennen</value>
+  </data>
+  <data name="DeleteWorksheet" xml:space="preserve">
+    <value>Arbeitsblatt löschen</value>
+  </data>
+  <data name="WorksheetName" xml:space="preserve">
+    <value>Arbeitsblattname</value>
+  </data>
+  <data name="DeleteWorksheetQuestion" xml:space="preserve">
+    <value>Arbeitsblatt „{0}“ löschen?</value>
+  </data>
+  <data name="InvalidCellAddress" xml:space="preserve">
+    <value>Geben Sie eine einzelne Zelladresse ein, zum Beispiel B4.</value>
+  </data>
+  <data name="FileOpenInAnotherWindow" xml:space="preserve">
+    <value>Diese Datei ist in einem anderen Arbeitsmappenfenster geöffnet.</value>
+  </data>
+  <data name="FileSavingInAnotherWindow" xml:space="preserve">
+    <value>Diese Datei wird gerade in einem anderen Arbeitsmappenfenster gespeichert.</value>
+  </data>
+  <data name="FormulaCalculationFailed" xml:space="preserve">
+    <value>Die Formel wurde übernommen. Die Berechnung ist fehlgeschlagen. {0}</value>
+  </data>
+  <data name="FileChangedOnDisk" xml:space="preserve">
+    <value>Die Arbeitsmappe wurde auf dem Datenträger geändert. Speichern Sie Ihre Änderungen in einer anderen Datei oder öffnen Sie die Arbeitsmappe erneut.</value>
+  </data>
+  <data name="FileTypeNotSupported" xml:space="preserve">
+    <value>Diese Dateiendung ist in den Formateinstellungen der Anwendung nicht freigegeben.</value>
+  </data>
+  <data name="WorkbookExtensionMismatch" xml:space="preserve">
+    <value>Verwenden Sie eine Dateiendung, die zum Open-XML-Dokumenttyp dieser Arbeitsmappe passt.</value>
+  </data>
+  <data name="LockedCell" xml:space="preserve">
+    <value>Die ausgewählte Zelle ist auf einem geschützten Arbeitsblatt gesperrt.</value>
+  </data>
+  <data name="LastVisibleSheet" xml:space="preserve">
+    <value>Mindestens ein Arbeitsblatt muss sichtbar bleiben.</value>
+  </data>
+  <data name="CopyCell" xml:space="preserve">
+    <value>_Kopieren</value>
+  </data>
+  <data name="PasteCell" xml:space="preserve">
+    <value>_Einfügen</value>
+  </data>
+  <data name="FormatCellsMenu" xml:space="preserve">
+    <value>_Zellen formatieren…</value>
+  </data>
+  <data name="FormatCells" xml:space="preserve">
+    <value>Zellen formatieren</value>
+  </data>
+  <data name="WorksheetProtectionMenu" xml:space="preserve">
+    <value>Blatt_schutz…</value>
+  </data>
+  <data name="WorksheetProtection" xml:space="preserve">
+    <value>Blattschutz</value>
+  </data>
+  <data name="RowHeightMenu" xml:space="preserve">
+    <value>Zeilen_höhe…</value>
+  </data>
+  <data name="ColumnWidthMenu" xml:space="preserve">
+    <value>Spalten_breite…</value>
+  </data>
+  <data name="HideRow" xml:space="preserve">
+    <value>Zeile _ausblenden</value>
+  </data>
+  <data name="HideColumn" xml:space="preserve">
+    <value>Spalte _ausblenden</value>
+  </data>
+  <data name="UnhideRowMenu" xml:space="preserve">
+    <value>Zeile _einblenden…</value>
+  </data>
+  <data name="UnhideColumnMenu" xml:space="preserve">
+    <value>Spalte _einblenden…</value>
+  </data>
+  <data name="PasteSingleCellOnly" xml:space="preserve">
+    <value>Fügen Sie einen einzelnen Text- oder Formelwert mit höchstens 32.767 Zeichen ein.</value>
+  </data>
+  <data name="RowHeight" xml:space="preserve">
+    <value>Zeilenhöhe</value>
+  </data>
+  <data name="ColumnWidth" xml:space="preserve">
+    <value>Spaltenbreite</value>
+  </data>
+  <data name="RowHeightLabel" xml:space="preserve">
+    <value>Höhe in Punkt</value>
+  </data>
+  <data name="ColumnWidthLabel" xml:space="preserve">
+    <value>Breite in Excel-Zeicheneinheiten</value>
+  </data>
+  <data name="InvalidDimensionSize" xml:space="preserve">
+    <value>Geben Sie eine Zahl zwischen 0 und {0} ein.</value>
+  </data>
+  <data name="UnhideRow" xml:space="preserve">
+    <value>Zeile einblenden</value>
+  </data>
+  <data name="UnhideColumn" xml:space="preserve">
+    <value>Spalte einblenden</value>
+  </data>
+  <data name="RowToUnhide" xml:space="preserve">
+    <value>Zeilennummer</value>
+  </data>
+  <data name="ColumnToUnhide" xml:space="preserve">
+    <value>Spaltenbuchstaben</value>
+  </data>
+  <data name="InvalidRowNumber" xml:space="preserve">
+    <value>Geben Sie eine Zeilennummer zwischen 1 und 1048576 ein.</value>
+  </data>
+  <data name="InvalidColumnName" xml:space="preserve">
+    <value>Geben Sie eine Spalte von A bis XFD ein.</value>
+  </data>
+  <data name="NoWorkbookStatus" xml:space="preserve">
+    <value>Keine Arbeitsmappe geöffnet</value>
+  </data>
+  <data name="EditingStatus" xml:space="preserve">
+    <value>Bearbeitung</value>
+  </data>
+  <data name="ReadOnlyStatus" xml:space="preserve">
+    <value>Datei ist schreibgeschützt</value>
+  </data>
+  <data name="ProtectedSheetStatus" xml:space="preserve">
+    <value>Blatt geschützt</value>
+  </data>
+  <data name="ReadyStatus" xml:space="preserve">
+    <value>Bereit</value>
+  </data>
+  <data name="SelectedRowStatus" xml:space="preserve">
+    <value>Zeile {0} ausgewählt</value>
+  </data>
+  <data name="SelectedColumnStatus" xml:space="preserve">
+    <value>Spalte {0} ausgewählt</value>
+  </data>
+  <data name="SelectedSheetStatus" xml:space="preserve">
+    <value>Ganzes Blatt ausgewählt</value>
+  </data>
+  <data name="WorksheetSelectionName" xml:space="preserve">
+    <value>Ganzes Blatt</value>
+  </data>
+  <data name="NumberFormatCode" xml:space="preserve">
+    <value>Excel-Zahlenformatcode</value>
+  </data>
+  <data name="FormatBold" xml:space="preserve">
+    <value>Fett</value>
+  </data>
+  <data name="FormatItalic" xml:space="preserve">
+    <value>Kursiv</value>
+  </data>
+  <data name="FormatWrap" xml:space="preserve">
+    <value>Zeilenumbruch</value>
+  </data>
+  <data name="FormatLocked" xml:space="preserve">
+    <value>Bei Blattschutz gesperrt</value>
+  </data>
+  <data name="ProtectWorksheet" xml:space="preserve">
+    <value>Dieses Arbeitsblatt schützen</value>
+  </data>
+  <data name="SelectLockedCells" xml:space="preserve">
+    <value>Gesperrte Zellen dürfen ausgewählt werden</value>
+  </data>
+  <data name="SelectUnlockedCells" xml:space="preserve">
+    <value>Entsperrte Zellen dürfen ausgewählt werden</value>
+  </data>
+  <data name="FormattingNotAllowed" xml:space="preserve">
+    <value>Die Formatierung ist auf diesem geschützten Arbeitsblatt gesperrt.</value>
+  </data>
+  <data name="CellLockOnProtectedSheet" xml:space="preserve">
+    <value>Heben Sie den Blattschutz auf, um die Zellsperre zu ändern.</value>
+  </data>
+  <data name="ProtectedCellSelection" xml:space="preserve">
+    <value>Der Blattschutz verhindert, dass diese Zelle ausgewählt wird.</value>
+  </data>
+  <data name="RibbonAccessibleName" xml:space="preserve">
+    <value>Befehle für die Arbeitsmappe</value>
+  </data>
+  <data name="RibbonWorkbook" xml:space="preserve">
+    <value>Arbeitsmappe</value>
+  </data>
+  <data name="RibbonCells" xml:space="preserve">
+    <value>Zellen</value>
+  </data>
+  <data name="RibbonWorksheet" xml:space="preserve">
+    <value>Blatt</value>
+  </data>
+  <data name="RibbonFiles" xml:space="preserve">
+    <value>Datei</value>
+  </data>
+  <data name="RibbonCalculation" xml:space="preserve">
+    <value>Berechnung</value>
+  </data>
+  <data name="RibbonClipboard" xml:space="preserve">
+    <value>Zwischenablage</value>
+  </data>
+  <data name="RibbonEdit" xml:space="preserve">
+    <value>Bearbeitung</value>
+  </data>
+  <data name="RibbonManageSheet" xml:space="preserve">
+    <value>Verwalten</value>
+  </data>
+  <data name="RibbonDisplay" xml:space="preserve">
+    <value>Anzeige</value>
+  </data>
+  <data name="RibbonNew" xml:space="preserve">
+    <value>Neu</value>
+  </data>
+  <data name="RibbonOpen" xml:space="preserve">
+    <value>Öffnen</value>
+  </data>
+  <data name="RibbonSave" xml:space="preserve">
+    <value>Speichern</value>
+  </data>
+  <data name="RibbonSaveAs" xml:space="preserve">
+    <value>Speichern unter</value>
+  </data>
+  <data name="RibbonRecalculate" xml:space="preserve">
+    <value>Neu berechnen</value>
+  </data>
+  <data name="RibbonCopy" xml:space="preserve">
+    <value>Kopieren</value>
+  </data>
+  <data name="RibbonPaste" xml:space="preserve">
+    <value>Einfügen</value>
+  </data>
+  <data name="RibbonClear" xml:space="preserve">
+    <value>Inhalt löschen</value>
+  </data>
+  <data name="RibbonCellFormat" xml:space="preserve">
+    <value>Zellen formatieren</value>
+  </data>
+  <data name="RibbonAddWorksheet" xml:space="preserve">
+    <value>Blatt hinzufügen</value>
+  </data>
+  <data name="RibbonProtection" xml:space="preserve">
+    <value>Blattschutz</value>
+  </data>
+  <data name="RibbonWorksheetTabs" xml:space="preserve">
+    <value>Blattregister</value>
+  </data>
+  <data name="WorkbookProtectionMenu" xml:space="preserve">
+    <value>Arbeitsmappen_schutz…</value>
+  </data>
+  <data name="WorkbookProtection" xml:space="preserve">
+    <value>Arbeitsmappenschutz</value>
+  </data>
+  <data name="RibbonProtectWorkbook" xml:space="preserve">
+    <value>Schutz</value>
+  </data>
+  <data name="ProtectWorkbookStructure" xml:space="preserve">
+    <value>Struktur schützen</value>
+  </data>
+  <data name="ProtectWorkbookStructureQuestion" xml:space="preserve">
+    <value>Arbeitsmappenstruktur ohne Kennwort schützen? Blätter lassen sich dann nicht hinzufügen, umbenennen oder löschen.</value>
+  </data>
+  <data name="RemoveWorkbookProtection" xml:space="preserve">
+    <value>Schutz aufheben</value>
+  </data>
+  <data name="RemoveWorkbookProtectionQuestion" xml:space="preserve">
+    <value>Schutz der Arbeitsmappenstruktur aufheben?</value>
+  </data>
+  <data name="ProtectedWorkbookStatus" xml:space="preserve">
+    <value>Arbeitsmappenstruktur geschützt</value>
+  </data>
+  <data name="ProtectedWorkbookAndSheetStatus" xml:space="preserve">
+    <value>Arbeitsmappenstruktur und Blatt geschützt</value>
+  </data>
+  <data name="PasswordProtectedWorkbookStructure" xml:space="preserve">
+    <value>Ändern Sie den bestehenden Kennwortschutz der Arbeitsmappe in Microsoft Excel.</value>
+  </data>
+  <data name="TabColorTitle" xml:space="preserve">
+    <value>Registerfarbe</value>
+  </data>
+  <data name="TabColorHex" xml:space="preserve">
+    <value>Farbe (Hex)</value>
+  </data>
+  <data name="ApplyTabColor" xml:space="preserve">
+    <value>Farbe übernehmen</value>
+  </data>
+  <data name="RemoveTabColor" xml:space="preserve">
+    <value>Keine Farbe</value>
+  </data>
+  <data name="TabColorRed" xml:space="preserve">
+    <value>Rot</value>
+  </data>
+  <data name="TabColorOrange" xml:space="preserve">
+    <value>Orange</value>
+  </data>
+  <data name="TabColorYellow" xml:space="preserve">
+    <value>Gelb</value>
+  </data>
+  <data name="TabColorGreen" xml:space="preserve">
+    <value>Grün</value>
+  </data>
+  <data name="TabColorTeal" xml:space="preserve">
+    <value>Türkis</value>
+  </data>
+  <data name="TabColorBlue" xml:space="preserve">
+    <value>Blau</value>
+  </data>
+  <data name="TabColorPurple" xml:space="preserve">
+    <value>Violett</value>
+  </data>
+  <data name="TabColorGray" xml:space="preserve">
+    <value>Grau</value>
+  </data>
+  <data name="TabColorProtected" xml:space="preserve">
+    <value>Heben Sie den Schutz der Arbeitsmappenstruktur auf, um Registerfarben zu ändern.</value>
+  </data>
+  <data name="FormatSelectionTitle" xml:space="preserve">
+    <value>Ausgewählte Zellen formatieren</value>
+  </data>
+  <data name="FormatSelectionInstructions" xml:space="preserve">
+    <value>Leere Felder und Kontrollkästchen im unbestimmten Zustand lassen die jeweilige Formatierung unverändert.</value>
+  </data>
+  <data name="SelectedRangeStatus" xml:space="preserve">
+    <value>Bereich {0} ausgewählt</value>
+  </data>
+  <data name="SelectedMultipleRangesStatus" xml:space="preserve">
+    <value>{0} Bereiche ausgewählt</value>
+  </data>
+  <data name="FormatSelectionTooLarge" xml:space="preserve">
+    <value>Wählen Sie höchstens {0:N0} Zellen aus, um sie gemeinsam zu formatieren.</value>
+  </data>
+  <data name="FileAssociationsMenu" xml:space="preserve">
+    <value>Datei_zuordnungen einrichten…</value>
+  </data>
+  <data name="FileAssociationsRegistered" xml:space="preserve">
+    <value>CompuMaster XLSX ist als Standard-App für seine Dateitypen eingerichtet.</value>
+  </data>
+  <data name="WindowsFileAssociationsRegistered" xml:space="preserve">
+    <value>Die CompuMaster-Dateitypen sind registriert. Vorhandene Zuordnungen können Sie unter Standard-Apps prüfen und ändern.</value>
+  </data>
+  <data name="FileAssociationInstallRequired" xml:space="preserve">
+    <value>Starten Sie CompuMaster XLSX aus dem installierten Anwendungspaket, um die Dateitypen zu registrieren.</value>
+  </data>
+  <data name="FileAssociationPlatformNotSupported" xml:space="preserve">
+    <value>Die Einrichtung der Dateizuordnungen ist auf diesem System nicht verfügbar.</value>
+  </data>
+</root>

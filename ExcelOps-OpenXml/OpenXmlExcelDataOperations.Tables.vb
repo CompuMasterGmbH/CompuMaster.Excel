@@ -8,7 +8,7 @@ Namespace ExcelOps
 
     Partial Public Class OpenXmlExcelDataOperations
 
-        Private ReadOnly _changedTables As New Dictionary(Of TableDefinitionPart, Table)
+        Private ReadOnly _changedTables As New ChangedPartDictionary(Of TableDefinitionPart, Table)(AddressOf MarkUnsaved)
 
         Private NotInheritable Class StructuralTable
             Friend ReadOnly Worksheet As WorksheetPart

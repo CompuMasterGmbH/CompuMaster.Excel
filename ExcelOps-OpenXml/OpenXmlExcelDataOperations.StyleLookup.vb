@@ -15,48 +15,50 @@ Namespace ExcelOps
             ValidateAddress(cell)
             ValidateCoordinates(cell.RowIndex, cell.ColumnIndex)
             Using LockWorkbookOperation()
-                Dim styles = CurrentStyles
-                Dim index = GetStoredStyleIndex(cell)
-                Dim format = GetCellFormat(styles, index)
-                Dim named = styles?.CellStyleFormats?.Elements(Of CellFormat)().ElementAtOrDefault(CInt(If(format?.FormatId?.Value, 0UI)))
-                Dim font = styles?.Fonts?.Elements(Of Font)().ElementAtOrDefault(StyleComponentId(format?.ApplyFont?.Value, format?.FontId?.Value, named?.FontId?.Value))
-                Dim fill = styles?.Fills?.Elements(Of Fill)().ElementAtOrDefault(StyleComponentId(format?.ApplyFill?.Value, format?.FillId?.Value, named?.FillId?.Value))
-                Dim border = styles?.Borders?.Elements(Of Border)().ElementAtOrDefault(StyleComponentId(format?.ApplyBorder?.Value, format?.BorderId?.Value, named?.BorderId?.Value))
-                Dim alignment = If(If(format?.ApplyAlignment?.Value, True), If(format?.Alignment, named?.Alignment), named?.Alignment)
-                Dim rotation = CInt(If(alignment?.TextRotation?.Value, 0UI))
-                Dim pattern = fill?.PatternFill
-                Dim result As New ExcelCellFormatting With {
-                    .NumberFormat = If(If(format?.ApplyNumberFormat?.Value, True) AndAlso format?.NumberFormatId IsNot Nothing,
-                                       NumberFormatCode(styles, index), WorkbookNumberFormatCode(styles, If(named?.NumberFormatId?.Value, 0UI))),
-                    .FontName = font?.FontName?.Val?.Value,
-                    .FontSize = font?.FontSize?.Val?.Value,
-                    .FontStyleColor = If(ReadStyleColor(font?.Color), ExcelStyleColor.Automatic),
-                    .Bold = font?.Bold IsNot Nothing AndAlso If(font.Bold.Val?.Value, True),
-                    .Italic = font?.Italic IsNot Nothing AndAlso If(font.Italic.Val?.Value, True),
-                    .Strikethrough = font?.Strike IsNot Nothing AndAlso If(font.Strike.Val?.Value, True),
-                    .Underline = If(font?.Underline Is Nothing, ExcelFontUnderline.None,
-                        If(ParseStyleEnum(Of ExcelFontUnderline)(font.Underline.Val?.InnerText), ExcelFontUnderline.Single)),
-                    .HorizontalAlignment = ParseStyleEnum(Of ExcelHorizontalAlignment)(alignment?.Horizontal?.InnerText),
-                    .VerticalAlignment = ParseStyleEnum(Of ExcelVerticalAlignment)(alignment?.Vertical?.InnerText),
-                    .WrapText = If(alignment?.WrapText?.Value, False),
-                    .ShrinkToFit = If(alignment?.ShrinkToFit?.Value, False),
-                    .TextRotation = If(rotation > 90 AndAlso rotation <= 180, 90 - rotation, rotation),
-                    .Indent = CInt(If(alignment?.Indent?.Value, 0UI)),
-                    .LeftBorder = ReadStyleBorder(border?.LeftBorder),
-                    .RightBorder = ReadStyleBorder(border?.RightBorder),
-                    .TopBorder = ReadStyleBorder(border?.TopBorder),
-                    .BottomBorder = ReadStyleBorder(border?.BottomBorder),
-                    .DiagonalBorder = ReadStyleBorder(border?.DiagonalBorder),
-                    .DiagonalUp = If(border?.DiagonalUp?.Value, False),
-                    .DiagonalDown = If(border?.DiagonalDown?.Value, False)
-                }
-                If pattern?.PatternType?.Value = PatternValues.Solid Then
-                    result.FillStyleColor = If(ReadStyleColor(pattern.ForegroundColor), ExcelStyleColor.Automatic)
-                ElseIf fill Is Nothing OrElse pattern?.PatternType?.Value = PatternValues.None Then
-                    result.FillColor = Color.Empty
-                End If
-                Return result
+                Return ReadStoredCellFormatting(CurrentStyles, GetStoredStyleIndex(cell))
             End Using
+        End Function
+
+        Private Shared Function ReadStoredCellFormatting(styles As Stylesheet, index As UInteger) As ExcelCellFormatting
+            Dim format = GetCellFormat(styles, index)
+            Dim named = styles?.CellStyleFormats?.Elements(Of CellFormat)().ElementAtOrDefault(CInt(If(format?.FormatId?.Value, 0UI)))
+            Dim font = styles?.Fonts?.Elements(Of Font)().ElementAtOrDefault(StyleComponentId(format?.ApplyFont?.Value, format?.FontId?.Value, named?.FontId?.Value))
+            Dim fill = styles?.Fills?.Elements(Of Fill)().ElementAtOrDefault(StyleComponentId(format?.ApplyFill?.Value, format?.FillId?.Value, named?.FillId?.Value))
+            Dim border = styles?.Borders?.Elements(Of Border)().ElementAtOrDefault(StyleComponentId(format?.ApplyBorder?.Value, format?.BorderId?.Value, named?.BorderId?.Value))
+            Dim alignment = If(If(format?.ApplyAlignment?.Value, True), If(format?.Alignment, named?.Alignment), named?.Alignment)
+            Dim rotation = CInt(If(alignment?.TextRotation?.Value, 0UI))
+            Dim pattern = fill?.PatternFill
+            Dim result As New ExcelCellFormatting With {
+                .NumberFormat = If(If(format?.ApplyNumberFormat?.Value, True) AndAlso format?.NumberFormatId IsNot Nothing,
+                                   NumberFormatCode(styles, index), WorkbookNumberFormatCode(styles, If(named?.NumberFormatId?.Value, 0UI))),
+                .FontName = font?.FontName?.Val?.Value,
+                .FontSize = font?.FontSize?.Val?.Value,
+                .FontStyleColor = If(ReadStyleColor(font?.Color), ExcelStyleColor.Automatic),
+                .Bold = font?.Bold IsNot Nothing AndAlso If(font.Bold.Val?.Value, True),
+                .Italic = font?.Italic IsNot Nothing AndAlso If(font.Italic.Val?.Value, True),
+                .Strikethrough = font?.Strike IsNot Nothing AndAlso If(font.Strike.Val?.Value, True),
+                .Underline = If(font?.Underline Is Nothing, ExcelFontUnderline.None,
+                    If(ParseStyleEnum(Of ExcelFontUnderline)(font.Underline.Val?.InnerText), ExcelFontUnderline.Single)),
+                .HorizontalAlignment = ParseStyleEnum(Of ExcelHorizontalAlignment)(alignment?.Horizontal?.InnerText),
+                .VerticalAlignment = ParseStyleEnum(Of ExcelVerticalAlignment)(alignment?.Vertical?.InnerText),
+                .WrapText = If(alignment?.WrapText?.Value, False),
+                .ShrinkToFit = If(alignment?.ShrinkToFit?.Value, False),
+                .TextRotation = If(rotation > 90 AndAlso rotation <= 180, 90 - rotation, rotation),
+                .Indent = CInt(If(alignment?.Indent?.Value, 0UI)),
+                .LeftBorder = ReadStyleBorder(border?.LeftBorder),
+                .RightBorder = ReadStyleBorder(border?.RightBorder),
+                .TopBorder = ReadStyleBorder(border?.TopBorder),
+                .BottomBorder = ReadStyleBorder(border?.BottomBorder),
+                .DiagonalBorder = ReadStyleBorder(border?.DiagonalBorder),
+                .DiagonalUp = If(border?.DiagonalUp?.Value, False),
+                .DiagonalDown = If(border?.DiagonalDown?.Value, False)
+            }
+            If pattern?.PatternType?.Value = PatternValues.Solid Then
+                result.FillStyleColor = If(ReadStyleColor(pattern.ForegroundColor), ExcelStyleColor.Automatic)
+            ElseIf fill Is Nothing OrElse pattern?.PatternType?.Value = PatternValues.None Then
+                result.FillColor = Color.Empty
+            End If
+            Return result
         End Function
 
         ''' <summary>Copies one cell's stored style to a rectangular range.</summary>
