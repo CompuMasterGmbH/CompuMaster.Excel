@@ -25,11 +25,13 @@ Namespace ExcelOps
             Dim found As New List(Of ExcelCell)
             Using LockWorkbookOperation()
                 Dim part = GetWorksheetPart(range.SheetName)
-                For Each entry In EnumerateWorksheetCells(GetSheetData(part))
+                Dim data = GetSheetData(part)
+                Dim groups As Dictionary(Of UInteger, SharedFormulaGroup) = Nothing
+                For Each entry In EnumerateWorksheetCells(data)
                     If Not CellIsInRange(entry.RowIndex, entry.ColumnIndex, range) Then Continue For
                     Dim content As String
                     If searchFormulas AndAlso entry.Value.CellFormula IsNot Nothing Then
-                        content = "=" & LookupCellFormula(range.SheetName, entry.RowIndex, entry.ColumnIndex)
+                        content = "=" & RangeFormulaText(data, range.SheetName, entry.RowIndex, entry.ColumnIndex, entry.Value.CellFormula, groups)
                     Else
                         If IsMissingFormulaResult(entry.Value) Then Continue For
                         content = LookupCellFormattedText(range.SheetName, entry.RowIndex, entry.ColumnIndex)
@@ -88,6 +90,59 @@ Namespace ExcelOps
                 End If
                 Return pending.Count
             End Using
+        End Function
+
+        ''' <summary>Replaces matching parts of stored worksheet formulas.</summary>
+        ''' <param name="range">Range containing the formulas.</param>
+        ''' <param name="searchText">Nonempty search text. The formula includes its leading equals sign.</param>
+        ''' <param name="replacementText">Literal replacement. An empty string removes the matched text.</param>
+        ''' <param name="matchEntireCell">Whether the match must cover the entire formula.</param>
+        ''' <param name="matchCase">Whether the search distinguishes letter case.</param>
+        ''' <param name="useWildcards">Whether to interpret Excel wildcard characters.</param>
+        ''' <returns>The number of formulas changed.</returns>
+        ''' <remarks>Validates all replacement formulas against the workbook formula parser before editing.
+        ''' Array formulas, data tables, and shared formula groups require separate editing.</remarks>
+        Public Function ReplaceRangeFormulaText(range As ExcelRange, searchText As String, replacementText As String,
+                                                Optional matchEntireCell As Boolean = False, Optional matchCase As Boolean = False,
+                                                Optional useWildcards As Boolean = True) As Integer
+            ValidateFormattingRange(range)
+            If replacementText Is Nothing Then Throw New ArgumentNullException(NameOf(replacementText))
+            Dim pattern = RangeSearchPattern(searchText, matchEntireCell, matchCase, useWildcards)
+            Using LockWorkbookOperation()
+                Dim part = GetWorksheetPart(range.SheetName)
+                If If(part.Worksheet.GetFirstChild(Of SheetProtection)()?.Sheet?.Value, False) Then Throw UnsupportedOperation("Replacing formulas in a protected worksheet")
+                Dim data = GetSheetData(part)
+                Dim groups As Dictionary(Of UInteger, SharedFormulaGroup) = Nothing
+                Dim pending As New List(Of (Row As Integer, Column As Integer, Payload As Cell))
+                For Each entry In EnumerateWorksheetCells(data)
+                    If Not CellIsInRange(entry.RowIndex, entry.ColumnIndex, range) OrElse entry.Value.CellFormula Is Nothing Then Continue For
+                    Dim original = "=" & RangeFormulaText(data, range.SheetName, entry.RowIndex, entry.ColumnIndex, entry.Value.CellFormula, groups)
+                    Dim replacement = pattern.Replace(original, Function(match) If(match.Length = 0, match.Value, replacementText))
+                    If String.Equals(original, replacement, StringComparison.Ordinal) Then Continue For
+                    If replacement.Length < 2 OrElse replacement(0) <> "="c Then Throw New ArgumentException("Expected a complete Excel formula.", NameOf(replacementText))
+                    If IsGroupedFormulaCell(part, range.SheetName, entry.RowIndex, entry.ColumnIndex, entry.Value.CellFormula) Then
+                        Throw UnsupportedOperation("Replacing text in grouped formulas")
+                    End If
+                    Dim expression = replacement.Substring(1)
+                    FormulaParser.Parse(expression)
+                    pending.Add((entry.RowIndex, entry.ColumnIndex, New Cell With {.CellFormula = New CellFormula(expression)}))
+                Next
+                For Each item In pending
+                    EditCell(range.SheetName, item.Row, item.Column, item.Payload, calculateOnEdit:=False)
+                Next
+                If _pendingCellEdits.Count > 0 Then
+                    Dim calculation As New FormulaCalculation(Me)
+                    calculation.RecalculateAfterEdit()
+                End If
+                Return pending.Count
+            End Using
+        End Function
+
+        Private Function RangeFormulaText(data As SheetData, sheetName As String, row As Integer, column As Integer,
+                                          formula As CellFormula, ByRef groups As Dictionary(Of UInteger, SharedFormulaGroup)) As String
+            If If(formula.FormulaType?.Value, CellFormulaValues.Normal) <> CellFormulaValues.Shared Then Return formula.Text
+            If groups Is Nothing Then groups = ReadSharedFormulaGroups(data.Descendants(Of Cell)())
+            Return ResolveSharedFormulaText(formula, groups, sheetName, row, column, Nothing, allowSpillReferences:=True)
         End Function
 
         ''' <summary>Copies worksheet values to another rectangle in the workbook.</summary>
