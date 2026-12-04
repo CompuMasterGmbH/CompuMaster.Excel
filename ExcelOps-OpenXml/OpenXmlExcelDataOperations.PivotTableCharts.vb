@@ -42,14 +42,8 @@ Namespace ExcelOps
 
         Private Shared Function AddChartDrawing(worksheet As WorksheetPart, anchor As ExcelRange, drawingName As String,
                                                  chartSpace As XElement, Optional title As String = Nothing) As UInteger
-            Dim drawing = worksheet.DrawingsPart
-            If drawing Is Nothing Then
-                drawing = worksheet.AddNewPart(Of DrawingsPart)()
-                drawing.WorksheetDrawing = New Graphic.WorksheetDrawing()
-                worksheet.Worksheet.AddChild(New Drawing With {.Id = worksheet.GetIdOfPart(drawing)})
-            End If
-            Dim id = drawing.WorksheetDrawing.Descendants(Of Graphic.NonVisualDrawingProperties)().
-                Select(Function(item) If(item.Id?.Value, 0UI)).DefaultIfEmpty().Max() + 1UI
+            Dim drawing = GetOrCreateWorksheetDrawing(worksheet)
+            Dim id = NextWorksheetDrawingId(drawing)
             Dim part = drawing.AddNewPart(Of ChartPart)()
             part.ChartSpace = New ChartXml.ChartSpace(chartSpace.ToString(SaveOptions.DisableFormatting))
             If title IsNot Nothing Then SetClassicChartTitle(part.ChartSpace.GetFirstChild(Of ChartXml.Chart)(), title)
@@ -87,26 +81,33 @@ Namespace ExcelOps
         Private Shared Function NewClassicWorksheetChartPlot(chartType As ExcelWorksheetChartType, series As IEnumerable(Of XElement)) As XElement
             Dim chart = OpenXmlChartModel.ChartNamespace
             Dim plotType As XElement
+            Dim horizontal = chartType = ExcelWorksheetChartType.Bar OrElse chartType = ExcelWorksheetChartType.StackedBar OrElse
+                chartType = ExcelWorksheetChartType.PercentStackedBar
+            Dim percent = chartType = ExcelWorksheetChartType.PercentStackedColumn OrElse chartType = ExcelWorksheetChartType.PercentStackedBar OrElse
+                chartType = ExcelWorksheetChartType.PercentStackedArea
+            Dim stacked = percent OrElse chartType = ExcelWorksheetChartType.StackedColumn OrElse chartType = ExcelWorksheetChartType.StackedBar OrElse
+                chartType = ExcelWorksheetChartType.StackedArea
             Select Case chartType
-                Case ExcelWorksheetChartType.Column, ExcelWorksheetChartType.Bar
-                    plotType = New XElement(chart + "barChart", PivotChartSetting("barDir", If(chartType = ExcelWorksheetChartType.Bar, "bar", "col")),
-                        PivotChartSetting("grouping", "clustered"))
-                Case ExcelWorksheetChartType.Line, ExcelWorksheetChartType.Area
+                Case ExcelWorksheetChartType.Column, ExcelWorksheetChartType.Bar, ExcelWorksheetChartType.StackedColumn,
+                     ExcelWorksheetChartType.StackedBar, ExcelWorksheetChartType.PercentStackedColumn, ExcelWorksheetChartType.PercentStackedBar
+                    plotType = New XElement(chart + "barChart", PivotChartSetting("barDir", If(horizontal, "bar", "col")),
+                        PivotChartSetting("grouping", If(percent, "percentStacked", If(stacked, "stacked", "clustered"))))
+                Case ExcelWorksheetChartType.Line, ExcelWorksheetChartType.Area, ExcelWorksheetChartType.StackedArea, ExcelWorksheetChartType.PercentStackedArea
                     plotType = New XElement(chart + If(chartType = ExcelWorksheetChartType.Line, "lineChart", "areaChart"),
-                        PivotChartSetting("grouping", "standard"))
+                        PivotChartSetting("grouping", If(percent, "percentStacked", If(stacked, "stacked", "standard"))))
                 Case Else
                     plotType = New XElement(chart + If(chartType = ExcelWorksheetChartType.Pie, "pieChart", "doughnutChart"))
             End Select
             Dim circular = chartType = ExcelWorksheetChartType.Pie OrElse chartType = ExcelWorksheetChartType.Doughnut
             plotType.Add(PivotChartSetting("varyColors", If(circular, 1, 0)), series)
+            If stacked AndAlso plotType.Name.LocalName = "barChart" Then plotType.Add(PivotChartSetting("overlap", 100))
             If chartType = ExcelWorksheetChartType.Line Then plotType.Add(PivotChartSetting("marker", 0))
             If chartType = ExcelWorksheetChartType.Doughnut Then plotType.Add(PivotChartSetting("holeSize", 50))
             Dim plot As New XElement(chart + "plotArea", New XElement(chart + "layout"), plotType)
             If Not circular Then
                 plotType.Add(PivotChartSetting("axId", 1), PivotChartSetting("axId", 2))
-                Dim horizontal = chartType = ExcelWorksheetChartType.Bar
                 plot.Add(PivotChartAxis("catAx", 1, 2, If(horizontal, "l", "b")),
-                    PivotChartAxis("valAx", 2, 1, If(horizontal, "b", "l")))
+                    PivotChartAxis("valAx", 2, 1, If(horizontal, "b", "l"), percent))
             End If
             Return plot
         End Function
@@ -127,11 +128,12 @@ Namespace ExcelOps
             Return New XElement(OpenXmlChartModel.ChartNamespace + name, New XAttribute("val", value))
         End Function
 
-        Private Shared Function PivotChartAxis(name As String, id As Integer, other As Integer, position As String) As XElement
+        Private Shared Function PivotChartAxis(name As String, id As Integer, other As Integer, position As String, Optional percent As Boolean = False) As XElement
             Dim chart = OpenXmlChartModel.ChartNamespace
             Dim axis = New XElement(chart + name, PivotChartSetting("axId", id),
                 New XElement(chart + "scaling", PivotChartSetting("orientation", "minMax")), PivotChartSetting("axPos", position))
             If name = "valAx" Then axis.Add(New XElement(chart + "majorGridlines"))
+            If percent Then axis.Add(New XElement(chart + "numFmt", New XAttribute("formatCode", "0%"), New XAttribute("sourceLinked", 0)))
             axis.Add(PivotChartSetting("tickLblPos", "nextTo"), PivotChartSetting("crossAx", other), PivotChartSetting("crosses", "autoZero"))
             If name = "valAx" Then axis.Add(PivotChartSetting("crossBetween", "between"))
             Return axis

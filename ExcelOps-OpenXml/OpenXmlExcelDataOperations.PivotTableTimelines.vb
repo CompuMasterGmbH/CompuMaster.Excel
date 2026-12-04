@@ -1,5 +1,6 @@
 ﻿Imports System.Xml
 Imports System.Xml.Linq
+Imports DocumentFormat.OpenXml
 Imports DocumentFormat.OpenXml.Packaging
 Imports DocumentFormat.OpenXml.Spreadsheet
 Imports TimelineDrawing = DocumentFormat.OpenXml.Office2013.Drawing.TimeSlicer.TimeSlicer
@@ -34,12 +35,12 @@ Namespace ExcelOps
                 Dim fieldNames = fields.Select(Function(field) DecodeText(field.Name.Value)).ToArray()
                 Dim fieldIndex = PivotFieldIndex(fieldNames, sourceField)
                 Dim fieldName = fieldNames(fieldIndex)
-                Dim dates = fields(fieldIndex).GetFirstChild(Of SharedItems)()
-                If dates?.MinDate Is Nothing OrElse dates.MaxDate Is Nothing OrElse
-                    If(dates.ContainsNonDate?.Value, False) Then
-                    Throw UnsupportedOperation("Adding a timeline requires a date field in the PivotTable cache")
+                Dim date1904 = If(WorkbookPart.Workbook.WorkbookProperties?.Date1904?.Value, False)
+                If fields(fieldIndex).GetFirstChild(Of SharedItems)()?.ChildElements.Any(Function(item) item.LocalName = "n") = True Then
+                    ValidatePivotTimelineSourceDates(cache, fieldIndex)
                 End If
-                Dim bounds = PivotTimelineBounds(dates.MinDate.Value, dates.MaxDate.Value)
+                Dim dates = ReadPivotTimelineDates(fields(fieldIndex), date1904, rewriteItems:=False)
+                Dim bounds = PivotTimelineBounds(dates.First, dates.Last)
                 Dim selection = layout.DateFilters.SingleOrDefault(
                     Function(filter) String.Equals(filter.Field, fieldName, StringComparison.OrdinalIgnoreCase))
                 Dim reportId = WorkbookPart.GetIdOfPart(worksheet)
@@ -57,7 +58,9 @@ Namespace ExcelOps
                         Sub(book)
                             Dim report = DirectCast(book.GetPartById(reportId), WorksheetPart)
                             Dim pivotCache = DirectCast(report.GetPartById(pivotId), PivotTablePart).PivotTableCacheDefinitionPart.PivotCacheDefinition
+                            ReadPivotTimelineDates(pivotCache.CacheFields.Elements(Of CacheField)().ElementAt(fieldIndex), date1904, rewriteItems:=True)
                             Dim compatibilityId = EnsurePivotControlCacheId(book, pivotCache)
+                            pivotCache.Save()
                             WriteNewTimelineCache(book, name, fieldName, sheetId, reportName, compatibilityId, bounds.Start, bounds.Finish, selection)
                             Dim viewSheet = DirectCast(book.GetPartById(targetId), WorksheetPart)
                             WriteTimelineView(viewSheet, name, If(caption, fieldName), If(selection?.StartDate, bounds.Start))
@@ -68,6 +71,59 @@ Namespace ExcelOps
                 End Using
             End Using
         End Sub
+
+        Private Sub ValidatePivotTimelineSourceDates(cache As PivotCacheDefinition, fieldIndex As Integer)
+            Dim source = cache.CacheSource.GetFirstChild(Of WorksheetSource)()
+            Dim bounds = If(String.IsNullOrEmpty(source.Name?.Value), New ExcelRange(source.Sheet?.Value, source.Reference?.Value),
+                            ResolvePivotTableSource(source.Name.Value))
+            Dim column = bounds.AddressStart.ColumnIndex + fieldIndex
+            If column > bounds.AddressEnd.ColumnIndex Then Throw UnsupportedOperation("Adding a timeline to a non-source date field")
+            For row = bounds.AddressStart.RowIndex + 1 To bounds.AddressEnd.RowIndex
+                Dim cell = GetCell(bounds.SheetName, row, column)
+                If cell?.CellValue Is Nothing AndAlso cell?.InlineString Is Nothing Then Continue For
+                If If(cell.DataType?.Value, CellValues.Number) <> CellValues.Date AndAlso
+                   Not IsCalendarNumberFormat(LookupCellFormat(bounds.SheetName, row, column)) Then
+                    Throw UnsupportedOperation("Adding a timeline to values that are not formatted as dates")
+                End If
+            Next
+        End Sub
+
+        Private Shared Function ReadPivotTimelineDates(field As CacheField, date1904 As Boolean, rewriteItems As Boolean) As (First As DateTime, Last As DateTime)
+            Dim items = field.GetFirstChild(Of SharedItems)()
+            If items Is Nothing Then Throw New NotSupportedException("A PivotTable timeline needs cached date field items.")
+            Dim earliest = DateTime.MaxValue
+            Dim latest = DateTime.MinValue
+            For Each item In items.ChildElements.ToArray()
+                If item.LocalName = "m" Then Continue For
+                Dim dateValue As DateTime
+                If item.LocalName = "n" Then
+                    Dim serial = XmlConvert.ToDouble(PivotAttributeValue(item, "v"))
+                    If (Not date1904 AndAlso (serial < 1 OrElse (serial >= 60 AndAlso serial < 61))) OrElse
+                       Double.IsNaN(serial) OrElse Double.IsInfinity(serial) Then Throw New NotSupportedException("The timeline contains an unrepresentable Excel date.")
+                    dateValue = DateTime.FromOADate(serial + If(date1904, 1462, If(serial < 60, 1, 0)))
+                    If rewriteItems Then items.ReplaceChild(New DateTimeItem With {.Val = dateValue}, item)
+                ElseIf item.LocalName = "d" Then
+                    dateValue = XmlConvert.ToDateTime(PivotAttributeValue(item, "v"), XmlDateTimeSerializationMode.Unspecified)
+                Else
+                    Throw New NotSupportedException("A PivotTable timeline requires date values and optional blanks.")
+                End If
+                If dateValue < earliest Then earliest = dateValue
+                If dateValue > latest Then latest = dateValue
+            Next
+            If latest = DateTime.MinValue Then Throw New NotSupportedException("A PivotTable timeline needs at least one date value.")
+            If rewriteItems Then
+                items.ContainsDate = True
+                items.ContainsNonDate = False
+                items.ContainsString = False
+                items.ContainsNumber = Nothing
+                items.ContainsInteger = Nothing
+                items.ContainsSemiMixedTypes = items.ChildElements.Any(Function(item) item.LocalName = "m")
+                items.MinDate = earliest
+                items.MaxDate = latest
+                If If(field.NumberFormatId?.Value, 0UI) = 0UI Then field.NumberFormatId = 14UI
+            End If
+            Return (earliest, latest)
+        End Function
 
         Private Shared Sub WriteNewTimelineCache(book As WorkbookPart, name As String, fieldName As String,
                                                  sheetId As UInteger, reportName As String, compatibilityId As UInteger,

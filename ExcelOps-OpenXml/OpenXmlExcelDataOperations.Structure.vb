@@ -16,6 +16,10 @@ Namespace ExcelOps
             Private ReadOnly _expandedTables As New List(Of StructuralTable)
             Private ReadOnly _tablesWithDeletedColumns As New List(Of StructuralTable)
             Private ReadOnly _emptiedTable As StructuralTable
+            Friend TableTotalsTarget As TableDefinitionPart
+            Friend TableTotalsDefinitions As ExcelTableTotal()
+            Friend TableBodyTarget As TableDefinitionPart
+            Friend ConsumesTablePlaceholder As Boolean
 
             Friend Sub New(vertical As Boolean, start As Integer, count As Integer, otherStart As Integer, otherCount As Integer, inserting As Boolean)
                 Me.Vertical = vertical
@@ -30,18 +34,21 @@ Namespace ExcelOps
                 Vertical = True
                 Start = original.Start + 1
                 Count = original.Count - 1
-                _otherCount = ColumnCount
+                _otherStart = original._otherStart
+                _otherCount = original._otherCount
+                TableBodyTarget = original.TableBodyTarget
                 _emptiedTable = emptiedTable
             End Sub
 
             Friend Function RetainEmptyTableRow(worksheet As WorksheetPart, tables As IEnumerable(Of StructuralTable)) As StructuralShift
-                If Not Vertical OrElse Inserting OrElse Not WholeAxis Then Return Me
+                If Not Vertical OrElse Inserting OrElse (Not WholeAxis AndAlso TableBodyTarget Is Nothing) Then Return Me
                 Dim affected = tables.Where(Function(table) table.Worksheet Is worksheet AndAlso
-                    Start <= table.Last.Row AndAlso Start + Count > table.First.Row).ToArray()
-                Dim emptied = affected.FirstOrDefault(Function(table) table.HeaderCount = 1 AndAlso
+                    Start <= table.Last.Row AndAlso Start + Count > table.First.Row AndAlso
+                    OverlapsOtherAxis(table.First.Column, table.Last.Column)).ToArray()
+                Dim emptied = affected.FirstOrDefault(Function(table) (table.Part Is TableBodyTarget OrElse (WholeAxis AndAlso table.HeaderCount = 1)) AndAlso
                     Start = table.FirstDataRow AndAlso Start + Count = table.LastDataRow + 1)
                 If emptied Is Nothing Then Return Me
-                If affected.Length <> 1 OrElse If(emptied.Source.GetFirstChild(Of AutoFilter)()?.Elements(Of FilterColumn)().Any(), False) Then
+                If affected.Length <> 1 OrElse HasTableFilterCriteria(emptied.Source.GetFirstChild(Of AutoFilter)()) Then
                     Throw New NotSupportedException("Deleting a table's entire data body with another intersecting table or an active filter is unsupported.")
                 End If
                 ' Excel retains the first row across the worksheet and clears only the cells inside the table.
@@ -92,6 +99,10 @@ Namespace ExcelOps
 
             Friend Function Includes(otherIndex As Integer) As Boolean
                 Return otherIndex >= _otherStart AndAlso otherIndex < _otherStart + _otherCount
+            End Function
+
+            Friend Function OverlapsOtherAxis(first As Integer, last As Integer) As Boolean
+                Return first < _otherStart + _otherCount AndAlso last >= _otherStart
             End Function
 
             Friend Function MoveIndex(index As Integer) As Integer
@@ -171,9 +182,34 @@ Namespace ExcelOps
             End Function
 
             Friend Sub PlanTableShift(table As StructuralTable)
+                If TableTotalsTarget IsNot Nothing AndAlso table.Part Is TableTotalsTarget Then
+                    table.TargetLastRow += If(Inserting, 1, -1)
+                    table.AddsTotalsRow = Inserting
+                    table.RemovesTotalsRow = Not Inserting
+                    table.TogglesTotalsRow = True
+                    Return
+                End If
                 If table Is _emptiedTable Then
                     table.TargetLastRow -= Count
                     table.ClearsDataBody = True
+                    Return
+                End If
+                If TableBodyTarget IsNot Nothing AndAlso table.Part Is TableBodyTarget Then
+                    If Vertical Then
+                        table.TargetLastRow += If(Inserting, Count, -Count)
+                        table.AddsDataRows = Inserting
+                        table.ConsumesPlaceholder = ConsumesTablePlaceholder
+                        table.RemovesFirstDataRow = Not Inserting AndAlso Start = table.FirstDataRow
+                        If Inserting Then _expandedTables.Add(table)
+                    Else
+                        table.TargetLastColumn += If(Inserting, Count, -Count)
+                        table.ColumnEditOffset = Start - table.First.Column
+                        If Not Inserting Then
+                            Dim columns = table.Source.TableColumns.Elements(Of TableColumn)()
+                            table.DeletedColumnNames.UnionWith(columns.Skip(table.ColumnEditOffset).Take(Count).Select(Function(column) column.Name.Value))
+                            _tablesWithDeletedColumns.Add(table)
+                        End If
+                    End If
                     Return
                 End If
                 If Count = 0 Then Return
@@ -571,7 +607,9 @@ Namespace ExcelOps
 
             ' Verify and stage all changes before modifying the open workbook.
             Dim allowSpills = HasSupportedSpillMetadata(FormulaCellMetadata)
-            ValidateWorkbookStructure(allowChartSheets:=True, allowSpillMetadata:=allowSpills)
+            Dim localTableShift = shift?.TableTotalsTarget IsNot Nothing OrElse shift?.TableBodyTarget IsNot Nothing
+            ValidateWorkbookStructure(allowChartSheets:=True, allowSpillMetadata:=allowSpills, allowPivotCaches:=localTableShift)
+            If localTableShift Then ValidatePivotShiftAroundTable(editedPart, originalName, shift)
             Dim tables = GetStructuralTables(sheets)
             If shift IsNot Nothing Then shift = shift.RetainEmptyTableRow(editedPart, tables)
             Dim originalColumns As Columns = Nothing
@@ -601,7 +639,7 @@ Namespace ExcelOps
                 Dim part = TryCast(WorkbookPart.GetPartById(sheet.Id.Value), WorksheetPart)
                 If part Is Nothing Then Continue For
                 Dim sheetShift = If(part Is editedPart, shift, Nothing)
-                ValidateWorksheetStructure(part, sheetShift, allowSpills)
+                ValidateWorksheetStructure(part, sheetShift, allowSpills, allowPivotTables:=localTableShift)
                 Dim originalData = GetSheetData(part)
                 Dim data = If(updateFormulasAndReferences OrElse sheetShift IsNot Nothing,
                               ExpandSharedFormulas(originalData, sheet.Name.Value, tableNames, allowSpills), originalData)
@@ -610,7 +648,9 @@ Namespace ExcelOps
                     originalMerges = part.Worksheet.GetFirstChild(Of MergeCells)()
                     shiftedMerges = ShiftMergedCells(originalMerges, sheetShift)
                     shiftedData = ShiftSheetData(data, sheetShift, shiftedMerges, tableFills, filledCells, dimension)
-                    ApplyTableFilterVisibility(shiftedData, tables)
+                    For Each table In tables
+                        If table.FilterVisibility IsNot Nothing Then ApplyValueFilterVisibility(shiftedData, table.FilterVisibility)
+                    Next
                     data = shiftedData
                 End If
                 If data IsNot originalData Then revisedSheetData.Add(part, data)
@@ -767,8 +807,8 @@ Namespace ExcelOps
         End Function
 
 
-        Private Shared Function ReadStructuralRange(reference As String) As (First As ReferenceEndpoint, Last As ReferenceEndpoint)
-            If String.IsNullOrEmpty(reference) OrElse reference.IndexOf("$"c) >= 0 Then
+        Private Shared Function ReadStructuralRange(reference As String, Optional allowAbsolute As Boolean = False) As (First As ReferenceEndpoint, Last As ReferenceEndpoint)
+            If String.IsNullOrEmpty(reference) OrElse (Not allowAbsolute AndAlso reference.IndexOf("$"c) >= 0) Then
                 Throw New IO.InvalidDataException("The worksheet contains an invalid rectangular range.")
             End If
 

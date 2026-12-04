@@ -170,14 +170,8 @@ Namespace ExcelOps
 
         Private Shared Sub AddPivotControlDrawing(sheet As WorksheetPart, anchor As ExcelRange, name As String,
                                                   view As OpenXmlElement, requiredPrefix As String, requiredNamespace As String)
-            Dim drawing = sheet.DrawingsPart
-            If drawing Is Nothing Then
-                drawing = sheet.AddNewPart(Of DrawingsPart)()
-                drawing.WorksheetDrawing = New Graphic.WorksheetDrawing()
-                sheet.Worksheet.AddChild(New Drawing With {.Id = sheet.GetIdOfPart(drawing)})
-            End If
-            Dim id = drawing.WorksheetDrawing.Descendants(Of Graphic.NonVisualDrawingProperties)().
-                Select(Function(item) If(item.Id?.Value, 0UI)).DefaultIfEmpty().Max() + 1UI
+            Dim drawing = GetOrCreateWorksheetDrawing(sheet)
+            Dim id = NextWorksheetDrawingId(drawing)
             Dim frame As New Graphic.GraphicFrame(
                 New Graphic.NonVisualGraphicFrameProperties(New Graphic.NonVisualDrawingProperties With {.Id = id, .Name = name},
                     New Graphic.NonVisualGraphicFrameDrawingProperties()),

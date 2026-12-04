@@ -150,9 +150,21 @@ Namespace ExcelOps
         Private Shared Function ReadExcelTable(sheetName As String, table As Table) As ExcelTableInfo
             Dim style = table.GetFirstChild(Of TableStyleInfo)()
             Dim columns = table.GetFirstChild(Of TableColumns)().Elements(Of TableColumn)().Select(Function(column) column.Name.Value).ToArray()
+            Dim bounds = ReadStructuralRange(table.Reference.Value, allowAbsolute:=True)
+            Dim headers = CInt(If(table.HeaderRowCount?.Value, 1UI))
+            Dim totals = CInt(If(table.TotalsRowCount?.Value, 0UI))
+            Dim rows = If(If(table.InsertRow?.Value, False), 0, bounds.Last.Row - bounds.First.Row + 1 - headers - totals)
             Return New ExcelTableInfo(table.DisplayName.Value, sheetName, table.Reference.Value, columns, style?.Name?.Value,
-                                      If(style?.ShowRowStripes?.Value, False), If(table.TotalsRowCount?.Value, 0UI) > 0)
+                                      If(style?.ShowRowStripes?.Value, False), totals > 0, headers > 0, rows)
         End Function
+
+        Private Sub ValidateLocallyEditableTable(sheet As WorksheetPart, part As TableDefinitionPart, table As Table, operation As String)
+            If If(sheet.Worksheet.GetFirstChild(Of SheetProtection)()?.Sheet?.Value, False) Then
+                Throw UnsupportedOperation(operation & " in a protected worksheet")
+            End If
+            If If(table.TableType?.Value, TableValues.Worksheet) <> TableValues.Worksheet OrElse part.Parts.Any() OrElse
+                part.ExternalRelationships.Any() Then Throw UnsupportedOperation(operation & " with external or XML-mapped data")
+        End Sub
 
         Private Shared Function ValidateTableStyleName(style As String) As String
             If style Is Nothing Then Return "TableStyleMedium2"

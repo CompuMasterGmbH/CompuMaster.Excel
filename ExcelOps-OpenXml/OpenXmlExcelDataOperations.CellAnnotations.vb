@@ -95,7 +95,7 @@ Namespace ExcelOps
                 Dim comments = part.WorksheetCommentsPart?.Comments
                 Dim address = ExcelCell.LocalCellAddress(cell.RowIndex, cell.ColumnIndex)
                 Dim note = FindCellNote(comments, address)
-                If note Is Nothing Then Return Nothing
+                If note Is Nothing OrElse IsThreadedPlaceholder(comments, note) Then Return Nothing
                 Dim author = comments.Authors?.Elements(Of Author)().ElementAtOrDefault(CInt(If(note.AuthorId?.Value, 0UI)))
                 Return New ExcelCellNote(DecodeText(If(note.CommentText?.InnerText, "")), If(author?.Text, ""))
             End Using
@@ -113,7 +113,11 @@ Namespace ExcelOps
                 If note.Author Is Nothing OrElse note.Author.Length > 255 Then Throw New ArgumentException("Expected a note author of at most 255 characters.", NameOf(note))
                 XmlConvert.VerifyXmlChars(note.Author)
             End If
-            EditWorksheetPackage(cell.SheetName, Sub(part) UpdateCellNote(part, cell, note))
+            EditWorksheetPackage(cell.SheetName,
+                Sub(part)
+                    If ThreadedCellEntries(part, cell).Length > 0 Then Throw UnsupportedOperation("Editing a worksheet note on a threaded comment cell")
+                    UpdateCellNote(part, cell, note)
+                End Sub)
         End Sub
 
         Private Sub UpdateCellNote(part As WorksheetPart, cell As ExcelCell, note As ExcelCellNote)

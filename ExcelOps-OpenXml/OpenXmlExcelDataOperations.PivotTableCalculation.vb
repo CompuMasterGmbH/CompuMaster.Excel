@@ -14,14 +14,30 @@ Namespace ExcelOps
             If Not [Enum].IsDefined(GetType(FormulaCalculationMode), mode) Then Throw New ArgumentOutOfRangeException(NameOf(mode))
             Dim first = source.AddressStart
             Dim last = source.AddressEnd
-            If first.RowIndex >= last.RowIndex Then Throw New ArgumentException("Expected headers and at least one source row.", NameOf(source))
-            Dim dataRows = CLng(last.RowIndex - first.RowIndex)
-            Dim fieldCount = last.ColumnIndex - first.ColumnIndex + 1
-            ValidatePivotSourceSize(dataRows, fieldCount)
             sourceOwner = If(sourceOwner, Me)
             Dim worksheet = sourceOwner.GetWorksheetPart(source.SheetName)
+            Dim storedHeaders As String() = Nothing
+            If sourceName IsNot Nothing Then
+                Dim table = sourceOwner.CurrentTable(sourceOwner.FindTableForFiltering(worksheet, sourceName))
+                If If(table.HeaderRowCount?.Value, 1UI) = 0UI Then
+                    storedHeaders = table.TableColumns?.Elements(Of TableColumn)().Select(Function(column) DecodeText(column.Name?.Value)).ToArray()
+                    If storedHeaders Is Nothing OrElse storedHeaders.Length <> last.ColumnIndex - first.ColumnIndex + 1 Then
+                        Throw New IO.InvalidDataException("The headerless table has invalid column names.")
+                    End If
+                End If
+            End If
+            Dim offset = If(storedHeaders Is Nothing, 0, 1)
+            Dim dataRows = CLng(last.RowIndex - first.RowIndex) + offset
+            If dataRows < 1 Then Throw New ArgumentException("Expected headers and at least one source row.", NameOf(source))
+            Dim fieldCount = last.ColumnIndex - first.ColumnIndex + 1
+            ValidatePivotSourceSize(dataRows, fieldCount)
             Dim sharedStrings = sourceOwner.WorkbookPart.SharedStringTablePart?.SharedStringTable?.Elements(Of SharedStringItem)().ToArray()
-            Dim values(last.RowIndex - first.RowIndex, last.ColumnIndex - first.ColumnIndex) As Object
+            Dim values(CInt(dataRows), fieldCount - 1) As Object
+            If storedHeaders IsNot Nothing Then
+                For column = 0 To storedHeaders.Length - 1
+                    values(0, column) = storedHeaders(column)
+                Next
+            End If
             Dim dateCounts(fieldCount - 1) As Integer
             Dim date1904 = If(WorkbookPart.Workbook.WorkbookProperties?.Date1904?.Value, False)
             Dim sourceDate1904 = If(sourceOwner.WorkbookPart.Workbook.WorkbookProperties?.Date1904?.Value, False)
@@ -49,18 +65,18 @@ Namespace ExcelOps
                             If sourceDate1904 <> date1904 Then
                                 value = If(date1904, serial - 1462 + If(serial < 60, 1, 0), serial + 1462)
                             End If
-                            If item.RowIndex > first.RowIndex Then dateCounts(item.ColumnIndex - first.ColumnIndex) += 1
+                            If item.RowIndex - first.RowIndex + offset > 0 Then dateCounts(item.ColumnIndex - first.ColumnIndex) += 1
                         End If
                     End If
                 End If
                 If TypeOf value Is DateTime Then
                     Dim day = DirectCast(value, DateTime)
-                    If item.RowIndex > first.RowIndex AndAlso (date1904 OrElse day >= New DateTime(1900, 1, 1)) Then
+                    If item.RowIndex - first.RowIndex + offset > 0 AndAlso (date1904 OrElse day >= New DateTime(1900, 1, 1)) Then
                         dateCounts(item.ColumnIndex - first.ColumnIndex) += 1
                     End If
                     value = PivotDateSerial(day, date1904) + day.TimeOfDay.TotalDays
                 End If
-                values(item.RowIndex - first.RowIndex, item.ColumnIndex - first.ColumnIndex) = value
+                values(item.RowIndex - first.RowIndex + offset, item.ColumnIndex - first.ColumnIndex) = value
             Next
 
             Return BuildPivotReportFromValues(name, source, sourceName, target, layout, values, dateCounts, date1904)

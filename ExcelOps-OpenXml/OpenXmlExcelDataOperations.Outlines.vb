@@ -170,6 +170,7 @@ Namespace ExcelOps
             Expand
             ShowLevels
             Clear
+            ApplyFormulaLevels
         End Enum
 
         Private Structure OutlinePosition
@@ -179,7 +180,8 @@ Namespace ExcelOps
         End Structure
 
         Private Sub ChangeOutline(sheetName As String, byColumn As Boolean, edit As OutlineEdit,
-                                  Optional first As Integer = 0, Optional last As Integer = 0, Optional levels As Integer = 0)
+                                  Optional first As Integer = 0, Optional last As Integer = 0, Optional levels As Integer = 0,
+                                  Optional formulaLevels As IReadOnlyDictionary(Of Integer, Integer) = Nothing)
             Dim limit = If(byColumn, ColumnCount, RowCount)
             If first < 0 OrElse first >= limit Then Throw New ArgumentOutOfRangeException(NameOf(first))
             If last < first OrElse last >= limit Then Throw New ArgumentOutOfRangeException(NameOf(last))
@@ -227,7 +229,7 @@ Namespace ExcelOps
                         }
                     Next
                 End If
-                Dim changed = PrepareOutlineChange(original, summaryAfter, edit, first, last, levels)
+                Dim changed = PrepareOutlineChange(original, summaryAfter, edit, first, last, levels, formulaLevels)
                 If changed Is Nothing Then Return
                 If Not byColumn Then PreserveOutlineFilterVisibility(part, sheetName, original, changed)
                 For index = 0 To changed.Length - 1
@@ -272,13 +274,14 @@ Namespace ExcelOps
         End Sub
 
         Private Function PrepareOutlineChange(original As OutlinePosition(), summaryAfter As Boolean, edit As OutlineEdit,
-                                              first As Integer, last As Integer, levels As Integer) As OutlinePosition()
+                                              first As Integer, last As Integer, levels As Integer,
+                                              formulaLevels As IReadOnlyDictionary(Of Integer, Integer)) As OutlinePosition()
             Dim groups = ReadOutlineGroups(original)
             Dim exact = groups.FindIndex(Function(group) group.First = first AndAlso group.Last = last)
             If (edit = OutlineEdit.Ungroup OrElse edit = OutlineEdit.Collapse OrElse edit = OutlineEdit.Expand) AndAlso exact < 0 Then
                 Throw New ArgumentException("The selected detail range does not match an outline group.")
             End If
-            If groups.Count = 0 AndAlso edit <> OutlineEdit.Group Then Return Nothing
+            If groups.Count = 0 AndAlso edit <> OutlineEdit.Group AndAlso edit <> OutlineEdit.ApplyFormulaLevels Then Return Nothing
             If edit = OutlineEdit.Group AndAlso exact >= 0 Then Throw New ArgumentException("The selected detail range is already an outline group.")
             Dim changed = DirectCast(original.Clone(), OutlinePosition())
             If edit = OutlineEdit.Group OrElse edit = OutlineEdit.Ungroup Then
@@ -287,9 +290,11 @@ Namespace ExcelOps
                     If level > 7 Then Throw UnsupportedOperation("Creating an outline deeper than seven detail levels")
                     changed(index).Level = level
                 Next
-            ElseIf edit = OutlineEdit.Clear Then
+            ElseIf edit = OutlineEdit.Clear OrElse edit = OutlineEdit.ApplyFormulaLevels Then
                 For index = 0 To changed.Length - 1
-                    changed(index).Level = 0
+                    Dim level As Integer = 0
+                    If formulaLevels IsNot Nothing Then formulaLevels.TryGetValue(index, level)
+                    changed(index).Level = level
                 Next
             End If
 

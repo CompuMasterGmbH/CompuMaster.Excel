@@ -138,7 +138,8 @@ Namespace ExcelOps
         End Sub
 
         Private Shared Sub SavePivotControlSelections(book As WorkbookPart, controls As PivotControl(), reports As PivotReport(),
-                                                      axes As Dictionary(Of Integer, PivotAxis))
+                                                      axes As Dictionary(Of Integer, PivotAxis),
+                                                      timelineDates As IReadOnlyDictionary(Of String, (First As DateTime, Last As DateTime)))
             For Each control In controls
                 Dim report = reports.FirstOrDefault(Function(item)
                     Dim sheet = book.Workbook.Sheets.Elements(Of Sheet)().FirstOrDefault(Function(reference) String.Equals(reference.Name.Value,
@@ -165,8 +166,15 @@ Namespace ExcelOps
                         Dim serials = dateAxis.Items.OfType(Of Double)().ToArray()
                         bounds = PivotTimelineBounds(PivotDateFromSerial(serials.Min(), report.Date1904), PivotDateFromSerial(serials.Max(), report.Date1904))
                     End If
-                    If bounds.HasValue Then control.Data.Element(PivotTimelineNamespace + "bounds").
-                        ReplaceWith(TimelineRange("bounds", bounds.Value.Start, bounds.Value.Finish))
+                    Dim cachedBounds As (First As DateTime, Last As DateTime)
+                    If Not bounds.HasValue AndAlso timelineDates.TryGetValue(control.SourceField, cachedBounds) Then
+                        bounds = PivotTimelineBounds(cachedBounds.First, cachedBounds.Last)
+                    End If
+                    If bounds.HasValue Then
+                        Dim range = control.Data.Element(PivotTimelineNamespace + "bounds")
+                        If range Is Nothing Then Throw New IO.InvalidDataException("A PivotTable timeline cache lacks its date bounds.")
+                        range.ReplaceWith(TimelineRange("bounds", bounds.Value.Start, bounds.Value.Finish))
+                    End If
                 Else
                     Dim filter = report.Filters.Concat(report.VisibleItems.Values).FirstOrDefault(Function(item) item.Field = field)
                     Dim axis As PivotAxis = Nothing

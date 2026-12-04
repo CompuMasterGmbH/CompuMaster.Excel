@@ -319,7 +319,7 @@ Namespace ExcelOps
                 For Each part In worksheet.TableDefinitionParts
                     Dim table = CurrentTable(part)
                     If Not String.Equals(table.DisplayName?.Value, sourceName, StringComparison.OrdinalIgnoreCase) Then Continue For
-                    If If(table.HeaderRowCount?.Value, 1UI) <> 1UI Then Throw UnsupportedOperation("Using a table without a header row as a PivotTable source")
+                    If If(table.HeaderRowCount?.Value, 1UI) > 1UI Then Throw UnsupportedOperation("Using a table with multiple header rows as a PivotTable source")
                     Dim range As New ExcelRange(sheet.Name.Value, table.Reference.Value)
                     Dim totals = CInt(If(table.TotalsRowCount?.Value, 0UI))
                     If totals = 0 Then Return range

@@ -262,7 +262,8 @@ Namespace ExcelOps
                                         Optional allowSpillReferences As Boolean = False,
                                         Optional validateTransferredNameOperands As Boolean = False,
                                         Optional validateInvokedName As Action(Of String, String) = Nothing,
-                                        Optional rewriteNameOperand As Func(Of String, String, String) = Nothing) As String
+                                        Optional rewriteNameOperand As Func(Of String, String, String) = Nothing,
+                                        Optional transposeReference As Func(Of ReferenceEndpoint, ReferenceEndpoint, String, String) = Nothing) As String
             Dim result As New StringBuilder(value.Length)
             Dim index = 0
             Dim lastReferenceEnd = -1
@@ -380,7 +381,9 @@ Namespace ExcelOps
                     ElseIf shift IsNot Nothing AndAlso isDefinedName AndAlso structuralExternalLinks Is Nothing AndAlso referenceLacksSheet Then
                         Throw New NotSupportedException("A workbook-scoped defined name contains a reference without a sheet.")
                     End If
-                    If copyRowOffset <> 0 OrElse copyColumnOffset <> 0 Then
+                    If transposeReference IsNot Nothing Then
+                        result.Append(transposeReference(first, second, separator))
+                    ElseIf copyRowOffset <> 0 OrElse copyColumnOffset <> 0 Then
                         Dim firstAddress = FormatCopiedEndpoint(first, copyRowOffset, copyColumnOffset)
                         Dim secondAddress = If(second Is Nothing, firstAddress, FormatCopiedEndpoint(second, copyRowOffset, copyColumnOffset))
                         If firstAddress Is Nothing OrElse secondAddress Is Nothing Then

@@ -250,7 +250,15 @@ Namespace ExcelOps
             Private ReadOnly _changes As New List(Of (Workbook As OpenXmlExcelDataOperations, Snapshot As MemoryStream, Document As SpreadsheetDocument))
 
             Friend Sub Add(workbook As OpenXmlExcelDataOperations, edit As Action(Of WorkbookPart), Optional resetFormulaResults As Boolean = True)
-                Dim snapshot = workbook.StageSheetTransfer(edit, resetFormulaResults)
+                AddSnapshot(workbook, workbook.StageSheetTransfer(edit, resetFormulaResults))
+            End Sub
+
+            Friend Sub AddFrom(workbook As OpenXmlExcelDataOperations, prepared As OpenXmlExcelDataOperations)
+                AddSnapshot(workbook, prepared.StageSheetTransfer(Sub(book)
+                                                                    End Sub, resetFormulaResults:=False))
+            End Sub
+
+            Private Sub AddSnapshot(workbook As OpenXmlExcelDataOperations, snapshot As MemoryStream)
                 Try
                     snapshot.Position = 0
                     Dim document = SpreadsheetDocument.Open(snapshot, False, workbook.PackageOpenSettings())
