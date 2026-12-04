@@ -242,6 +242,53 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
+    <TestCase(False)>
+    <TestCase(True)>
+    Public Sub MultilevelPivotItemGroupsRetainTheirImmediateMembers(reverseDefinitions As Boolean)
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
+        Const cached = FormulaCalculationMode.UseCachedValueOnly
+        Using snapshot As New MemoryStream()
+            Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+                CreateMultilevelGroupPivot(workbook, reverseDefinitions)
+                Assert.That(workbook.LookupCellValue(Of Double)("Sheet1", 1, 4, cached), [Is].EqualTo(7))
+                workbook.SaveCopyTo(snapshot, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            End Using
+            AssertWorkbookSchema(snapshot)
+            snapshot.Position = 0
+            Using workbook As New OpenXmlExcelDataOperations(snapshot, options)
+                AssertMultilevelPivotGroups(workbook)
+                workbook.WriteCellValue("Sheet1", 2, 0, "Inland")
+                workbook.WriteCellValue("Sheet1", 2, 1, 7)
+                workbook.RefreshPivotTable("Sheet1", "SalesPivot", cached)
+                Assert.That(workbook.LookupCellValue(Of Double)("Sheet1", 1, 4, cached), [Is].EqualTo(5))
+                AssertPivotValueComparisonTotal(workbook, 20)
+                AssertMultilevelPivotGroups(workbook)
+            End Using
+        End Using
+    End Sub
+
+    Friend Shared Sub CreateMultilevelGroupPivot(workbook As OpenXmlExcelDataOperations, reverseDefinitions As Boolean)
+        workbook.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), PivotItemGroupRows)
+        Dim groups = {
+            New ExcelPivotItemGroup("Region", "Territory", "Coastal", New Object() {"East", "North"}),
+            New ExcelPivotItemGroup("Territory", "Market", "Domestic", New Object() {"Coastal", "South"})
+        }
+        If reverseDefinitions Then Array.Reverse(groups)
+        Dim layout As New ExcelPivotTableLayout({"Market", "Territory", "Region"}, {New ExcelPivotValueField("Sales")}) With {
+            .ItemGroups = groups
+        }
+        workbook.AddPivotTable("SalesPivot", New ExcelRange("Sheet1", "A1:B6"), New ExcelCell("Sheet1", "D1", ExcelCell.ValueTypes.All),
+            layout, FormulaCalculationMode.UseCachedValueOnly)
+    End Sub
+
+    Friend Shared Sub AssertMultilevelPivotGroups(workbook As OpenXmlExcelDataOperations)
+        Dim groups = workbook.GetPivotTableLayout("Sheet1", "SalesPivot").ItemGroups.ToDictionary(Function(group) group.Field)
+        Assert.That(groups("Territory").SourceField, [Is].EqualTo("Region"))
+        Assert.That(groups("Territory").Members, [Is].EquivalentTo({"East", "North"}))
+        Assert.That(groups("Market").SourceField, [Is].EqualTo("Territory"))
+        Assert.That(groups("Market").Members, [Is].EquivalentTo({"Coastal", "South"}))
+    End Sub
+
     Friend Shared Sub CreateManualGroupPivot(workbook As OpenXmlExcelDataOperations, showMembers As Boolean)
         workbook.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), PivotItemGroupRows)
         Dim layout As New ExcelPivotTableLayout(If(showMembers, {"Territory", "Region"}, {"Territory"}),

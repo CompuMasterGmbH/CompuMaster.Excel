@@ -284,6 +284,44 @@ Namespace ExcelOpsTests.Engines
 
         <TestCase(False)>
         <TestCase(True)>
+        Public Sub ExcelRefreshesOpenXmlMultilevelPivotItemGroups(reverseDefinitions As Boolean)
+            Dim output = Path.Combine(Path.GetTempPath(), "ExcelOps-item-hierarchy-" & Guid.NewGuid().ToString("N") & ".xlsx")
+            Dim copied = Path.Combine(Path.GetTempPath(), "ExcelOps-item-hierarchy-excel-" & Guid.NewGuid().ToString("N") & ".xlsx")
+            Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {
+                .DisableInitialCalculation = True
+            }
+            Const cached = FormulaCalculationMode.UseCachedValueOnly
+            Dim excel As MsExcelDataOperations = Nothing
+            Try
+                Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+                    OpenXmlExcelOpsTest.CreateMultilevelGroupPivot(workbook, reverseDefinitions)
+                    workbook.SaveCopyAs(output, SaveOptionsForDisabledCalculationEngines.NoReset)
+                End Using
+                excel = CreateInstance(output, OpenMode.OpenExistingFile, options)
+                Dim sheet = DirectCast(excel.Workbook.Worksheets.Item("Sheet1"), NativeExcel.Worksheet)
+                Dim pivot = DirectCast(sheet.PivotTables("SalesPivot"), NativeExcel.PivotTable)
+                Assert.That(DirectCast(pivot.RowFields, NativeExcel.PivotFields).Count, [Is].EqualTo(3))
+                Assert.That(sheet.Range("D2").Value2, [Is].EqualTo("Domestic"))
+                Assert.That(sheet.Range("E2").Value2, [Is].EqualTo(7))
+                sheet.Range("B3").Value2 = 7.0
+                Assert.That(pivot.RefreshTable(), [Is].True)
+                Assert.That(sheet.Range("D2").Value2, [Is].EqualTo("Domestic"))
+                Assert.That(sheet.Range("E2").Value2, [Is].EqualTo(12))
+                excel.Workbook.SaveCopyAs(copied)
+                Using reopened As New OpenXmlExcelDataOperations(copied, OpenMode.OpenExistingFile, options)
+                    OpenXmlExcelOpsTest.AssertMultilevelPivotGroups(reopened)
+                    reopened.RefreshPivotTable("Sheet1", "SalesPivot", cached)
+                    OpenXmlExcelOpsTest.AssertPivotValueComparisonTotal(reopened, 20)
+                End Using
+            Finally
+                If excel IsNot Nothing AndAlso Not excel.IsClosed Then excel.Close()
+                File.Delete(output)
+                File.Delete(copied)
+            End Try
+        End Sub
+
+        <TestCase(False)>
+        <TestCase(True)>
         Public Sub ExcelRefreshesOpenXmlPivotNumberGroups(fractional As Boolean)
             Dim output = Path.Combine(Path.GetTempPath(), "ExcelOps-number-groups-" & Guid.NewGuid().ToString("N") & ".xlsx")
             Dim copied = Path.Combine(Path.GetTempPath(), "ExcelOps-number-groups-excel-" & Guid.NewGuid().ToString("N") & ".xlsx")

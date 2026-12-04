@@ -3,10 +3,10 @@
     ''' <summary>Defines a named group of source values in a classic PivotTable.</summary>
     Public NotInheritable Class ExcelPivotItemGroup
         ''' <summary>Creates a group in a derived PivotTable field.</summary>
-        ''' <param name="sourceField">Header of the original source column.</param>
+        ''' <param name="sourceField">Header of the original source column or name of the immediately lower grouped field.</param>
         ''' <param name="field">Name of the derived field to use in a report layout.</param>
         ''' <param name="caption">Label shown for the grouped values.</param>
-        ''' <param name="members">The original source values that belong to the group.</param>
+        ''' <param name="members">The source values or lower-level labels that belong to the group.</param>
         Public Sub New(sourceField As String, field As String, caption As String, members As IEnumerable(Of Object))
             If members Is Nothing Then Throw New ArgumentNullException(NameOf(members))
             Me.SourceField = sourceField
@@ -16,13 +16,13 @@
             If Me.Members.Count = 0 Then Throw New ArgumentException("Expected at least one group member.", NameOf(members))
         End Sub
 
-        ''' <summary>Gets the header of the original source column.</summary>
+        ''' <summary>Gets the name of the field whose items are grouped.</summary>
         Public ReadOnly Property SourceField As String
         ''' <summary>Gets the name of the derived field.</summary>
         Public ReadOnly Property Field As String
         ''' <summary>Gets the label assigned to the grouped values.</summary>
         Public ReadOnly Property Caption As String
-        ''' <summary>Gets the original values assigned to the group.</summary>
+        ''' <summary>Gets the source values or lower-level labels assigned to the group.</summary>
         Public ReadOnly Property Members As IReadOnlyList(Of Object)
     End Class
 
@@ -166,7 +166,7 @@
         ''' <summary>Gets or sets the derived calendar fields available to the report.</summary>
         Public Property DateGroups As IReadOnlyList(Of ExcelPivotDateGroup)
 
-        ''' <summary>Gets or sets the named groups of original source items available to the report.</summary>
+        ''' <summary>Gets or sets the named groups of source or grouped items available to the report.</summary>
         Public Property ItemGroups As IReadOnlyList(Of ExcelPivotItemGroup)
 
         ''' <summary>Gets or sets the numerical intervals applied to original source fields.</summary>
