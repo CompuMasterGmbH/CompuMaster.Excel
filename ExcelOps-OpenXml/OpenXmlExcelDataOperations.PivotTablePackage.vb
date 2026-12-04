@@ -244,7 +244,8 @@ Namespace ExcelOps
                             PivotElement("rangePr", New XAttribute("groupBy", PivotDatePeriodToken(derived.Period)),
                                 New XAttribute("startDate", PivotValueText(dates.Start)), New XAttribute("endDate", PivotValueText(dates.End)),
                                 If(dates.FixedStart.HasValue, New XAttribute("autoStart", 0), Nothing),
-                                If(dates.FixedEnd.HasValue, New XAttribute("autoEnd", 0), Nothing)),
+                                If(dates.FixedEnd.HasValue, New XAttribute("autoEnd", 0), Nothing),
+                                If(derived.DayInterval > 1, New XAttribute("groupInterval", derived.DayInterval), Nothing)),
                             PivotElement("groupItems", New XAttribute("count", derived.Labels.Length), derived.Labels.Select(AddressOf PivotValueXml)))))
                     Continue For
                 End If

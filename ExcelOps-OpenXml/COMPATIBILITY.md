@@ -812,7 +812,7 @@ workbook.AddPivotTable("ControlPivot", new ExcelRange("Data", "A1:F500"),
     report, layout, FormulaCalculationMode.UseCachedValueOnly);
 ```
 
-Classic reports support nested row and column fields, value columns, compact, outline or tabular rows, optional subtotals and grand totals, report and axis item selections, descending label order, and value filters on aggregated groups. Filter by top or bottom group count, cumulative percentage or sum, by numeric comparison, or by an inclusive interval and its complement. Date grouping supports calendar years, quarters and months with automatic source bounds. Values can show a percentage of the grand, row or column total, or a running total or previous-item difference along a single-field base axis.
+Classic reports support nested row and column fields, value columns, compact, outline or tabular rows, optional subtotals and grand totals, report and axis item selections, descending label order, and value filters on aggregated groups. Filter by top or bottom group count, cumulative percentage or sum, by numeric comparison, or by an inclusive interval and its complement. Date grouping supports years, quarters, months, days, hours, minutes, and seconds. Multi-day intervals, such as seven-day buckets, are anchored at the starting date. Values can show a percentage of the grand, row or column total, or a running total or previous-item difference along a single-field base axis.
 
 To display only companies whose total actuals are from 100 through 1,000, set `layout.ValueFilters` to `new[] { new ExcelPivotValueFilter("Company", "Total Actual", ExcelRuleOperator.Between, 100, 1000) }` before you create or update the report. The comparison uses the total for each company after item selections are applied. On a nested row or column field, Open XML applies the filter within each parent group. Use `ExcelRuleOperator.NotBetween` to keep companies with totals below 100 or above 1,000.
 
@@ -836,7 +836,17 @@ You can define more than one group within a derived field with disjoint member l
 
 To group a numeric source field in place, use `layout.NumberGroups = new[] { new ExcelPivotNumberGroup("Amount", 5, 0, 20) }`. Use the source field itself on a report axis. The first interval covers values from 0 up to 5, and the last covers values from 15 through 20. The report shows values outside the fixed boundaries in separate groups. Omit either boundary to have the engine derive it from the source values. Fractional intervals use decimal separators from the formula evaluation culture.
 
-Refreshing a shared cache updates all of its reports in one workbook change. The cache and displayed results remain available if a report cannot be rebuilt or expanded safely. You can also ask Excel to refresh a local PivotTable on open with `SetPivotTableRefreshOnOpen`. Use the five-argument `ExcelPivotDateGroup` constructor to set either calendar boundary. For example, grouping January 1 through December 31, 2025 by year displays dates outside that interval in separate groups. Every calendar group derived from the same source column must use the same boundaries.
+Refreshing a shared cache updates all of its reports in one workbook change. The cache and displayed results remain available if a report cannot be rebuilt or expanded safely. You can also ask Excel to refresh a local PivotTable on open with `SetPivotTableRefreshOnOpen`. Use `ExcelPivotDateGroup` to set either boundary. An omitted boundary uses the earliest or latest source timestamp. The five-argument constructor uses dates at midnight. Use the overload with `dayInterval` to preserve a time on either boundary. Every calendar group derived from the same source column must use the same boundaries. For example, define seven-day buckets from January 1 through January 31 as follows.
+
+```csharp
+layout.DateGroups = new[]
+{
+    new ExcelPivotDateGroup("Booked", "Week", ExcelPivotDatePeriod.Day,
+        new DateTime(2025, 1, 1), new DateTime(2025, 1, 31, 23, 59, 59), dayInterval: 7)
+};
+```
+
+Multi-day intervals must be the sole calendar grouping for the source column. A one-day group uses the calendar day and month, so use a separate year field to distinguish the same day in different years. Hours, minutes, and seconds group the corresponding part of each timestamp. [Excel grouping periods](https://learn.microsoft.com/en-us/office/vba/api/excel.range.group)
 
 A PivotTable with a source in another saved workbook can be refreshed when both workbooks are open and attached to the same `OpenXmlWorkbookSession`. The external source reference is retained when you save the refreshed workbook.
 
@@ -920,7 +930,7 @@ HTML and PDF apply the standard `PivotStyleLight16` using the workbook theme and
 
 Transfer the source sheet in the same operation to keep the report's data local. For a report backed by a named Excel table, the source table is copied with the sheet. The cache and supported structured references use its destination name. If the source stays in a saved workbook, the report retains a worksheet link and its stored values. Workbook links require Excel-compatible transfer. When a source sheet moves into a saved workbook and its report stays behind, the engine changes that report to refer to the new workbook.
 
-Open XML remaps custom PivotTable field number formats during transfer and retains custom value formats during refresh. Worksheets with connection-backed tables, custom table styles, or additional table relationships require Excel for transfer. Additional calendar intervals in existing Excel reports and data-model refresh still require Excel. [Working with PivotTables in the Open XML SDK](https://learn.microsoft.com/en-us/office/open-xml/spreadsheet/working-with-pivottables) · [Refreshing PivotTables in Excel](https://support.microsoft.com/en-us/excel/refresh-pivottable-data) · [Calculate values in a PivotTable](https://support.microsoft.com/en-us/office/calculate-values-in-a-pivottable-11f41417-da80-435c-a5c6-b0185e59da77)
+Open XML remaps custom PivotTable field number formats during transfer and retains custom value formats during refresh. Worksheets with connection-backed tables, custom table styles, or additional table relationships require Excel for transfer. Data-model refresh still requires Excel. [Working with PivotTables in the Open XML SDK](https://learn.microsoft.com/en-us/office/open-xml/spreadsheet/working-with-pivottables) · [Refreshing PivotTables in Excel](https://support.microsoft.com/en-us/excel/refresh-pivottable-data) · [Calculate values in a PivotTable](https://support.microsoft.com/en-us/office/calculate-values-in-a-pivottable-11f41417-da80-435c-a5c6-b0185e59da77)
 
 ## Workbook editing capability matrix
 

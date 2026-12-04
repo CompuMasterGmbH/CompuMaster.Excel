@@ -355,6 +355,40 @@ Namespace ExcelOpsTests.Engines
             End Try
         End Sub
 
+        <TestCaseSource(GetType(OpenXmlExcelOpsTest), NameOf(OpenXmlExcelOpsTest.PivotCalendarIntervalCases))>
+        Public Sub ExcelRefreshesOpenXmlExtendedCalendarIntervals(period As ExcelPivotDatePeriod, interval As Integer,
+                                                                 labels As String(), expected As Integer())
+            Dim output = Path.Combine(Path.GetTempPath(), "ExcelOps-calendar-interval-" & Guid.NewGuid().ToString("N") & ".xlsx")
+            Dim copied = Path.Combine(Path.GetTempPath(), "ExcelOps-calendar-interval-excel-" & Guid.NewGuid().ToString("N") & ".xlsx")
+            Dim options = OpenXmlExcelOpsTest.PivotIntervalOptions()
+            Const cached = FormulaCalculationMode.UseCachedValueOnly
+            Dim excel As MsExcelDataOperations = Nothing
+            Try
+                Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+                    OpenXmlExcelOpsTest.CreateExtendedCalendarPivot(workbook, period, interval)
+                    workbook.SaveCopyAs(output, SaveOptionsForDisabledCalculationEngines.NoReset)
+                End Using
+                excel = CreateInstance(output, OpenMode.OpenExistingFile, options)
+                Dim sheet = DirectCast(excel.Workbook.Worksheets.Item("Sheet1"), NativeExcel.Worksheet)
+                Dim pivot = DirectCast(sheet.PivotTables("SalesPivot"), NativeExcel.PivotTable)
+                Assert.That(pivot.RefreshTable(), [Is].True)
+                Assert.That(pivot.TableRange1.Rows.Count, [Is].EqualTo(expected.Length + 2))
+                For index = 0 To expected.Length - 1
+                    Dim row = index + 2
+                    Assert.That(CDbl(DirectCast(pivot.TableRange1.Cells(row, 2), NativeExcel.Range).Value2), [Is].EqualTo(expected(index)))
+                Next
+                excel.Workbook.SaveCopyAs(copied)
+                Using reopened As New OpenXmlExcelDataOperations(copied, OpenMode.OpenExistingFile, options)
+                    reopened.RefreshPivotTable("Sheet1", "SalesPivot", cached)
+                    OpenXmlExcelOpsTest.AssertExtendedCalendarPivot(reopened, labels, expected)
+                End Using
+            Finally
+                If excel IsNot Nothing AndAlso Not excel.IsClosed Then excel.Close()
+                File.Delete(output)
+                File.Delete(copied)
+            End Try
+        End Sub
+
         <Test>
         Public Sub ExcelRefreshesOpenXmlCalendarPivotTable()
             Dim output = Path.Combine(Path.GetTempPath(), "ExcelOps-calendar-pivot-" & Guid.NewGuid().ToString("N") & ".xlsx")

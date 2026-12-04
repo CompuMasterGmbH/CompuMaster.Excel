@@ -602,6 +602,10 @@ Namespace ExcelOps
                     Case "years" : period = ExcelPivotDatePeriod.Year
                     Case "quarters" : period = ExcelPivotDatePeriod.Quarter
                     Case "months" : period = ExcelPivotDatePeriod.Month
+                    Case "days" : period = ExcelPivotDatePeriod.Day
+                    Case "hours" : period = ExcelPivotDatePeriod.Hour
+                    Case "minutes" : period = ExcelPivotDatePeriod.Minute
+                    Case "seconds" : period = ExcelPivotDatePeriod.Second
                     Case Else : Throw UnsupportedOperation("Refreshing a PivotTable with this grouping interval")
                 End Select
                 Dim start As DateTime? = Nothing
@@ -610,7 +614,12 @@ Namespace ExcelOps
                     PivotAttributeValue(range, "startDate"), Xml.XmlDateTimeSerializationMode.Unspecified)
                 If {"0", "false"}.Contains(PivotAttributeValue(range, "autoEnd")) Then finish = Xml.XmlConvert.ToDateTime(
                     PivotAttributeValue(range, "endDate"), Xml.XmlDateTimeSerializationMode.Unspecified)
-                definitions.Add(New ExcelPivotDateGroup(fields(PivotStoredFieldIndex(fields, baseField)), fields(index), period, start, finish))
+                Dim interval = If(range.GroupInterval?.Value, 1.0)
+                If interval < 1 OrElse interval > Integer.MaxValue OrElse interval <> System.Math.Truncate(interval) OrElse
+                    (period <> ExcelPivotDatePeriod.Day AndAlso interval <> 1.0) Then
+                    Throw UnsupportedOperation("Refreshing a PivotTable with this calendar grouping interval")
+                End If
+                definitions.Add(New ExcelPivotDateGroup(fields(PivotStoredFieldIndex(fields, baseField)), fields(index), period, start, finish, CInt(interval)))
             Next
             Return definitions
         End Function

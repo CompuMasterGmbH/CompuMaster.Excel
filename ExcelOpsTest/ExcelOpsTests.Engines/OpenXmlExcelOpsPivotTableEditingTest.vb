@@ -697,6 +697,64 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
+    Friend Shared ReadOnly PivotCalendarIntervalCases As Object()() = {
+        New Object() {ExcelPivotDatePeriod.Day, 1, New String() {"02. Jan", "03. Jan", "07. Jan", "08. Jan", ">31.01.2025"}, New Integer() {1, 2, 3, 4, 5}},
+        New Object() {ExcelPivotDatePeriod.Day, 7, New String() {"01.01.2025 - 07.01.2025", "08.01.2025 - 14.01.2025", ">31.01.2025"}, New Integer() {6, 4, 5}},
+        New Object() {ExcelPivotDatePeriod.Hour, 1, New String() {"03", "04", ">31.01.2025"}, New Integer() {7, 3, 5}},
+        New Object() {ExcelPivotDatePeriod.Minute, 1, New String() {":12", ":14", ">31.01.2025"}, New Integer() {7, 3, 5}},
+        New Object() {ExcelPivotDatePeriod.Second, 1, New String() {":30", ":34", ":55", ">31.01.2025"}, New Integer() {3, 5, 2, 5}}
+    }
+
+    <TestCaseSource(GetType(OpenXmlExcelOpsTest), NameOf(PivotCalendarIntervalCases))>
+    Public Sub PivotExtendedCalendarIntervalsRoundTrip(period As ExcelPivotDatePeriod, interval As Integer,
+                                                       labels As String(), expected As Integer())
+        Dim options = PivotIntervalOptions()
+        Const cached = FormulaCalculationMode.UseCachedValueOnly
+        Using snapshot As New MemoryStream()
+            Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+                CreateExtendedCalendarPivot(workbook, period, interval)
+                AssertExtendedCalendarPivot(workbook, labels, expected)
+                workbook.SaveCopyTo(snapshot, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            End Using
+            AssertWorkbookSchema(snapshot)
+            snapshot.Position = 0
+            Using workbook As New OpenXmlExcelDataOperations(snapshot, options)
+                Dim group = workbook.GetPivotTableLayout("Sheet1", "SalesPivot").DateGroups.Single()
+                Assert.That(group.Period, [Is].EqualTo(period))
+                Assert.That(group.DayInterval, [Is].EqualTo(interval))
+                workbook.RefreshPivotTable("Sheet1", "SalesPivot", cached)
+                AssertExtendedCalendarPivot(workbook, labels, expected)
+            End Using
+        End Using
+    End Sub
+
+    Friend Shared Function PivotIntervalOptions() As ExcelDataOperationsOptions
+        Return New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {
+            .DisableInitialCalculation = True, .FormulaEvaluationCulture = Globalization.CultureInfo.GetCultureInfo("de-DE")
+        }
+    End Function
+
+    Friend Shared Sub CreateExtendedCalendarPivot(workbook As OpenXmlExcelDataOperations, period As ExcelPivotDatePeriod, interval As Integer)
+        workbook.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), New Object(,) {
+            {"Booked", "Sales"}, {New Date(2025, 1, 2, 3, 12, 34), 1}, {New Date(2025, 1, 3, 3, 12, 55), 2},
+            {New Date(2025, 1, 7, 4, 14, 30), 3}, {New Date(2025, 1, 8, 3, 12, 34), 4}, {New Date(2025, 1, 31, 23, 12, 34), 5}
+        })
+        Dim layout As New ExcelPivotTableLayout("Calendar", "Sales") With {
+            .DateGroups = {New ExcelPivotDateGroup("Booked", "Calendar", period, New Date(2025, 1, 1), New Date(2025, 1, 31), interval)}
+        }
+        workbook.AddPivotTable("SalesPivot", New ExcelRange("Sheet1", "A1:B6"), New ExcelCell("Sheet1", "D1", ExcelCell.ValueTypes.All),
+            layout, FormulaCalculationMode.UseCachedValueOnly)
+    End Sub
+
+    Friend Shared Sub AssertExtendedCalendarPivot(workbook As OpenXmlExcelDataOperations, labels As String(), expected As Integer())
+        Const cached = FormulaCalculationMode.UseCachedValueOnly
+        For index = 0 To labels.Length - 1
+            Assert.That(workbook.LookupCellValue(Of String)("Sheet1", index + 1, 3, cached), [Is].EqualTo(labels(index)))
+            Assert.That(workbook.LookupCellValue(Of Double)("Sheet1", index + 1, 4, cached), [Is].EqualTo(expected(index)))
+        Next
+        AssertPivotValueComparisonTotal(workbook, expected.Sum())
+    End Sub
+
     Friend Shared ReadOnly PivotDateRows As Object(,) = {
         {"Booked", "Revenue"}, {New DateTime(2025, 1, 15), 2},
         {New DateTime(2025, 5, 12), 3}, {New DateTime(2026, 4, 4), 4}
