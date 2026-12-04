@@ -389,8 +389,10 @@ Namespace ExcelOpsTests.Engines
             End Try
         End Sub
 
-        <Test, Apartment(Threading.ApartmentState.STA)>
-        Public Sub ExcelRefreshesOriginalConnectionAfterOpenXmlExternalPivotRefresh()
+        <TestCase(False)>
+        <TestCase(True)>
+        <Apartment(Threading.ApartmentState.STA)>
+        Public Sub ExcelPreservesOriginalConnectionAfterOpenXmlExternalPivotRefresh(useDataModel As Boolean)
             Dim root = Path.Combine(Path.GetTempPath(), "ExcelOps-external-pivot-" & Guid.NewGuid().ToString("N"))
             Directory.CreateDirectory(root)
             Dim source = Path.Combine(root, "Data.xlsx")
@@ -417,35 +419,58 @@ Namespace ExcelOpsTests.Engines
                     ";Extended Properties=""Excel 12.0 Xml;HDR=YES"";"
                 Dim link As NativeExcel.WorkbookConnection
                 Try
+                    If useDataModel Then nativeBook.Model.Initialize()
                     link = nativeBook.Connections.Add2("Source sales", "Synthetic workbook source", connection,
-                        "SELECT Region, Sales FROM [SourceData$]", CInt(NativeExcel.XlCmdType.xlCmdSql))
+                        "SELECT Region, Sales FROM [SourceData$]", CInt(NativeExcel.XlCmdType.xlCmdSql), useDataModel, False)
+                    If useDataModel Then
+                        nativeBook.Model.Refresh()
+                        link = nativeBook.Model.DataModelConnection
+                    End If
                 Catch ex As Runtime.InteropServices.COMException When ex.HResult = -2147221164
                     Assert.Ignore("The Excel test workstation needs the Microsoft ACE OLE DB provider.")
                     Return
                 End Try
-
-                Dim cache = nativeBook.PivotCaches().Create(NativeExcel.XlPivotTableSourceType.xlExternal, link,
+                Dim version = If(useDataModel, NativeExcel.XlPivotTableVersionList.xlPivotTableVersion15,
                     NativeExcel.XlPivotTableVersionList.xlPivotTableVersion12)
-
+                Dim cache = nativeBook.PivotCaches().Create(NativeExcel.XlPivotTableSourceType.xlExternal, link, version)
                 Dim report = cache.CreatePivotTable(sheet.Range("D1"), "SalesPivot")
-                DirectCast(report.PivotFields("Region"), NativeExcel.PivotField).Orientation = NativeExcel.XlPivotFieldOrientation.xlRowField
-                report.AddDataField(report.PivotFields("Sales"), "Total Sales", NativeExcel.XlConsolidationFunction.xlSum)
-                Assert.That(CDbl(sheet.Range("E4").Value2), [Is].EqualTo(11))
+                If useDataModel Then
+                    Assert.That(cache.OLAP, [Is].True)
+                Else
+                    DirectCast(report.PivotFields("Region"), NativeExcel.PivotField).Orientation = NativeExcel.XlPivotFieldOrientation.xlRowField
+                    report.AddDataField(report.PivotFields("Sales"), "Total Sales", NativeExcel.XlConsolidationFunction.xlSum)
+                    Assert.That(CDbl(sheet.Range("E4").Value2), [Is].EqualTo(11))
+                End If
                 nativeBook.SaveAs(native, NativeExcel.XlFileFormat.xlOpenXMLWorkbook)
                 nativeBook.Close(False)
                 nativeBook = Nothing
                 Using workbook As New OpenXmlExcelDataOperations(native, OpenMode.OpenExistingFile, options)
-                    Assert.That(workbook.GetPivotTables("Sheet1").Single().SourceConnectionName, [Is].EqualTo("Source sales"))
-                    workbook.RefreshExternalPivotTable("Sheet1", "SalesPivot", New Object(,) {{"Region", "Sales"}, {"East", 12}, {"West", 7}})
-                    OpenXmlExcelOpsTest.AssertPivotValueComparisonTotal(workbook, 19)
+                    Dim info = workbook.GetPivotTables("Sheet1").Single()
+                    Dim rows As Object(,) = {{"Region", "Sales"}, {"East", 12}, {"West", 7}}
+                    If useDataModel Then
+                        Dim external = workbook.GetWorkbookExternalData()
+                        Assert.That(external.HasDataModel, [Is].True)
+                        Assert.That(external.Connections.Single(Function(item) item.Id = info.SourceConnectionId.GetValueOrDefault()).IsOlap, [Is].True)
+                        Assert.Throws(Of NotSupportedException)(Sub() workbook.RefreshExternalPivotTable("Sheet1", "SalesPivot", rows))
+                    Else
+                        Assert.That(info.SourceConnectionName, [Is].EqualTo("Source sales"))
+                        workbook.RefreshExternalPivotTable("Sheet1", "SalesPivot", rows)
+                        OpenXmlExcelOpsTest.AssertPivotValueComparisonTotal(workbook, 19)
+                    End If
                     workbook.SaveCopyAs(refreshed, SaveOptionsForDisabledCalculationEngines.NoReset)
                 End Using
+                If useDataModel Then Assert.That(ReadPivotDataModel(refreshed), [Is].EqualTo(ReadPivotDataModel(native)))
                 nativeBook = nativeApp.Workbooks.Open(refreshed, UpdateLinks:=0, ReadOnly:=True)
                 sheet = DirectCast(nativeBook.Worksheets.Item("Sheet1"), NativeExcel.Worksheet)
                 report = DirectCast(sheet.PivotTables("SalesPivot"), NativeExcel.PivotTable)
-                Assert.That(CDbl(sheet.Range("E4").Value2), [Is].EqualTo(19))
-                Assert.That(report.RefreshTable(), [Is].True)
-                Assert.That(CDbl(sheet.Range("E4").Value2), [Is].EqualTo(11))
+                If useDataModel Then
+                    Assert.That(report.PivotCache().OLAP, [Is].True)
+                    Assert.That(nativeBook.Model.ModelTables.Count, [Is].EqualTo(1))
+                Else
+                    Assert.That(CDbl(sheet.Range("E4").Value2), [Is].EqualTo(19))
+                    Assert.That(report.RefreshTable(), [Is].True)
+                    Assert.That(CDbl(sheet.Range("E4").Value2), [Is].EqualTo(11))
+                End If
             Finally
                 If nativeBook IsNot Nothing Then nativeBook.Close(False)
                 If nativeApp IsNot Nothing Then nativeApp.Quit()
@@ -455,6 +480,17 @@ Namespace ExcelOpsTests.Engines
                 Directory.Delete(root)
             End Try
         End Sub
+
+        Private Shared Function ReadPivotDataModel(fileName As String) As Byte()
+            Using document = DocumentFormat.OpenXml.Packaging.SpreadsheetDocument.Open(fileName, False)
+                Dim part = document.WorkbookPart.Parts.Select(Function(item) item.OpenXmlPart).
+                    Single(Function(item) item.ContentType = "application/vnd.openxmlformats-officedocument.model+data")
+                Using contents = part.GetStream(FileMode.Open, FileAccess.Read), output As New MemoryStream()
+                    contents.CopyTo(output)
+                    Return output.ToArray()
+                End Using
+            End Using
+        End Function
 
         <Test>
         Public Sub ExcelRefreshesOpenXmlCalendarPivotTable()
