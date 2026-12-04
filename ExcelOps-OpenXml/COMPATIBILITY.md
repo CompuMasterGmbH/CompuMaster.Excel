@@ -858,7 +858,18 @@ reportWorkbook.RefreshPivotTable("Summary", "ControlPivot",
     FormulaCalculationMode.UseCachedValueOnly);
 ```
 
-Open XML uses the attached workbook's current data. Reports backed by a database, OLAP connection, or the embedded Excel data model can be inspected through `GetPivotTables`. Refresh those sources in Excel. When your application can retrieve tabular results itself, write those rows to a worksheet or Excel table and create a classic PivotTable over that range. External source compatibility is tracked in [#99](https://github.com/CompuMasterGmbH/CompuMaster.Excel/issues/99).
+Open XML uses the attached workbook's current data. For a classic report backed by a flat database or text connection, the application can retrieve the rows and call `RefreshExternalPivotTable`. The update rebuilds the cache and all reports that use it, keeping the Excel connection in the workbook. Use `GetPivotTables` to identify the connection by its stored ID and name.
+
+```csharp
+workbook.RefreshExternalPivotTable("Summary", "SalesPivot", new object[,]
+{
+    { "Region", "Sales" },
+    { "East", 12m },
+    { "West", 7m }
+});
+```
+
+Supply the connection's original headers in source order. The application executes its own data query and supplies at least one result row. The original workbook connection remains available for a later Excel refresh. OLAP and embedded Data Model reports can be inspected through `GetPivotTables`. Their refresh requires the model or cube runtime. [External data compatibility work](https://github.com/CompuMasterGmbH/CompuMaster.Excel/issues/99)
 
 Use `CopySheets` or `MoveSheets` with both the report sheet and its source worksheet when transferring a range-based report to another workbook. For example, transfer `Summary` and `Data` together if the report uses `Data!A1:F500`. Transferred reports retain their shared caches and use the destination names assigned to the source sheets. A source worksheet that is still needed by a report in the original workbook cannot be moved on its own.
 

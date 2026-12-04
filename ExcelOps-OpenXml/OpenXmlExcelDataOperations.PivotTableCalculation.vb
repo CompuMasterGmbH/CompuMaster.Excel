@@ -17,11 +17,7 @@ Namespace ExcelOps
             If first.RowIndex >= last.RowIndex Then Throw New ArgumentException("Expected headers and at least one source row.", NameOf(source))
             Dim dataRows = CLng(last.RowIndex - first.RowIndex)
             Dim fieldCount = last.ColumnIndex - first.ColumnIndex + 1
-            Dim minimumCacheLength = dataRows * (7L + 4L * fieldCount)
-            Dim partLimit = System.Math.Min(PackageLoadLimits.MaxXmlPartBytes, PackageLoadLimits.MaxXmlPartCharacters)
-            If minimumCacheLength > partLimit OrElse (dataRows + 1) * fieldCount > Integer.MaxValue Then
-                Throw New IO.InvalidDataException("The PivotTable source cannot fit within the Open XML cache part limits.")
-            End If
+            ValidatePivotSourceSize(dataRows, fieldCount)
             sourceOwner = If(sourceOwner, Me)
             Dim worksheet = sourceOwner.GetWorksheetPart(source.SheetName)
             Dim sharedStrings = sourceOwner.WorkbookPart.SharedStringTablePart?.SharedStringTable?.Elements(Of SharedStringItem)().ToArray()
@@ -67,6 +63,22 @@ Namespace ExcelOps
                 values(item.RowIndex - first.RowIndex, item.ColumnIndex - first.ColumnIndex) = value
             Next
 
+            Return BuildPivotReportFromValues(name, source, sourceName, target, layout, values, dateCounts, date1904)
+        End Function
+
+        Private Sub ValidatePivotSourceSize(dataRows As Long, fieldCount As Integer)
+            Dim minimumCacheLength = dataRows * (7L + 4L * fieldCount)
+            Dim partLimit = System.Math.Min(PackageLoadLimits.MaxXmlPartBytes, PackageLoadLimits.MaxXmlPartCharacters)
+            If minimumCacheLength > partLimit OrElse (dataRows + 1) * fieldCount > Integer.MaxValue Then
+                Throw New IO.InvalidDataException("The PivotTable source cannot fit within the Open XML cache part limits.")
+            End If
+        End Sub
+
+        Private Function BuildPivotReportFromValues(name As String, source As ExcelRange, sourceName As String, target As ExcelCell,
+                                                    layout As ExcelPivotTableLayout, values As Object(,), dateCounts As Integer(),
+                                                    date1904 As Boolean) As PivotReport
+            Dim dataRows = values.GetUpperBound(0)
+            Dim fieldCount = values.GetLength(1)
             Dim fields(values.GetUpperBound(1)) As String
             Dim headers As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
             For column = 0 To fields.Length - 1
@@ -483,6 +495,7 @@ Namespace ExcelOps
             Friend Source As ExcelRange
             Friend SourceName As String
             Friend SourceLink As Uri
+            Friend ExternalCache As PivotCacheDefinition
             Friend Target As ExcelCell
             Friend Bounds As ExcelRange
             Friend Fields As String()

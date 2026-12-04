@@ -238,7 +238,8 @@
     Public NotInheritable Class ExcelPivotTableInfo
 
         Friend Sub New(name As String, sheetName As String, address As String, sourceKind As String, sourceSheet As String,
-                       sourceAddress As String, sourceName As String, fields As String(), refreshOnOpen As Boolean)
+                       sourceAddress As String, sourceName As String, fields As String(), refreshOnOpen As Boolean,
+                       Optional sourceConnectionId As UInteger? = Nothing, Optional sourceConnectionName As String = Nothing)
             Me.Name = name
             Me.SheetName = sheetName
             Me.Address = address
@@ -246,6 +247,8 @@
             Me.SourceSheet = sourceSheet
             Me.SourceAddress = sourceAddress
             Me.SourceName = sourceName
+            Me.SourceConnectionId = sourceConnectionId
+            Me.SourceConnectionName = sourceConnectionName
             Me.Fields = Array.AsReadOnly(fields)
             Me.RefreshOnOpen = refreshOnOpen
         End Sub
@@ -264,6 +267,10 @@
         Public ReadOnly Property SourceAddress As String
         ''' <summary>Gets the stored table name or named range for a named source.</summary>
         Public ReadOnly Property SourceName As String
+        ''' <summary>Gets the workbook connection ID for an external cache, or null when no connection is stored.</summary>
+        Public ReadOnly Property SourceConnectionId As UInteger?
+        ''' <summary>Gets the display name of the workbook connection when available.</summary>
+        Public ReadOnly Property SourceConnectionName As String
         ''' <summary>Gets the cached field captions in source order.</summary>
         Public ReadOnly Property Fields As IReadOnlyList(Of String)
         ''' <summary>Gets whether Excel is asked to refresh the cache on open.</summary>

@@ -389,6 +389,73 @@ Namespace ExcelOpsTests.Engines
             End Try
         End Sub
 
+        <Test, Apartment(Threading.ApartmentState.STA)>
+        Public Sub ExcelRefreshesOriginalConnectionAfterOpenXmlExternalPivotRefresh()
+            Dim root = Path.Combine(Path.GetTempPath(), "ExcelOps-external-pivot-" & Guid.NewGuid().ToString("N"))
+            Directory.CreateDirectory(root)
+            Dim source = Path.Combine(root, "Data.xlsx")
+            Dim native = Path.Combine(root, "Native.xlsx")
+            Dim refreshed = Path.Combine(root, "Refreshed.xlsx")
+            Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {
+                .DisableInitialCalculation = True
+            }
+            Dim nativeApp As NativeExcel.Application = Nothing
+            Dim nativeBook As NativeExcel.Workbook = Nothing
+            Try
+                nativeApp = New NativeExcel.Application()
+                nativeApp.DisplayAlerts = False
+                nativeBook = nativeApp.Workbooks.Add()
+                Dim sourceSheet = DirectCast(nativeBook.Worksheets.Item(1), NativeExcel.Worksheet)
+                sourceSheet.Name = "SourceData"
+                sourceSheet.Range("A1:B3").Value2 = New Object(,) {{"Region", "Sales"}, {"East", 4.0}, {"West", 7.0}}
+                nativeBook.SaveAs(source, NativeExcel.XlFileFormat.xlOpenXMLWorkbook)
+                nativeBook.Close(False)
+                nativeBook = nativeApp.Workbooks.Add()
+                Dim sheet = DirectCast(nativeBook.Worksheets.Item(1), NativeExcel.Worksheet)
+                sheet.Name = "Sheet1"
+                Dim connection = "OLEDB;Provider=Microsoft.ACE.OLEDB.12.0;Data Source=" & source &
+                    ";Extended Properties=""Excel 12.0 Xml;HDR=YES"";"
+                Dim link As NativeExcel.WorkbookConnection
+                Try
+                    link = nativeBook.Connections.Add2("Source sales", "Synthetic workbook source", connection,
+                        "SELECT Region, Sales FROM [SourceData$]", CInt(NativeExcel.XlCmdType.xlCmdSql))
+                Catch ex As Runtime.InteropServices.COMException When ex.HResult = -2147221164
+                    Assert.Ignore("The Excel test workstation needs the Microsoft ACE OLE DB provider.")
+                    Return
+                End Try
+
+                Dim cache = nativeBook.PivotCaches().Create(NativeExcel.XlPivotTableSourceType.xlExternal, link,
+                    NativeExcel.XlPivotTableVersionList.xlPivotTableVersion12)
+
+                Dim report = cache.CreatePivotTable(sheet.Range("D1"), "SalesPivot")
+                DirectCast(report.PivotFields("Region"), NativeExcel.PivotField).Orientation = NativeExcel.XlPivotFieldOrientation.xlRowField
+                report.AddDataField(report.PivotFields("Sales"), "Total Sales", NativeExcel.XlConsolidationFunction.xlSum)
+                Assert.That(CDbl(sheet.Range("E4").Value2), [Is].EqualTo(11))
+                nativeBook.SaveAs(native, NativeExcel.XlFileFormat.xlOpenXMLWorkbook)
+                nativeBook.Close(False)
+                nativeBook = Nothing
+                Using workbook As New OpenXmlExcelDataOperations(native, OpenMode.OpenExistingFile, options)
+                    Assert.That(workbook.GetPivotTables("Sheet1").Single().SourceConnectionName, [Is].EqualTo("Source sales"))
+                    workbook.RefreshExternalPivotTable("Sheet1", "SalesPivot", New Object(,) {{"Region", "Sales"}, {"East", 12}, {"West", 7}})
+                    OpenXmlExcelOpsTest.AssertPivotValueComparisonTotal(workbook, 19)
+                    workbook.SaveCopyAs(refreshed, SaveOptionsForDisabledCalculationEngines.NoReset)
+                End Using
+                nativeBook = nativeApp.Workbooks.Open(refreshed, UpdateLinks:=0, ReadOnly:=True)
+                sheet = DirectCast(nativeBook.Worksheets.Item("Sheet1"), NativeExcel.Worksheet)
+                report = DirectCast(sheet.PivotTables("SalesPivot"), NativeExcel.PivotTable)
+                Assert.That(CDbl(sheet.Range("E4").Value2), [Is].EqualTo(19))
+                Assert.That(report.RefreshTable(), [Is].True)
+                Assert.That(CDbl(sheet.Range("E4").Value2), [Is].EqualTo(11))
+            Finally
+                If nativeBook IsNot Nothing Then nativeBook.Close(False)
+                If nativeApp IsNot Nothing Then nativeApp.Quit()
+                For Each fileName In {source, native, refreshed}
+                    File.Delete(fileName)
+                Next
+                Directory.Delete(root)
+            End Try
+        End Sub
+
         <Test>
         Public Sub ExcelRefreshesOpenXmlCalendarPivotTable()
             Dim output = Path.Combine(Path.GetTempPath(), "ExcelOps-calendar-pivot-" & Guid.NewGuid().ToString("N") & ".xlsx")

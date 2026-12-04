@@ -64,7 +64,7 @@ Namespace ExcelOps
                 Dim additional As New List(Of Object)
                 For Each field In chain
                     Dim groups = grouped(field - fields.Length)
-                    additional.AddRange(groups.SelectMany(Function(item) item.Members).Select(AddressOf NormalizePivotGroupMember).
+                    additional.AddRange(groups.SelectMany(Function(item) item.Members).Select(AddressOf NormalizePivotScalar).
                         Where(Function(value) Not TypeOf value Is String OrElse Not definedLabels.Contains(CStr(value))))
                     definedLabels.UnionWith(groups.Select(Function(item) item.Caption))
                 Next
@@ -103,7 +103,7 @@ Namespace ExcelOps
                 End If
                 For Each value In group.Members
                     Dim index As Integer
-                    If Not sourceItems.TryIndexOf(NormalizePivotGroupMember(value), index) Then
+                    If Not sourceItems.TryIndexOf(NormalizePivotScalar(value), index) Then
                         Throw New ArgumentException("A PivotTable group member must exist in the immediately lower field.")
                     End If
                     If Not assigned.Add(index) Then Throw New ArgumentException("A PivotTable item can belong to only one group in a field.")
@@ -119,12 +119,12 @@ Namespace ExcelOps
                 .Assignments = previous.Select(Function(value) assignments(sourceItems.IndexOf(value))).ToArray()}
         End Function
 
-        Private Shared Function NormalizePivotGroupMember(value As Object) As Object
+        Private Shared Function NormalizePivotScalar(value As Object) As Object
             Dim normalized = NormalizePivotFilterValue(value, False)
             If normalized Is Nothing OrElse TypeOf normalized Is String OrElse TypeOf normalized Is Boolean OrElse
                 TypeOf normalized Is FormulaError Then Return normalized
             If TypeOf normalized Is Double AndAlso Not Double.IsNaN(CDbl(normalized)) AndAlso Not Double.IsInfinity(CDbl(normalized)) Then Return normalized
-            Throw New ArgumentException("A PivotTable group member must be a supported scalar source value.")
+            Throw New ArgumentException("A PivotTable source value must be a supported scalar.")
         End Function
 
         Private Function ReadPivotItemGroups(cache As CacheField(), fields As String()) As IReadOnlyList(Of ExcelPivotItemGroup)

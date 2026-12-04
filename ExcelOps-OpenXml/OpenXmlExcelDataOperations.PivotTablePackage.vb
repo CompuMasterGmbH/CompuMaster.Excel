@@ -19,7 +19,7 @@ Namespace ExcelOps
             Dim ownAreas = If(oldBounds Is Nothing, Array.Empty(Of ExcelRange)(), PivotAreas(oldBounds,
                 If(replacing.PivotTableDefinition.Location.RowPageCount?.Value, 0UI),
                 If(replacing.PivotTableDefinition.Location.ColumnsPerPage?.Value, 1UI)))
-            If report.SourceLink Is Nothing AndAlso String.Equals(report.Source.SheetName, bounds.SheetName, StringComparison.OrdinalIgnoreCase) AndAlso
+            If report.Source IsNot Nothing AndAlso report.SourceLink Is Nothing AndAlso String.Equals(report.Source.SheetName, bounds.SheetName, StringComparison.OrdinalIgnoreCase) AndAlso
                 areas.Any(Function(area) IntersectsRange(report.Source, area)) Then
                 Throw New ArgumentException("The PivotTable would overlap its source range.")
             End If
@@ -179,6 +179,10 @@ Namespace ExcelOps
             Dim records = cache.AddNewPart(Of PivotTableCacheRecordsPart)()
             Dim root = PivotCacheXml(report, cache.GetIdOfPart(records), axes)
             cache.PivotCacheDefinition = New PivotCacheDefinition(root.ToString(SaveOptions.DisableFormatting))
+            If report.ExternalCache IsNot Nothing Then
+                cache.PivotCacheDefinition.EnableRefresh = DirectCast(report.ExternalCache.EnableRefresh?.Clone(), BooleanValue)
+                cache.PivotCacheDefinition.BackgroundQuery = DirectCast(report.ExternalCache.BackgroundQuery?.Clone(), BooleanValue)
+            End If
             If report.SourceLink IsNot Nothing Then
                 Dim source = cache.PivotCacheDefinition.CacheSource.GetFirstChild(Of WorksheetSource)()
                 source.Id = cache.AddExternalRelationship(PivotRelationshipNamespace.NamespaceName & "/externalLinkPath", report.SourceLink).Id
@@ -200,18 +204,21 @@ Namespace ExcelOps
 
         Private Shared Function PivotCacheXml(report As PivotReport, recordsId As String, axes As Dictionary(Of Integer, PivotAxis)) As XElement
             Dim source As XElement
-            If report.SourceName Is Nothing Then
-                source = PivotElement("worksheetSource", New XAttribute("sheet", report.Source.SheetName),
-                    New XAttribute("ref", WorksheetRuleAddress(report.Source)))
+            If report.ExternalCache IsNot Nothing Then
+                source = PivotElement("cacheSource", New XAttribute("type", "external"),
+                    New XAttribute("connectionId", report.ExternalCache.CacheSource.ConnectionId.Value))
             Else
-                source = PivotElement("worksheetSource", New XAttribute("name", report.SourceName))
+                Dim worksheet = If(report.SourceName Is Nothing,
+                    PivotElement("worksheetSource", New XAttribute("sheet", report.Source.SheetName), New XAttribute("ref", WorksheetRuleAddress(report.Source))),
+                    PivotElement("worksheetSource", New XAttribute("name", report.SourceName)))
+                source = PivotElement("cacheSource", New XAttribute("type", "worksheet"), worksheet)
             End If
             Dim cache As XElement = PivotElement("pivotCacheDefinition",
                 New XAttribute(XNamespace.Xmlns + "r", PivotRelationshipNamespace.NamespaceName),
                 New XAttribute(PivotRelationshipNamespace + "id", recordsId),
                 New XAttribute("recordCount", report.Values.GetUpperBound(0)),
                 New XAttribute("createdVersion", 5), New XAttribute("refreshedVersion", 5), New XAttribute("minRefreshableVersion", 3),
-                PivotElement("cacheSource", New XAttribute("type", "worksheet"), source))
+                source)
             If report.RefreshOnOpen Then cache.Add(New XAttribute("refreshOnLoad", 1))
             Dim fields = PivotElement("cacheFields", New XAttribute("count", report.Fields.Length))
             For index = 0 To report.Fields.Length - 1

@@ -352,6 +352,60 @@ Partial Public Class OpenXmlExcelOpsTest
     End Sub
 
     <Test>
+    Public Sub RefreshExternalPivotTableKeepsWorkbookConnectionAndRejectsChangedHeaders()
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
+        Const cached = FormulaCalculationMode.UseCachedValueOnly
+        Using original As New MemoryStream(), output As New MemoryStream()
+            Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+                workbook.WriteRangeValues(New ExcelCell("Sheet1", "A1", ExcelCell.ValueTypes.All), New Object(,) {
+                    {"Region", "Sales"}, {"East", 4}, {"West", 7}
+                })
+                workbook.AddPivotTable("SalesPivot", New ExcelRange("Sheet1", "A1:B3"), New ExcelCell("Sheet1", "D1", ExcelCell.ValueTypes.All),
+                    New ExcelPivotTableLayout("Region", "Sales"), cached)
+                workbook.SaveCopyTo(original, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            End Using
+            original.Position = 0
+            Dim stored As String
+            Using document = SpreadsheetDocument.Open(original, True)
+                Dim book = document.WorkbookPart
+                Dim connections = book.AddNewPart(Of ConnectionsPart)()
+                stored = "<connections xmlns=""http://schemas.openxmlformats.org/spreadsheetml/2006/main""><connection id=""1"" name=""Sales source"" type=""1"" refreshedVersion=""3""><dbPr connection=""Provider=Fixture"" command=""ReportData"" commandType=""2"" /></connection></connections>"
+                connections.Connections = New DocumentFormat.OpenXml.Spreadsheet.Connections(stored)
+                connections.Connections.Save()
+                Dim cache = book.PivotTableCacheDefinitionParts.Single().PivotCacheDefinition
+                cache.CacheSource = New DocumentFormat.OpenXml.Spreadsheet.CacheSource With {
+                    .Type = DocumentFormat.OpenXml.Spreadsheet.SourceValues.External, .ConnectionId = 1UI
+                }
+                cache.Save()
+            End Using
+            original.Position = 0
+            Using workbook As New OpenXmlExcelDataOperations(original, options)
+                Assert.That(workbook.GetPivotTables("Sheet1").Single().SourceConnectionName, [Is].EqualTo("Sales source"))
+                Assert.Throws(Of NotSupportedException)(Sub() workbook.RefreshPivotTable("Sheet1", "SalesPivot", cached))
+                Assert.Throws(Of ArgumentException)(Sub() workbook.RefreshExternalPivotTable("Sheet1", "SalesPivot", New Object(,) {
+                    {"Sales", "Region"}, {7, "East"}
+                }))
+                AssertPivotValueComparisonTotal(workbook, 11)
+                workbook.RefreshExternalPivotTable("Sheet1", "SalesPivot", New Object(,) {
+                    {"Region", "Sales"}, {"East", 12D}, {"West", 7}, {"North", DBNull.Value}
+                })
+                AssertPivotValueComparisonTotal(workbook, 19)
+                workbook.SaveCopyTo(output, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
+            End Using
+            AssertWorkbookSchema(output)
+            output.Position = 0
+            Using document = SpreadsheetDocument.Open(output, False)
+                Dim cache = document.WorkbookPart.PivotTableCacheDefinitionParts.Single().PivotCacheDefinition
+                Assert.That(cache.CacheSource.ConnectionId.Value, [Is].EqualTo(1UI))
+                Assert.That(cache.CacheSource.Type.InnerText, [Is].EqualTo("external"))
+                Dim connection = document.WorkbookPart.ConnectionsPart.Connections.Elements(Of DocumentFormat.OpenXml.Spreadsheet.Connection)().Single()
+                Assert.That(connection.DatabaseProperties.Connection.Value, [Is].EqualTo("Provider=Fixture"))
+                Assert.That(connection.DatabaseProperties.Command.Value, [Is].EqualTo("ReportData"))
+            End Using
+        End Using
+    End Sub
+
+    <Test>
     Public Sub OversizePivotRangeIsRejectedBeforeGeneratingItsRecordCache()
         Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite) With {
             .OpenXmlPackageLoadLimits = New OpenXmlPackageLoadLimits(maxXmlPartBytes:=32768)
