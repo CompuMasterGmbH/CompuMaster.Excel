@@ -49,6 +49,16 @@ Namespace ExcelOps
             End Using
         End Sub
 
+        ''' <summary>Clears the date selection of a local worksheet PivotTable timeline.</summary>
+        ''' <param name="name">Name returned by <see cref="GetPivotControls"/>.</param>
+        ''' <param name="calculationMode">Specifies how missing source formula values are handled.</param>
+        Public Sub ClearPivotTimelineSelection(name As String, calculationMode As FormulaCalculationMode)
+            Using LockWorkbookOperation()
+                Dim control = RequirePivotControl(name, timeline:=True)
+                RefreshSharedWorksheetPivot(FindPivotControlTarget(control), calculationMode, control)
+            End Using
+        End Sub
+
         Private Function ReadPivotControls() As PivotControl()
             Dim result As New List(Of PivotControl)
             For Each relation In WorkbookPart.Parts
@@ -65,7 +75,7 @@ Namespace ExcelOps
                     Select(Function(item) (Sheet:=CType(item.Attribute("tabId"), UInteger?), Name:=CStr(item.Attribute("name")))).
                     Where(Function(target) target.Sheet.HasValue AndAlso Not String.IsNullOrEmpty(target.Name)).ToArray()
                 Dim name = CStr(root.Attribute("name"))
-                If targets.Length = 0 OrElse String.IsNullOrEmpty(name) Then Continue For
+                If String.IsNullOrEmpty(name) Then Continue For
                 result.Add(New PivotControl With {.Name = name, .SourceField = CStr(root.Attribute("sourceName")), .IsTimeline = timeline,
                     .Relationship = relation.RelationshipId, .CacheId = CStr(data?.Attribute("pivotCacheId")), .Root = root, .Data = data, .Targets = targets})
             Next
@@ -83,6 +93,7 @@ Namespace ExcelOps
         End Function
 
         Private Function FindPivotControlTarget(control As PivotControl) As PivotTablePart
+            If control.Targets.Length = 0 Then Throw UnsupportedOperation("Changing a PivotTable control without an attached report")
             Dim reference = control.Targets(0)
             Dim sheet = WorkbookSheets().SingleOrDefault(Function(item) item.SheetId.Value = reference.Sheet.Value)
             If sheet Is Nothing Then Throw New IO.InvalidDataException("A PivotTable control refers to a missing worksheet.")
@@ -101,14 +112,16 @@ Namespace ExcelOps
         Private Function LinkedPivotControls(cache As PivotTableCacheDefinitionPart) As PivotControl()
             Dim id = PivotCompatibilityCacheId(cache?.PivotCacheDefinition)
             If id Is Nothing Then Return Array.Empty(Of PivotControl)()
-            Return ReadPivotControls().Where(Function(control) String.Equals(control.CacheId, id, StringComparison.Ordinal)).ToArray()
+            Return ReadPivotControls().Where(Function(control) control.Targets.Length > 0 AndAlso
+                String.Equals(control.CacheId, id, StringComparison.Ordinal)).ToArray()
         End Function
 
         Private Sub ApplyPivotControlSelection(layout As ExcelPivotTableLayout, control As PivotControl, selection As Object(),
                                                dateSelection As ExcelPivotDateFilter)
             If control.IsTimeline Then
-                layout.DateFilters = layout.DateFilters.Where(Function(filter) Not String.Equals(filter.Field,
-                    control.SourceField, StringComparison.OrdinalIgnoreCase)).Append(dateSelection).ToArray()
+                Dim remaining = layout.DateFilters.Where(Function(filter) Not String.Equals(filter.Field,
+                    control.SourceField, StringComparison.OrdinalIgnoreCase))
+                layout.DateFilters = If(dateSelection Is Nothing, remaining, remaining.Append(dateSelection)).ToArray()
             Else
                 Dim filter As New ExcelPivotReportFilter(control.SourceField, selection)
                 Dim onAxis = layout.RowFields.Concat(layout.ColumnFields).Contains(control.SourceField, StringComparer.OrdinalIgnoreCase)
@@ -138,22 +151,29 @@ Namespace ExcelOps
                 If control.IsTimeline Then
                     Dim selection = report.Layout.DateFilters.FirstOrDefault(Function(filter) String.Equals(filter.Field, control.SourceField,
                         StringComparison.OrdinalIgnoreCase))
-                    Dim bounds As (First As DateTime, Last As DateTime)
-                    If timelineDates.TryGetValue(control.SourceField, bounds) Then
-                        Dim dateRange = control.Data.Element(PivotTimelineNamespace + "bounds")
-                        If dateRange Is Nothing Then Throw New IO.InvalidDataException("A PivotTable timeline cache lacks its date bounds.")
-                        dateRange.SetAttributeValue("startDate", FormatPivotTimelineDate(bounds.First.Date))
-                        dateRange.SetAttributeValue("endDate", FormatPivotTimelineDate(TimelineEndDate(bounds.Last)))
+                    Dim node = control.Data.Element(PivotTimelineNamespace + "selection")
+                    node?.Remove()
+                    control.Data.SetAttributeValue("filterType", If(selection Is Nothing, "unknown", "dateBetween"))
+                    control.Root.Element(PivotTimelineNamespace + "timelinePivotFilter")?.Remove()
+                    control.Data.SetAttributeValue("singleRangeFilterState", Nothing)
+                    If selection IsNot Nothing Then control.Data.AddFirst(TimelineRange("selection", selection.StartDate, selection.EndDate))
+                    Dim groupedDates As PivotDateSource = Nothing
+                    Dim dateAxis As PivotAxis = Nothing
+                    Dim bounds As (Start As DateTime, Finish As DateTime)? = Nothing
+                    If report.DateGroups.Sources.TryGetValue(field, groupedDates) Then
+                        bounds = PivotTimelineBounds(groupedDates.Minimum, groupedDates.Maximum)
+                    ElseIf report.NativeDateFields.TryGetValue(field, dateAxis) Then
+                        Dim serials = dateAxis.Items.OfType(Of Double)().ToArray()
+                        bounds = PivotTimelineBounds(PivotDateFromSerial(serials.Min(), report.Date1904), PivotDateFromSerial(serials.Max(), report.Date1904))
                     End If
-                    If selection IsNot Nothing Then
-                        Dim node = control.Data.Element(PivotTimelineNamespace + "selection")
-                        If node Is Nothing Then
-                            node = New XElement(PivotTimelineNamespace + "selection")
-                            control.Data.AddFirst(node)
-                        End If
-                        control.Data.SetAttributeValue("filterType", "dateBetween")
-                        node.SetAttributeValue("startDate", PivotValueText(selection.StartDate))
-                        node.SetAttributeValue("endDate", PivotValueText(selection.EndDate))
+                    Dim cachedBounds As (First As DateTime, Last As DateTime)
+                    If Not bounds.HasValue AndAlso timelineDates.TryGetValue(control.SourceField, cachedBounds) Then
+                        bounds = PivotTimelineBounds(cachedBounds.First, cachedBounds.Last)
+                    End If
+                    If bounds.HasValue Then
+                        Dim range = control.Data.Element(PivotTimelineNamespace + "bounds")
+                        If range Is Nothing Then Throw New IO.InvalidDataException("A PivotTable timeline cache lacks its date bounds.")
+                        range.ReplaceWith(TimelineRange("bounds", bounds.Value.Start, bounds.Value.Finish))
                     End If
                 Else
                     Dim filter = report.Filters.Concat(report.VisibleItems.Values).FirstOrDefault(Function(item) item.Field = field)

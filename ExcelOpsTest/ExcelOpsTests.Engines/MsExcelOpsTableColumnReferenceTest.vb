@@ -144,22 +144,13 @@ Namespace ExcelOpsTests.Engines
                 workbook.Close()
 
                 Using editor As New OpenXmlExcelDataOperations(input, ExcelDataOperationsBase.OpenMode.OpenExistingFile, options)
-                    If operation = "DeleteFilterWithFormula" Then
-                        Assert.That(ReadTableColumnState(nativeOutput).HiddenRows, [Is].EqualTo({4UI}))
-                        Assert.Throws(Of NotSupportedException)(Sub() edit(editor))
-                    Else
-                        edit(editor)
-                    End If
+                    edit(editor)
                     editor.SaveCopyAs(openXmlOutput, ExcelDataOperationsBase.SaveOptionsForDisabledCalculationEngines.NoReset)
                 End Using
-                If operation = "DeleteFilterWithFormula" Then
-                    Assert.That(File.ReadAllBytes(openXmlOutput), [Is].EqualTo(File.ReadAllBytes(input)))
-                    Return
-                End If
                 Dim expected = ReadTableColumnState(nativeOutput)
                 Dim actual = ReadTableColumnState(openXmlOutput)
                 Select Case operation
-                    Case "DeleteOneOfTwoFilters"
+                    Case "DeleteOneOfTwoFilters", "DeleteFilterWithFormula"
                         Assert.That(expected.HiddenRows, [Is].EqualTo({4UI}))
                     Case "DeleteFilterKeepAnd"
                         Assert.That(expected.HiddenRows, [Is].EqualTo({4UI, 5UI}))
@@ -173,6 +164,13 @@ Namespace ExcelOpsTests.Engines
                 Assert.That(actual.HiddenRows, [Is].EqualTo(expected.HiddenRows))
                 Assert.That(actual.Formula, [Is].EqualTo(expected.Formula))
                 Assert.That(actual.Layout, [Is].EqualTo(expected.Layout))
+                If operation = "DeleteFilterWithFormula" Then
+                    Using document = SpreadsheetDocument.Open(openXmlOutput, False)
+                        Dim data = StructuralReferenceCoverage.WorksheetFor(document.WorkbookPart, "Data")
+                        Dim cell = data.Worksheet.Descendants(Of Cell)().Single(Function(item) item.CellReference.Value = "C4")
+                        Assert.That(cell.CellFormula.Text, [Is].EqualTo("2+3"))
+                    End Using
+                End If
                 workbook = Me.CreateInstance(openXmlOutput, ExcelDataOperationsBase.OpenMode.OpenExistingFile, options)
                 Dim reopened = DirectCast(workbook.Workbook.Worksheets.Item("Data"), NativeExcel.Worksheet).ListObjects.Item(1)
                 Assert.That(reopened.ShowHeaders, [Is].EqualTo(Not headerless))

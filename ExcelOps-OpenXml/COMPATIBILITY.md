@@ -890,9 +890,66 @@ workbook.AddPivotTable("ControlPivot", new ExcelRange("Data", "A1:F500"),
     report, layout, FormulaCalculationMode.UseCachedValueOnly);
 ```
 
-Classic reports support nested row and column fields, value columns, compact, outline or tabular rows, optional subtotals and grand totals, report and axis item selections, descending label order, and top or bottom group-count filters. Date grouping supports calendar years, quarters and months with automatic source bounds. Values can show a percentage of the grand, row or column total, or a running total or previous-item difference along a single-field base axis.
+Classic reports support nested row and column fields, value columns, compact, outline or tabular rows, optional subtotals and grand totals, report and axis item selections, descending label order, and value filters on aggregated groups. Filter by top or bottom group count, cumulative percentage or sum, by numeric comparison, or by an inclusive interval and its complement. Date grouping supports years, quarters, months, days, hours, minutes, and seconds. Multi-day intervals, such as seven-day buckets, are anchored at the starting date. Values can show a percentage of the grand, row or column total, or a running total or previous-item difference along a single-field base axis.
 
-Refreshing a local shared cache updates all of its reports in one workbook change. If a report cannot be rebuilt or expanded safely, the cache and displayed results remain unchanged. You can also ask Excel to refresh on open with `SetPivotTableRefreshOnOpen`.
+To display only companies whose total actuals are from 100 through 1,000, set `layout.ValueFilters` to `new[] { new ExcelPivotValueFilter("Company", "Total Actual", ExcelRuleOperator.Between, 100, 1000) }` before you create or update the report. The comparison uses the total for each company after item selections are applied. On a nested row or column field, Open XML applies the filter within each parent group. Use `ExcelRuleOperator.NotBetween` to keep companies with totals below 100 or above 1,000.
+
+To rank companies until their values reach 60 percent of the total, use `new ExcelPivotValueFilter("Company", "Total Actual", ExcelPivotRanking.Percent, 60)`. Use `ExcelPivotRanking.Sum` for a fixed cumulative target, or set `takeLowest: true` to start at the lowest value. For example, with group totals of 4, 7, 12 and 20, the top 50 percent keeps 20 and 12 because 20 alone is below half of 43. If a percent or sum limit cuts through equal values, Open XML uses the source order to choose among the tied groups. Excel may display a different member of the tie.
+
+Use `ItemGroups` to group specific source values in a named field. This layout combines East and North as Coastal. It displays the original regions under each territory and leaves other regions as individual items.
+
+```csharp
+var layout = new ExcelPivotTableLayout(
+    new[] { "Territory", "Region" },
+    new[] { new ExcelPivotValueField("Sales") })
+{
+    ItemGroups = new[]
+    {
+        new ExcelPivotItemGroup("Region", "Territory", "Coastal", new object[] { "East", "North" })
+    }
+};
+```
+
+You can define more than one group within a derived field with disjoint member lists. To add a level above Territory, put Market before Territory on the report axis and add `new ExcelPivotItemGroup("Territory", "Market", "Domestic", new object[] { "Coastal", "South" })` to `ItemGroups`. The higher level refers to the labels in the field immediately below it. Each field can have one parent. Use `DateGroups` for calendar groups on another field. The cache keeps the named group membership when a member temporarily disappears from the source.
+
+To group a numeric source field in place, use `layout.NumberGroups = new[] { new ExcelPivotNumberGroup("Amount", 5, 0, 20) }`. Use the source field itself on a report axis. The first interval covers values from 0 up to 5, and the last covers values from 15 through 20. The report shows values outside the fixed boundaries in separate groups. Omit either boundary to have the engine derive it from the source values. Fractional intervals use decimal separators from the formula evaluation culture.
+
+Refreshing a shared cache updates all of its reports in one workbook change. The cache and displayed results remain available if a report cannot be rebuilt or expanded safely. You can also ask Excel to refresh a local PivotTable on open with `SetPivotTableRefreshOnOpen`. Use `ExcelPivotDateGroup` to set either boundary. An omitted boundary uses the earliest or latest source timestamp. The five-argument constructor uses dates at midnight. Use the overload with `dayInterval` to preserve a time on either boundary. Every calendar group derived from the same source column must use the same boundaries. For example, define seven-day buckets from January 1 through January 31 as follows.
+
+```csharp
+layout.DateGroups = new[]
+{
+    new ExcelPivotDateGroup("Booked", "Week", ExcelPivotDatePeriod.Day,
+        new DateTime(2025, 1, 1), new DateTime(2025, 1, 31, 23, 59, 59), dayInterval: 7)
+};
+```
+
+Multi-day intervals must be the sole calendar grouping for the source column. A one-day group uses the calendar day and month, so use a separate year field to distinguish the same day in different years. Hours, minutes, and seconds group the corresponding part of each timestamp. [Excel grouping periods](https://learn.microsoft.com/en-us/office/vba/api/excel.range.group)
+
+A PivotTable with a source in another saved workbook can be refreshed when both workbooks are open and attached to the same `OpenXmlWorkbookSession`. The external source reference is retained when you save the refreshed workbook.
+
+```csharp
+using var session = new OpenXmlWorkbookSession();
+session.Attach(sourceWorkbook);
+session.Attach(reportWorkbook);
+reportWorkbook.RefreshPivotTable("Summary", "ControlPivot",
+    FormulaCalculationMode.UseCachedValueOnly);
+```
+
+Open XML uses the attached workbook's current data. For a classic report backed by a flat database or text connection, the application can retrieve the rows and call `RefreshExternalPivotTable`. The update rebuilds the cache and all reports that use it, keeping the Excel connection in the workbook. Use `GetPivotTables` to identify the connection by its stored ID and name. The ID matches the connection returned by `GetWorkbookExternalData`.
+
+```csharp
+workbook.RefreshExternalPivotTable("Summary", "SalesPivot", new object[,]
+{
+    { "Region", "Sales" },
+    { "East", 12m },
+    { "West", 7m }
+});
+```
+
+Supply the connection's original headers in source order. The application executes its own data query and supplies at least one result row. The original workbook connection remains available for a later Excel refresh.
+
+See [OLAP and embedded Data Model limits](#olap-and-embedded-data-model-limits) for model-backed reports.
 
 Use `CopySheets` or `MoveSheets` with both the report sheet and its source worksheet when transferring a range-based report to another workbook. For example, transfer `Summary` and `Data` together if the report uses `Data!A1:F500`. Transferred reports retain their shared caches and use the destination names assigned to the source sheets. A source worksheet that is still needed by a report in the original workbook cannot be moved on its own.
 
@@ -925,20 +982,29 @@ var layout = new ExcelPivotTableLayout("Company", "Sales")
 };
 ```
 
-Calculated items support arithmetic on stored text items and earlier calculated items in one field. That field may be on an inner or outer level of either axis. The engine includes empty source combinations when evaluating the calculated item and sums its leaf results into the displayed subtotals and totals. Normal Sum values are required. Manual item selections on the calculated field, calendar grouping, calculated-field combinations, ranking filters and refresh through a cache shared by multiple reports require Excel.
+Calculated items support arithmetic on stored text items and earlier calculated items in one field. That field may be on an inner or outer level of either axis. The engine includes empty source combinations when evaluating the calculated item and sums its leaf results into the displayed subtotals and totals. Normal Sum values are required. Calculated fields and calculated items can share a report. A calculated item changes the source aggregates before the calculated field evaluates them. For example, with `=Company[West]-Company[East]` as an item and `=Sales^2` as a field, Excel squares the adjusted sum for the item and for each total. Reports can share a cache with calculated items when they use the calculated item's source field on an axis. Manual item selections on that field, calendar grouping and ranking filters combined with calculated items require Excel.
 
-Use `AddPivotSlicer` to place a slicer for an existing ungrouped row, column or report-filter field. The slicer can be on a dashboard worksheet and starts with the report's current item selection. Use `GetPivotControls()` to list slicer and timeline cache names. Changing a selection updates the connected local reports and their cache together. [Microsoft slicer view specification](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/69c0e0f9-d014-4bd5-9f2d-2f554c715083)
+Use `AddPivotSlicer` for an existing ungrouped row, column or report-filter field. Use `AddPivotTimeline` for a date column stored as dates in the PivotTable cache. A calendar group's base date field qualifies, as does a date-only source column that sits outside the report axes and value fields. A new control can be placed on a dashboard and starts with the report's current filter. `GetPivotControls()` lists control cache names and their connected reports. [Microsoft slicer view specification](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/69c0e0f9-d014-4bd5-9f2d-2f554c715083) · [Microsoft timeline state specification](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/aa9bf132-1afa-4ce9-b3d2-e6dc00e48fde)
 
 ```csharp
 workbook.AddPivotSlicer("Summary", "ControlPivot", "Company",
     new ExcelRange("Dashboard", "B2:E14"), "Slicer_Company", caption: "Company");
 workbook.SetPivotSlicerSelection("Slicer_Company", new object[] { "East", "West" },
     FormulaCalculationMode.UseCachedValueOnly);
+workbook.AddPivotTimeline("Summary", "ControlPivot", "Booked",
+    new ExcelRange("Dashboard", "G2:M10"), "Timeline_Booked");
 workbook.SetPivotTimelineSelection("Timeline_Booked", new DateTime(2026, 1, 1),
     new DateTime(2026, 3, 31), FormulaCalculationMode.UseCachedValueOnly);
+workbook.ClearPivotTimelineSelection("Timeline_Booked", FormulaCalculationMode.UseCachedValueOnly);
 ```
 
-Pass an empty selection to clear a slicer filter. New slicers use the workbook's default style. Use Excel for custom slicer appearances, creating timelines, or managing a slicer on the same field as a calculated item. Changing the layout or source of a bound report, removing it, or transferring it to another workbook requires Excel.
+Pass an empty selection to clear a slicer filter. Changing a filter updates the connected local reports and their cache together. Excel is required for custom control appearances, for a slicer on a field with a calculated item, or for changing the layout or source of a bound report or removing the report.
+
+An Excel-compatible copy includes the connections between the transferred control views and the transferred reports. You can copy a report by itself, or copy a dashboard without any report and retain its standalone control and source cache. Moving a report by itself detaches it from the controls on the original dashboard. If the report and its data source both move while its views stay behind, use a saved destination so the original dashboard can retain a link to the moved source. Moving the dashboard by itself leaves its reports in the original workbook. If a control name is already in use at the destination, the engine adds a numeric suffix to the copied cache or view name.
+
+```csharp
+source.MoveSheets(new[] { "Data", "Summary", "Dashboard" }, destination);
+```
 
 Use `AddPivotChart` to create a chart linked to a local classic report. The chart can be placed on a different worksheet from the PivotTable. Open XML creates and refreshes classic column, bar, line, area, pie and doughnut PivotCharts. Pie and doughnut charts use the first visible series. Refreshing a report updates the chart data for the usual SVG, HTML and PDF exports.
 
@@ -947,15 +1013,25 @@ workbook.AddPivotChart("Summary", "ControlPivot", new ExcelRange("Dashboard", "B
     "Actual and Plan", ExcelPivotChartType.Column, FormulaCalculationMode.UseCachedValueOnly);
 ```
 
-Include the worksheet with the PivotChart, the report worksheet and the range source worksheet in the same Excel-compatible copy or move. Open XML rewrites the linked report name and chart ranges when the destination assigns new names. This operation rejects partial transfers and reports bound to slicers or timelines.
+To keep a PivotChart connected in the destination, include its sheet and PivotTable report in the same Excel-compatible copy or move. Include the source worksheet to keep the data local. Open XML rewrites report names and chart ranges when the destination assigns new names.
 
-`AddPivotTimeline` creates a native timeline on an ungrouped date field on a classic worksheet PivotTable axis. The first view shows months. `SetPivotTimelineSelection` updates the local report and saved control selection. Numeric source cells need Excel date formatting. Use Excel for timelines on grouped fields, transferring slicers and timelines across workbooks, and changing their connections. Classic bar, column and area PivotCharts support stacked and 100% stacked layouts. [Excel timeline state](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/5ffb2144-d867-4acf-ac8e-142cebc4d238)
+If you copy the PivotTable alone, its original chart remains linked to the original report. If you move the report alone, the chart left behind becomes an ordinary chart with its cached data. A chart copied or moved on its own likewise becomes an ordinary chart in the destination. This conversion uses the cached chart series. As in Excel, a detached chart combines nested category labels into a single label such as `East A`. For charts with missing caches, transfer the chart with its report. Include all related slicer and timeline views in the same operation.
 
-Calculated fields and calculated items can be authored for their supported layouts. A report that combines them needs Excel to evaluate the combined rules. The same applies to Data Model and OLAP reports, whose provider and data model are separate from a worksheet-backed classic cache.
+`AddPivotTimeline` creates a native timeline using a date field or the original date field of a calendar group. The first view shows months. `SetPivotTimelineSelection` updates the report and saved control selection. Imported numeric source cells need Excel date formatting. Classic bar, column and area PivotCharts support stacked and 100% stacked layouts. [Excel timeline state](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/5ffb2144-d867-4acf-ac8e-142cebc4d238)
+
+Classic PivotTables can combine calculated fields and calculated items in supported layouts. For the scope of model calculations, see [OLAP and embedded Data Model limits](#olap-and-embedded-data-model-limits).
 
 HTML and PDF apply the standard `PivotStyleLight16` using the workbook theme and apply custom differential styles for common PivotTable roles. Additional built-in PivotTable style presets and interactive field buttons in the exported document require Excel.
 
-This path supports value fields on the column axis, automatic calendar grouping, and built-in field number formats during transfer. Fixed grouping bounds, arbitrary group members, additional value-filter types, external and data-model refresh, and named Excel table sources in a cross-workbook transfer remain Excel operations. [Working with PivotTables in the Open XML SDK](https://learn.microsoft.com/en-us/office/open-xml/spreadsheet/working-with-pivottables) · [Refreshing PivotTables in Excel](https://support.microsoft.com/en-us/excel/refresh-pivottable-data) · [Calculate values in a PivotTable](https://support.microsoft.com/en-us/office/calculate-values-in-a-pivottable-11f41417-da80-435c-a5c6-b0185e59da77)
+Transfer the source sheet in the same operation to keep the report's data local. For a report backed by a named Excel table, the source table is copied with the sheet. The cache and supported structured references use its destination name. If the source stays in a saved workbook, the report retains a worksheet link and its stored values. Workbook links require Excel-compatible transfer. When a source sheet moves into a saved workbook and its report stays behind, the engine changes that report to refer to the new workbook.
+
+Open XML remaps custom PivotTable field number formats during transfer and retains custom value formats during refresh. Worksheets with connection-backed tables, custom table styles, or additional table relationships require Excel for transfer. [Working with PivotTables in the Open XML SDK](https://learn.microsoft.com/en-us/office/open-xml/spreadsheet/working-with-pivottables) · [Refreshing PivotTables in Excel](https://support.microsoft.com/en-us/excel/refresh-pivottable-data) · [Calculate values in a PivotTable](https://support.microsoft.com/en-us/office/calculate-values-in-a-pivottable-11f41417-da80-435c-a5c6-b0185e59da77)
+
+## OLAP and embedded Data Model limits
+
+Refreshing OLAP PivotTables and recalculating embedded Excel Data Models are outside the scope of the Open XML engine. This includes evaluating cube measures, applying model relationships, and recalculating DAX measures. Use Excel or the appropriate analysis runtime to obtain fresh results.
+
+You can inspect saved PivotTable and connection metadata with `GetPivotTables` and `GetWorkbookExternalData`. Supported saves preserve the embedded model and its connections. For example, an application can edit an unrelated sheet and save a copy for later refresh in Excel. The existing PivotTable values remain a snapshot of the last refresh. `RefreshExternalPivotTable` accepts flat data for a classic PivotTable and throws `NotSupportedException` for OLAP and Data Model PivotTables. [Working with PivotTables in the Open XML SDK](https://learn.microsoft.com/en-us/office/open-xml/spreadsheet/working-with-pivottables)
 
 ## Workbook editing capability matrix
 
@@ -970,7 +1046,7 @@ The table describes worksheet and workbook operations in desktop Excel and their
 | Rules and annotations | Reads classic and supported extended validation and formatting rules, hyperlinks, notes, threaded comments and stored identities. | Edits multi-area rules, priorities, supported extended validation and data bars, notes, hyperlinks, and threaded comments. HTML and PDF render supported classic conditional styles. Excel renders the modern data bar and handles identity lookup and notifications. |
 | Views, protection and printing | Reads saved workbook windows, named custom views, permission flags, editable ranges and print settings. | Changes the active sheet and zoom per window, sets freeze and split panes, password-free permissions, and ordinary, first-page and even-page print settings. Use Excel for password or identity changes, creating or applying named custom views, and cloud Sheet Views. See the [PDF export guide](pdf-export.md) for renderer limits. |
 | Charts and drawings | Lists top-level charts, pictures, shapes, text boxes, and sparklines. Retains drawing parts through ordinary saves. | Creates classic charts, edits axes, legends, labels and series styles, and adds basic DrawingML shapes and sparklines. Excel supplies ChartEx creation, editing for grouped drawings and form controls, and rendering for drawing features outside the headless renderer. |
-| Classic PivotTables and controls | Reads supported reports, their layouts, chart links, slicers and timelines. | Authors, edits and refreshes classic worksheet reports, PivotCharts, slicers and timelines. Uses local worksheet data for refresh. Cross-workbook control transfers and Data Model or OLAP report editing require Excel. |
+| Classic PivotTables and controls | Reads supported reports, their layouts, chart links, slicers and timelines. | Authors and refreshes classic PivotTables, creates PivotCharts, slicers and timelines, and transfers supported reports and controls between workbooks. A classic external report can be refreshed from application-supplied rows. Data Model and OLAP require their model or cube runtime. |
 | What-If Analysis | Reads stored Data Table inputs, Scenario Manager records and summary references. | Authors and recalculates supported Data Tables, creates and applies scenarios, and finds a single bounded Goal Seek input. Excel supplies generated Scenario Summary reports and the Solver add-in. |
 | External data, formats and application services | Inspects saved connections and query tables, identifies Power Query and embedded Data Model parts, and retains them through supported saves. | Changes stored connection refresh settings and evaluates supported workbook links and application-provided functions. Use Excel or the appropriate runtime for provider refresh, model calculation, binary format conversion and live workbook services. |
 

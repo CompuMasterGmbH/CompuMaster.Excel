@@ -7,8 +7,8 @@ Namespace ExcelOps
 
     Partial Public Class OpenXmlExcelDataOperations
 
-        Private Sub ValidateMoveWorkbook()
-            ValidateWorkbookStructure(allowChartSheets:=True, allowPivotCaches:=True)
+        Private Sub ValidateMoveWorkbook(Optional allowPivotControls As Boolean = False)
+            ValidateWorkbookStructure(allowChartSheets:=True, allowPivotCaches:=True, allowPivotControls:=allowPivotControls)
             For Each sheet In WorkbookSheets()
                 Dim part = WorkbookPart.GetPartById(sheet.Id.Value)
                 If Not (TypeOf part Is WorksheetPart OrElse TypeOf part Is ChartsheetPart) Then
@@ -21,7 +21,9 @@ Namespace ExcelOps
                                           rewriteQualifier As Func(Of String, String, String),
                                           Optional formulaWorkbook As WorkbookPart = Nothing,
                                           Optional observeName As Action(Of String, String) = Nothing,
-                                          Optional allowConditionalFormatting As Boolean = False)
+                                          Optional allowConditionalFormatting As Boolean = False,
+                                          Optional allowPivotControls As Boolean = False,
+                                          Optional pivotCharts As Dictionary(Of Uri, String) = Nothing)
             For Each sheet In book.Workbook.Sheets.Elements(Of Sheet)()
                 Dim name = sheet.Name.Value
                 If excluded IsNot Nothing AndAlso excluded.ContainsKey(name) Then Continue For
@@ -31,7 +33,8 @@ Namespace ExcelOps
                     If worksheet.TableDefinitionParts.Any() Then
                         Throw UnsupportedOperation("Updating move references in a workbook with tables")
                     End If
-                    ValidateWorksheetStructure(worksheet, Nothing, allowConditionalFormatting:=allowConditionalFormatting, allowPivotTables:=True)
+                    ValidateWorksheetStructure(worksheet, Nothing, allowConditionalFormatting:=allowConditionalFormatting,
+                        allowPivotTables:=True, allowPivotControls:=allowPivotControls)
                     Dim original = GetSheetData(worksheet)
                     Dim data = ExpandSharedFormulas(original, name, Nothing)
                     Dim changed = data IsNot original
@@ -58,13 +61,14 @@ Namespace ExcelOps
                     Dim drawing = worksheet.DrawingsPart
                     If drawing IsNot Nothing Then
                         Dim charts = PrepareDrawingChartCopy(drawing, name, CopyWorksheetFormulaMode.ExcelCompatible, rewriteQualifier,
-                                                            move:=True, retained:=True, formulaWorkbook:=formulaWorkbook)
+                                                            move:=True, retained:=True, formulaWorkbook:=formulaWorkbook, pivotCharts:=pivotCharts,
+                                                            pivotControlViews:=If(allowPivotControls, PivotControlViewNames(worksheet), Nothing))
                         SaveTransferredCharts(drawing, charts)
                     End If
                 Else
                     Dim chartSheet = DirectCast(part, ChartsheetPart)
                     Dim charts = PrepareChartSheetCopy(chartSheet, name, CopyWorksheetFormulaMode.ExcelCompatible, rewriteQualifier,
-                                                       move:=True, retained:=True, formulaWorkbook:=formulaWorkbook)
+                                                       move:=True, retained:=True, formulaWorkbook:=formulaWorkbook, pivotCharts:=pivotCharts)
                     SaveTransferredCharts(chartSheet.DrawingsPart, charts)
                 End If
             Next

@@ -15,9 +15,9 @@ Namespace ExcelOps
                 Not String.Equals(CurrentTheme?.OuterXml, destinationTheme.OuterXml, StringComparison.Ordinal)
         End Function
 
-        Private Sub TransferWorksheetStyles(destination As WorkbookPart, worksheets As IEnumerable(Of Worksheet))
+        Private Function TransferWorksheetStyles(destination As WorkbookPart, worksheets As IEnumerable(Of Worksheet)) As WorksheetStyleTransfer
             Dim sourceStyles = CurrentStyles
-            If sourceStyles Is Nothing Then Return
+            If sourceStyles Is Nothing Then Return Nothing
             Dim materializeTheme = WorksheetThemesDiffer(destination)
             Dim targetPart = destination.WorkbookStylesPart
             If targetPart Is Nothing Then
@@ -25,7 +25,7 @@ Namespace ExcelOps
                 targetPart.Stylesheet = DirectCast(sourceStyles.CloneNode(True), Stylesheet)
                 targetPart.Stylesheet.Save()
             End If
-            If Not materializeTheme AndAlso sourceStyles.OuterXml = targetPart.Stylesheet.OuterXml Then Return
+            If Not materializeTheme AndAlso sourceStyles.OuterXml = targetPart.Stylesheet.OuterXml Then Return Nothing
 
             Dim transfer As New WorksheetStyleTransfer(sourceStyles, targetPart.Stylesheet,
                 If(materializeTheme, GetThemePalette(), Nothing), CurrentTheme)
@@ -33,7 +33,8 @@ Namespace ExcelOps
                 transfer.Apply(worksheet)
             Next
             targetPart.Stylesheet.Save()
-        End Sub
+            Return transfer
+        End Function
 
         Private NotInheritable Class WorksheetStyleTransfer
             Private ReadOnly _source As Stylesheet
@@ -141,7 +142,7 @@ Namespace ExcelOps
                 End If
             End Sub
 
-            Private Function MapNumberFormat(index As UInteger) As UInteger
+            Friend Function MapNumberFormat(index As UInteger) As UInteger
                 Dim mapped As UInteger
                 If _numbers.TryGetValue(index, mapped) Then Return mapped
                 Dim sourceFormat = _source.NumberingFormats?.Elements(Of NumberingFormat)().FirstOrDefault(

@@ -1,5 +1,61 @@
 ﻿Namespace ExcelOps
 
+    ''' <summary>Defines a named group of source values in a classic PivotTable.</summary>
+    Public NotInheritable Class ExcelPivotItemGroup
+        ''' <summary>Creates a group in a derived PivotTable field.</summary>
+        ''' <param name="sourceField">Header of the original source column or name of the immediately lower grouped field.</param>
+        ''' <param name="field">Name of the derived field to use in a report layout.</param>
+        ''' <param name="caption">Label shown for the grouped values.</param>
+        ''' <param name="members">The source values or lower-level labels that belong to the group.</param>
+        Public Sub New(sourceField As String, field As String, caption As String, members As IEnumerable(Of Object))
+            If members Is Nothing Then Throw New ArgumentNullException(NameOf(members))
+            Me.SourceField = sourceField
+            Me.Field = field
+            Me.Caption = caption
+            Me.Members = Array.AsReadOnly(members.ToArray())
+            If Me.Members.Count = 0 Then Throw New ArgumentException("Expected at least one group member.", NameOf(members))
+        End Sub
+
+        ''' <summary>Gets the name of the field whose items are grouped.</summary>
+        Public ReadOnly Property SourceField As String
+        ''' <summary>Gets the name of the derived field.</summary>
+        Public ReadOnly Property Field As String
+        ''' <summary>Gets the label assigned to the grouped values.</summary>
+        Public ReadOnly Property Caption As String
+        ''' <summary>Gets the source values or lower-level labels assigned to the group.</summary>
+        Public ReadOnly Property Members As IReadOnlyList(Of Object)
+    End Class
+
+    ''' <summary>Defines equally sized numeric groups in a PivotTable source field.</summary>
+    Public NotInheritable Class ExcelPivotNumberGroup
+        ''' <summary>Creates a numeric grouping rule for a source field.</summary>
+        ''' <param name="field">Header of the source field to group in place.</param>
+        ''' <param name="interval">Finite positive interval width.</param>
+        ''' <param name="startValue">Optional lower boundary. Null uses the smallest source value.</param>
+        ''' <param name="endValue">Optional upper boundary. Null uses the largest source value.</param>
+        Public Sub New(field As String, interval As Double, Optional startValue As Double? = Nothing, Optional endValue As Double? = Nothing)
+            If Double.IsNaN(interval) OrElse Double.IsInfinity(interval) OrElse interval <= 0 Then Throw New ArgumentOutOfRangeException(NameOf(interval))
+            If startValue.HasValue AndAlso (Double.IsNaN(startValue.Value) OrElse Double.IsInfinity(startValue.Value)) Then
+                Throw New ArgumentOutOfRangeException(NameOf(startValue))
+            End If
+            If endValue.HasValue AndAlso (Double.IsNaN(endValue.Value) OrElse Double.IsInfinity(endValue.Value) OrElse
+                (startValue.HasValue AndAlso endValue.Value < startValue.Value)) Then Throw New ArgumentOutOfRangeException(NameOf(endValue))
+            Me.Field = field
+            Me.Interval = interval
+            Me.StartValue = startValue
+            Me.EndValue = endValue
+        End Sub
+
+        ''' <summary>Gets the source field to group.</summary>
+        Public ReadOnly Property Field As String
+        ''' <summary>Gets the grouping interval width.</summary>
+        Public ReadOnly Property Interval As Double
+        ''' <summary>Gets the fixed starting value, or null for automatic bounds.</summary>
+        Public ReadOnly Property StartValue As Double?
+        ''' <summary>Gets the fixed ending value, or null for automatic bounds.</summary>
+        Public ReadOnly Property EndValue As Double?
+    End Class
+
     ''' <summary>Defines the worksheet fields and appearance of a classic PivotTable.</summary>
     Public NotInheritable Class ExcelPivotTableLayout
 
@@ -25,6 +81,8 @@
             DescendingFields = Array.Empty(Of String)()
             ValueFilters = Array.Empty(Of ExcelPivotValueFilter)()
             DateGroups = Array.Empty(Of ExcelPivotDateGroup)()
+            ItemGroups = Array.Empty(Of ExcelPivotItemGroup)()
+            NumberGroups = Array.Empty(Of ExcelPivotNumberGroup)()
             DateFilters = Array.Empty(Of ExcelPivotDateFilter)()
             CalculatedFields = Array.Empty(Of ExcelPivotCalculatedField)()
             CalculatedItems = Array.Empty(Of ExcelPivotCalculatedItem)()
@@ -102,11 +160,17 @@
         ''' <summary>Gets or sets the row or column fields ordered by decreasing labels.</summary>
         Public Property DescendingFields As IReadOnlyList(Of String)
 
-        ''' <summary>Gets or sets the top and bottom group-count filters, in application order.</summary>
+        ''' <summary>Gets or sets the filters on aggregated group values, in application order.</summary>
         Public Property ValueFilters As IReadOnlyList(Of ExcelPivotValueFilter)
 
         ''' <summary>Gets or sets the derived calendar fields available to the report.</summary>
         Public Property DateGroups As IReadOnlyList(Of ExcelPivotDateGroup)
+
+        ''' <summary>Gets or sets the named groups of source or grouped items available to the report.</summary>
+        Public Property ItemGroups As IReadOnlyList(Of ExcelPivotItemGroup)
+
+        ''' <summary>Gets or sets the numerical intervals applied to original source fields.</summary>
+        Public Property NumberGroups As IReadOnlyList(Of ExcelPivotNumberGroup)
 
         ''' <summary>Gets or sets inclusive calendar date filters applied to the source records.</summary>
         Public Property DateFilters As IReadOnlyList(Of ExcelPivotDateFilter)
@@ -174,7 +238,8 @@
     Public NotInheritable Class ExcelPivotTableInfo
 
         Friend Sub New(name As String, sheetName As String, address As String, sourceKind As String, sourceSheet As String,
-                       sourceAddress As String, sourceName As String, fields As String(), refreshOnOpen As Boolean)
+                       sourceAddress As String, sourceName As String, fields As String(), refreshOnOpen As Boolean,
+                       Optional sourceConnectionId As UInteger? = Nothing, Optional sourceConnectionName As String = Nothing)
             Me.Name = name
             Me.SheetName = sheetName
             Me.Address = address
@@ -182,6 +247,8 @@
             Me.SourceSheet = sourceSheet
             Me.SourceAddress = sourceAddress
             Me.SourceName = sourceName
+            Me.SourceConnectionId = sourceConnectionId
+            Me.SourceConnectionName = sourceConnectionName
             Me.Fields = Array.AsReadOnly(fields)
             Me.RefreshOnOpen = refreshOnOpen
         End Sub
@@ -200,6 +267,10 @@
         Public ReadOnly Property SourceAddress As String
         ''' <summary>Gets the stored table name or named range for a named source.</summary>
         Public ReadOnly Property SourceName As String
+        ''' <summary>Gets the workbook connection ID for an external cache, or null when no connection is stored.</summary>
+        Public ReadOnly Property SourceConnectionId As UInteger?
+        ''' <summary>Gets the display name of the workbook connection when available.</summary>
+        Public ReadOnly Property SourceConnectionName As String
         ''' <summary>Gets the cached field captions in source order.</summary>
         Public ReadOnly Property Fields As IReadOnlyList(Of String)
         ''' <summary>Gets whether Excel is asked to refresh the cache on open.</summary>

@@ -19,7 +19,7 @@ Namespace ExcelOps
             Dim ownAreas = If(oldBounds Is Nothing, Array.Empty(Of ExcelRange)(), PivotAreas(oldBounds,
                 If(replacing.PivotTableDefinition.Location.RowPageCount?.Value, 0UI),
                 If(replacing.PivotTableDefinition.Location.ColumnsPerPage?.Value, 1UI)))
-            If String.Equals(report.Source.SheetName, bounds.SheetName, StringComparison.OrdinalIgnoreCase) AndAlso
+            If report.Source IsNot Nothing AndAlso report.SourceLink Is Nothing AndAlso String.Equals(report.Source.SheetName, bounds.SheetName, StringComparison.OrdinalIgnoreCase) AndAlso
                 areas.Any(Function(area) IntersectsRange(report.Source, area)) Then
                 Throw New ArgumentException("The PivotTable would overlap its source range.")
             End If
@@ -194,6 +194,15 @@ Namespace ExcelOps
             Dim records = cache.AddNewPart(Of PivotTableCacheRecordsPart)()
             Dim root = PivotCacheXml(report, cache.GetIdOfPart(records), axes)
             cache.PivotCacheDefinition = New PivotCacheDefinition(root.ToString(SaveOptions.DisableFormatting))
+            If report.ExternalCache IsNot Nothing Then
+                cache.PivotCacheDefinition.EnableRefresh = DirectCast(report.ExternalCache.EnableRefresh?.Clone(), BooleanValue)
+                cache.PivotCacheDefinition.BackgroundQuery = DirectCast(report.ExternalCache.BackgroundQuery?.Clone(), BooleanValue)
+            End If
+            If report.SourceLink IsNot Nothing Then
+                Dim source = cache.PivotCacheDefinition.CacheSource.GetFirstChild(Of WorksheetSource)()
+                source.Id = cache.AddExternalRelationship(PivotRelationshipNamespace.NamespaceName & "/externalLinkPath", report.SourceLink).Id
+                If report.SourceName IsNot Nothing Then source.Sheet = report.Source.SheetName
+            End If
             If extensions IsNot Nothing Then cache.PivotCacheDefinition.AppendChild(extensions.CloneNode(True))
             cache.PivotCacheDefinition.Save()
             WritePivotRecords(records, report, axes)
@@ -210,18 +219,21 @@ Namespace ExcelOps
 
         Private Shared Function PivotCacheXml(report As PivotReport, recordsId As String, axes As Dictionary(Of Integer, PivotAxis)) As XElement
             Dim source As XElement
-            If report.SourceName Is Nothing Then
-                source = PivotElement("worksheetSource", New XAttribute("sheet", report.Source.SheetName),
-                    New XAttribute("ref", WorksheetRuleAddress(report.Source)))
+            If report.ExternalCache IsNot Nothing Then
+                source = PivotElement("cacheSource", New XAttribute("type", "external"),
+                    New XAttribute("connectionId", report.ExternalCache.CacheSource.ConnectionId.Value))
             Else
-                source = PivotElement("worksheetSource", New XAttribute("name", report.SourceName))
+                Dim worksheet = If(report.SourceName Is Nothing,
+                    PivotElement("worksheetSource", New XAttribute("sheet", report.Source.SheetName), New XAttribute("ref", WorksheetRuleAddress(report.Source))),
+                    PivotElement("worksheetSource", New XAttribute("name", report.SourceName)))
+                source = PivotElement("cacheSource", New XAttribute("type", "worksheet"), worksheet)
             End If
             Dim cache As XElement = PivotElement("pivotCacheDefinition",
                 New XAttribute(XNamespace.Xmlns + "r", PivotRelationshipNamespace.NamespaceName),
                 New XAttribute(PivotRelationshipNamespace + "id", recordsId),
                 New XAttribute("recordCount", report.Values.GetUpperBound(0)),
                 New XAttribute("createdVersion", 5), New XAttribute("refreshedVersion", 5), New XAttribute("minRefreshableVersion", 3),
-                PivotElement("cacheSource", New XAttribute("type", "worksheet"), source))
+                source)
             If report.RefreshOnOpen Then cache.Add(New XAttribute("refreshOnLoad", 1))
             Dim fields = PivotElement("cacheFields", New XAttribute("count", report.Fields.Length))
             For index = 0 To report.Fields.Length - 1
@@ -232,6 +244,18 @@ Namespace ExcelOps
                         New XAttribute("formula", calculated.Formula), New XAttribute("databaseField", 0)))
                     Continue For
                 End If
+                Dim numberGroup As PivotNumberField = Nothing
+                If report.NumberGroups.TryGetValue(index, numberGroup) Then
+                    fields.Add(PivotNumberGroupCacheField(report.Fields(index), index, numberGroup))
+                    Continue For
+                End If
+                Dim manual As PivotItemGroupField = Nothing
+                If report.ItemGroups.Fields.TryGetValue(index, manual) Then
+                    Dim groupAxis As PivotAxis = Nothing
+                    axes.TryGetValue(index, groupAxis)
+                    fields.Add(PivotItemGroupCacheField(report, manual, groupAxis))
+                    Continue For
+                End If
                 Dim derived As PivotDateField = Nothing
                 Dim dates As PivotDateSource = Nothing
                 If report.DateGroups.Fields.TryGetValue(index, derived) Then
@@ -240,21 +264,37 @@ Namespace ExcelOps
                         New XAttribute("numFmtId", 0), New XAttribute("databaseField", 0),
                         PivotElement("fieldGroup", New XAttribute("base", derived.Source),
                             PivotElement("rangePr", New XAttribute("groupBy", PivotDatePeriodToken(derived.Period)),
-                                New XAttribute("startDate", PivotValueText(dates.Start)), New XAttribute("endDate", PivotValueText(dates.End))),
+                                New XAttribute("startDate", PivotValueText(dates.Start)), New XAttribute("endDate", PivotValueText(dates.End)),
+                                If(dates.FixedStart.HasValue, New XAttribute("autoStart", 0), Nothing),
+                                If(dates.FixedEnd.HasValue, New XAttribute("autoEnd", 0), Nothing),
+                                If(derived.DayInterval > 1, New XAttribute("groupInterval", derived.DayInterval), Nothing)),
                             PivotElement("groupItems", New XAttribute("count", derived.Labels.Length), derived.Labels.Select(AddressOf PivotValueXml)))))
                     Continue For
                 End If
                 If report.DateGroups.Sources.TryGetValue(index, dates) Then
                     fields.Add(PivotElement("cacheField", New XAttribute("name", EncodeText(report.Fields(index))), New XAttribute("numFmtId", 14),
                         PivotElement("sharedItems", New XAttribute("containsSemiMixedTypes", 0), New XAttribute("containsNonDate", 0),
-                            New XAttribute("containsDate", 1), New XAttribute("containsString", 0), New XAttribute("minDate", PivotValueText(dates.Start)),
-                            New XAttribute("maxDate", PivotValueText(dates.End)), New XAttribute("count", dates.Axis.Items.Count),
+                            New XAttribute("containsDate", 1), New XAttribute("containsString", 0), New XAttribute("minDate", PivotValueText(dates.Minimum)),
+                            New XAttribute("maxDate", PivotValueText(dates.Maximum)), New XAttribute("count", dates.Axis.Items.Count),
                             dates.Axis.Items.Select(AddressOf PivotValueXml)),
                         PivotElement("fieldGroup", New XAttribute("par", dates.Parent))))
                     Continue For
                 End If
                 Dim axis As PivotAxis = Nothing
-                axes.TryGetValue(index, axis)
+                If report.NativeDateFields.TryGetValue(index, axis) Then
+                    Dim dayItems = axis.Items.Select(Function(value) PivotDateTimeFromSerial(CDbl(value), report.Date1904)).ToArray()
+                    fields.Add(PivotElement("cacheField", New XAttribute("name", EncodeText(report.Fields(index))), New XAttribute("numFmtId", 14),
+                        PivotElement("sharedItems", New XAttribute("containsSemiMixedTypes", 0), New XAttribute("containsNonDate", 0),
+                            New XAttribute("containsDate", 1), New XAttribute("containsString", 0), New XAttribute("minDate", PivotValueText(dayItems.Min())),
+                            New XAttribute("maxDate", PivotValueText(dayItems.Max())), New XAttribute("count", dayItems.Length),
+                            dayItems.Select(Function(day) PivotValueXml(day)))))
+                    Continue For
+                End If
+                If report.ItemGroups.Sources.TryGetValue(index, manual) Then
+                    axis = manual.SourceItems
+                Else
+                    axes.TryGetValue(index, axis)
+                End If
                 Dim items = PivotElement("sharedItems")
                 Dim kinds As New HashSet(Of String)(StringComparer.Ordinal)
                 Dim numeric As Boolean = True
@@ -280,7 +320,8 @@ Namespace ExcelOps
                             Return element
                         End Function))
                 End If
-                fields.Add(PivotElement("cacheField", New XAttribute("name", EncodeText(report.Fields(index))), New XAttribute("numFmtId", 0), items))
+                fields.Add(PivotElement("cacheField", New XAttribute("name", EncodeText(report.Fields(index))), New XAttribute("numFmtId", 0), items,
+                    If(manual Is Nothing, Nothing, PivotElement("fieldGroup", New XAttribute("par", manual.Target)))))
             Next
             cache.Add(fields)
             If report.CalculatedItems.Length > 0 Then
@@ -303,9 +344,16 @@ Namespace ExcelOps
                         Dim value = report.Values(row, index)
                         Dim axis As PivotAxis = Nothing
                         Dim dates As PivotDateSource = Nothing
-                        If report.DateGroups.Sources.TryGetValue(index, dates) Then
+                        Dim numberGroup As PivotNumberField = Nothing
+                        Dim manual As PivotItemGroupField = Nothing
+                        If report.NumberGroups.TryGetValue(index, numberGroup) Then
+                            value = numberGroup.Raw(row)
+                            axis = numberGroup.SourceItems
+                        ElseIf report.ItemGroups.Sources.TryGetValue(index, manual) Then
+                            axis = manual.SourceItems
+                        ElseIf report.DateGroups.Sources.TryGetValue(index, dates) Then
                             axis = dates.Axis
-                        Else
+                        ElseIf Not report.NativeDateFields.TryGetValue(index, axis) Then
                             axes.TryGetValue(index, axis)
                         End If
                         Dim kind = If(axis Is Nothing, PivotValueKind(value), "x")
@@ -406,7 +454,7 @@ Namespace ExcelOps
                     New XAttribute("baseField", System.Math.Max(measure.BaseField, 0)),
                     New XAttribute("baseItem", If(measure.Display = ExcelPivotValueDisplay.DifferenceFromPrevious, 1048828, 0)),
                     If(measure.Display = ExcelPivotValueDisplay.Normal, Nothing, New XAttribute("showDataAs", PivotDisplayToken(measure.Display))),
-                    If(IsPivotPercentage(measure.Display), New XAttribute("numFmtId", 10), Nothing)))))
+                    If(PivotValueNumberFormat(measure).HasValue, New XAttribute("numFmtId", PivotValueNumberFormat(measure).Value), Nothing)))))
             If layout.StyleName IsNot Nothing Then
                 definition.Add(PivotElement("pivotTableStyleInfo", New XAttribute("name", EncodeText(layout.StyleName)),
                     New XAttribute("showRowHeaders", 1), New XAttribute("showColHeaders", 1),
@@ -425,12 +473,23 @@ Namespace ExcelOps
                         New XElement(spreadsheet2010 + "pivotFilter", New XAttribute("useWholeDay", 1))))))
             Next
             For Each item In report.ValueFilters
-                filters.Add(PivotElement("filter", New XAttribute("fld", item.Field), New XAttribute("type", "count"),
+                Dim rule = item.Rule
+                Dim type = "count"
+                Dim criterion As XElement
+                If rule.Comparison.HasValue Then
+                    type = "value" & rule.Comparison.ToString()
+                    criterion = PivotValueComparisonXml(rule)
+                Else
+                    If rule.Ranking.HasValue Then type = ExcelStyleToken(rule.Ranking.ToString())
+                    Dim threshold = If(rule.Ranking.HasValue, rule.Value, rule.Count)
+                    criterion = PivotElement("top10", New XAttribute("val", threshold), New XAttribute("filterVal", threshold),
+                        If(rule.TakeLowest, New XAttribute("top", 0), Nothing),
+                        If(rule.Ranking.HasValue AndAlso rule.Ranking.Value = ExcelPivotRanking.Percent, New XAttribute("percent", 1), Nothing))
+                End If
+                filters.Add(PivotElement("filter", New XAttribute("fld", item.Field), New XAttribute("type", type),
                     New XAttribute("evalOrder", filters.Count - 1), New XAttribute("id", filters.Count + 1),
                     New XAttribute("iMeasureFld", item.Measure), PivotElement("autoFilter", New XAttribute("ref", "A1"),
-                        PivotElement("filterColumn", New XAttribute("colId", 0), PivotElement("top10",
-                            New XAttribute("val", item.Count), New XAttribute("filterVal", item.Count),
-                            If(item.TakeLowest, New XAttribute("top", 0), Nothing))))))
+                        PivotElement("filterColumn", New XAttribute("colId", 0), criterion))))
             Next
             If filters.Count > 0 Then definition.Add(PivotElement("filters", New XAttribute("count", filters.Count), filters))
             If measuresOnly Then
@@ -440,6 +499,25 @@ Namespace ExcelOps
                     New XElement(PivotSlicerNamespace + "pivotTableDefinition", New XAttribute("hideValuesRow", 1)))))
             End If
             Return definition
+        End Function
+
+        Private Shared Function PivotValueComparisonXml(rule As ExcelPivotValueFilter) As XElement
+            Dim operators = PivotValueComparisonOperators(rule.Comparison.Value)
+            Dim comparison = PivotElement("customFilters",
+                If(rule.Comparison.Value = ExcelRuleOperator.Between, New XAttribute("and", 1), Nothing),
+                PivotElement("customFilter", New XAttribute("operator", operators(0)), New XAttribute("val", rule.Value)))
+            If rule.UpperValue.HasValue Then
+                comparison.Add(PivotElement("customFilter", New XAttribute("operator", operators(1)), New XAttribute("val", rule.UpperValue.Value)))
+            End If
+            Return comparison
+        End Function
+
+        Private Shared Function PivotValueComparisonOperators(comparison As ExcelRuleOperator) As String()
+            Select Case comparison
+                Case ExcelRuleOperator.Between : Return {"greaterThanOrEqual", "lessThanOrEqual"}
+                Case ExcelRuleOperator.NotBetween : Return {"lessThan", "greaterThan"}
+                Case Else : Return {ExcelStyleToken(comparison.ToString())}
+            End Select
         End Function
 
         Private Shared Function PivotFieldListXml(name As String, fields As Integer()) As XElement
@@ -486,6 +564,10 @@ Namespace ExcelOps
         Private Shared Function IsPivotPercentage(display As ExcelPivotValueDisplay) As Boolean
             Return display = ExcelPivotValueDisplay.PercentOfGrandTotal OrElse display = ExcelPivotValueDisplay.PercentOfRowTotal OrElse
                 display = ExcelPivotValueDisplay.PercentOfColumnTotal
+        End Function
+
+        Private Shared Function PivotValueNumberFormat(measure As PivotMeasure) As UInteger?
+            Return If(measure.CustomNumberFormatId, If(IsPivotPercentage(measure.Display), CType(10UI, UInteger?), Nothing))
         End Function
 
         Private Shared Function PivotAggregationToken(aggregation As ExcelPivotAggregation) As String
@@ -535,7 +617,7 @@ Namespace ExcelOps
             Dim displayColumns = report.ColumnBands.Select(Function(band, index) (Band:=band, Offset:=index)).
                 ToDictionary(Function(item) item.Band, Function(item) first.ColumnIndex + report.FirstDataColumn + item.Offset * report.Measures.Length)
             Dim styles As Stylesheet = Nothing
-            Dim percentageStyles As New Dictionary(Of UInteger, UInteger)
+            Dim valueStyles As New Dictionary(Of (Style As UInteger, Format As UInteger), UInteger)
             For Each entry In PivotDisplayEntries(report)
                 Dim row As Integer
                 Dim column As Integer
@@ -543,7 +625,8 @@ Namespace ExcelOps
                 Dim measure = report.Measures(entry.Key.Measure)
                 Dim value = PivotDisplayedValue(report, entry.Key.Row, entry.Key.Column, entry.Key.Measure, entry.Value)
                 Dim cell = WritePivotCell(rows(row), column + entry.Key.Measure, value)
-                If Not IsPivotPercentage(measure.Display) Then Continue For
+                Dim numberFormat = PivotValueNumberFormat(measure)
+                If Not numberFormat.HasValue Then Continue For
                 If styles Is Nothing Then
                     Dim part = If(book.WorkbookStylesPart, book.AddNewPart(Of WorkbookStylesPart)())
                     If part.Stylesheet Is Nothing Then part.Stylesheet = New Stylesheet()
@@ -552,12 +635,13 @@ Namespace ExcelOps
                 End If
                 Dim original = If(cell.StyleIndex?.Value, 0UI)
                 Dim index As UInteger
-                If Not percentageStyles.TryGetValue(original, index) Then
+                Dim key = (Style:=original, Format:=numberFormat.Value)
+                If Not valueStyles.TryGetValue(key, index) Then
                     Dim format = DirectCast(styles.CellFormats.Elements(Of CellFormat)().ElementAt(CInt(original)).CloneNode(True), CellFormat)
-                    format.NumberFormatId = 10UI
+                    format.NumberFormatId = key.Format
                     format.ApplyNumberFormat = True
                     index = WorksheetStyleTransfer.AppendStyleRecord(styles.CellFormats, format)
-                    percentageStyles.Add(original, index)
+                    valueStyles.Add(key, index)
                 End If
                 cell.StyleIndex = index
             Next
@@ -622,7 +706,7 @@ Namespace ExcelOps
                 Dim band = report.RowBands(index)
                 Dim row = rows(report.FirstDataRow + index)
                 If band.Path.Length = 0 Then
-                    WritePivotCell(row, firstColumn, report.Layout.TotalCaption)
+                    If report.ValueFilters.Length = 0 OrElse report.Results.Count > 0 Then WritePivotCell(row, firstColumn, report.Layout.TotalCaption)
                 ElseIf report.Layout.RowLayout <> ExcelPivotRowLayout.Compact Then
                     Dim sharedDepth = PivotSharedPrefix(previousRow, band)
                     For level = sharedDepth To band.Path.Length - 1

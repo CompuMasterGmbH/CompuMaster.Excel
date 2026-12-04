@@ -1,28 +1,23 @@
-﻿Imports System.Globalization
-Imports System.Xml
+﻿Imports System.Xml
 Imports System.Xml.Linq
 Imports DocumentFormat.OpenXml
 Imports DocumentFormat.OpenXml.Packaging
 Imports DocumentFormat.OpenXml.Spreadsheet
+Imports TimelineDrawing = DocumentFormat.OpenXml.Office2013.Drawing.TimeSlicer.TimeSlicer
 Imports X15 = DocumentFormat.OpenXml.Office2013.Excel
-Imports OfficeTimeline = DocumentFormat.OpenXml.Office2013.Drawing.TimeSlicer
 
 Namespace ExcelOps
 
     Partial Public Class OpenXmlExcelDataOperations
 
-        Private Const TimelineWorkbookExtensionUri As String = "{D0CA8CA8-9F24-4464-BF8E-62219DCF47F9}"
-        Private Const TimelineWorksheetExtensionUri As String = "{7E03D99C-DC04-49d9-9315-930204A7B6E9}"
-        Private Const TimelineDrawingNamespace As String = "http://schemas.microsoft.com/office/drawing/2012/timeslicer"
-
-        ''' <summary>Creates a timeline for a date field of a local worksheet PivotTable.</summary>
-        ''' <param name="reportSheetName">Worksheet containing the connected PivotTable.</param>
+        ''' <summary>Creates a worksheet timeline connected to a local classic PivotTable.</summary>
+        ''' <param name="reportSheetName">Name of the worksheet containing the PivotTable.</param>
         ''' <param name="pivotTableName">Name of the connected PivotTable.</param>
-        ''' <param name="sourceField">Ungrouped date field on a row or column axis.</param>
+        ''' <param name="sourceField">Date field in the source cache, such as the base field of a calendar group.</param>
         ''' <param name="anchor">Rectangle on the worksheet that will contain the timeline.</param>
-        ''' <param name="name">Unique workbook name of the timeline cache and view.</param>
+        ''' <param name="name">Unique workbook name for the timeline cache and view.</param>
         ''' <param name="caption">Visible caption, or null to display the source field name.</param>
-        ''' <remarks>Starts with an unfiltered monthly view. A field that already has active filters needs to be cleared before adding the timeline.</remarks>
+        ''' <remarks>Preserves the current date-range filter and starts in month view.</remarks>
         Public Sub AddPivotTimeline(reportSheetName As String, pivotTableName As String, sourceField As String,
                                     anchor As ExcelRange, name As String, Optional caption As String = Nothing)
             ValidateDrawingRange(anchor)
@@ -31,56 +26,45 @@ Namespace ExcelOps
             Using LockWorkbookOperation()
                 Dim worksheet = GetWorksheetPart(reportSheetName)
                 Dim target = GetWorksheetPart(anchor.SheetName)
-                If If(target.Worksheet.GetFirstChild(Of SheetProtection)()?.Sheet?.Value, False) Then Throw UnsupportedOperation("Adding a timeline to a protected worksheet")
-                If WorkbookPart.Workbook.DefinedNames?.Elements(Of DefinedName)().
-                   Any(Function(item) String.Equals(item.Name?.Value, name, StringComparison.OrdinalIgnoreCase)) = True OrElse
-                   ReadPivotControls().Any(Function(item) String.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase)) OrElse
-                   WorkbookPart.WorksheetParts.SelectMany(Function(item) item.Parts).Where(Function(item) TypeOf item.OpenXmlPart Is TimeLinePart).
-                   SelectMany(Function(item) DirectCast(item.OpenXmlPart, TimeLinePart).Timelines.Elements(Of X15.Timeline)()).
-                   Any(Function(item) String.Equals(item.Name?.Value, name, StringComparison.OrdinalIgnoreCase)) Then
-                    Throw New ArgumentException("The workbook already uses this timeline name.", NameOf(name))
-                End If
+                ValidatePivotControlTarget(target, name)
+
                 Dim pivot = RequireWorksheetPivot(worksheet, pivotTableName)
                 Dim layout = ReadEditablePivotLayout(reportSheetName, pivot)
                 Dim cache = pivot.PivotTableCacheDefinitionPart.PivotCacheDefinition
-                Dim cacheFields = cache.CacheFields.Elements(Of CacheField)().ToArray()
-                Dim fieldNames = cacheFields.Select(Function(field) DecodeText(field.Name.Value)).ToArray()
+                Dim fields = cache.CacheFields.Elements(Of CacheField)().ToArray()
+                Dim fieldNames = fields.Select(Function(field) DecodeText(field.Name.Value)).ToArray()
                 Dim fieldIndex = PivotFieldIndex(fieldNames, sourceField)
                 Dim fieldName = fieldNames(fieldIndex)
-                If Not layout.RowFields.Concat(layout.ColumnFields).Contains(fieldName, StringComparer.OrdinalIgnoreCase) OrElse
-                   cacheFields(fieldIndex).GetFirstChild(Of FieldGroup)() IsNot Nothing Then
-                    Throw UnsupportedOperation("Adding a timeline without an ungrouped date field on a PivotTable axis")
-                End If
-                If layout.AxisFilters.Any(Function(filter) String.Equals(filter.Field, fieldName, StringComparison.OrdinalIgnoreCase)) OrElse
-                   layout.DateFilters.Any(Function(filter) String.Equals(filter.Field, fieldName, StringComparison.OrdinalIgnoreCase)) Then
-                    Throw UnsupportedOperation("Adding a timeline to a filtered date field")
-                End If
                 Dim date1904 = If(WorkbookPart.Workbook.WorkbookProperties?.Date1904?.Value, False)
-                If cacheFields(fieldIndex).GetFirstChild(Of SharedItems)()?.ChildElements.Any(Function(item) item.LocalName = "n") = True Then
+                If fields(fieldIndex).GetFirstChild(Of SharedItems)()?.ChildElements.Any(Function(item) item.LocalName = "n") = True Then
                     ValidatePivotTimelineSourceDates(cache, fieldIndex)
                 End If
-                Dim dates = ReadPivotTimelineDates(cacheFields(fieldIndex), date1904, rewriteItems:=False)
-                Dim earliest = dates.First.Date
-                Dim ending = TimelineEndDate(dates.Last)
-
+                Dim dates = ReadPivotTimelineDates(fields(fieldIndex), date1904, rewriteItems:=False)
+                Dim bounds = PivotTimelineBounds(dates.First, dates.Last)
+                Dim selection = layout.DateFilters.SingleOrDefault(
+                    Function(filter) String.Equals(filter.Field, fieldName, StringComparison.OrdinalIgnoreCase))
                 Dim reportId = WorkbookPart.GetIdOfPart(worksheet)
                 Dim targetId = WorkbookPart.GetIdOfPart(target)
                 Dim pivotId = worksheet.GetIdOfPart(pivot)
                 Dim sheetId = WorkbookSheets().Single(Function(sheet) sheet.Id.Value = reportId).SheetId.Value
                 Dim reportName = pivot.PivotTableDefinition.Name.Value
+                If LinkedPivotControls(pivot.PivotTableCacheDefinitionPart).Any(Function(item) item.IsTimeline AndAlso
+                    item.Matches(sheetId, reportName) AndAlso String.Equals(item.SourceField, fieldName, StringComparison.OrdinalIgnoreCase)) Then
+                    Throw New ArgumentException("This PivotTable already has a timeline for the date field.", NameOf(sourceField))
+                End If
+
                 Using changes As New StagedWorkbookChanges()
                     changes.Add(Me,
                         Sub(book)
                             Dim report = DirectCast(book.GetPartById(reportId), WorksheetPart)
-                            Dim localCache = DirectCast(report.GetPartById(pivotId), PivotTablePart).PivotTableCacheDefinitionPart.PivotCacheDefinition
-                            ReadPivotTimelineDates(localCache.CacheFields.Elements(Of CacheField)().ElementAt(fieldIndex), date1904, rewriteItems:=True)
-                            Dim compatibilityId = EnsureSlicerPivotCacheId(book, localCache)
-                            localCache.Save()
-                            WritePivotTimelineCache(book, name, fieldName, sheetId, reportName, compatibilityId, earliest, ending)
+                            Dim pivotCache = DirectCast(report.GetPartById(pivotId), PivotTablePart).PivotTableCacheDefinitionPart.PivotCacheDefinition
+                            ReadPivotTimelineDates(pivotCache.CacheFields.Elements(Of CacheField)().ElementAt(fieldIndex), date1904, rewriteItems:=True)
+                            Dim compatibilityId = EnsurePivotControlCacheId(book, pivotCache)
+                            pivotCache.Save()
+                            WriteNewTimelineCache(book, name, fieldName, sheetId, reportName, compatibilityId, bounds.Start, bounds.Finish, selection)
                             Dim viewSheet = DirectCast(book.GetPartById(targetId), WorksheetPart)
-                            WritePivotTimelineView(viewSheet, name, If(caption, fieldName), earliest)
-                            AddPivotControlDrawing(viewSheet, anchor, name, New OfficeTimeline.TimeSlicer With {.Name = name},
-                                                   "tsle", TimelineDrawingNamespace)
+                            WriteTimelineView(viewSheet, name, If(caption, fieldName), If(selection?.StartDate, bounds.Start))
+                            AddPivotControlDrawing(viewSheet, anchor, name, New TimelineDrawing With {.Name = name}, "tsle", TimelineDrawingNamespace)
                             SaveWorksheet(viewSheet.Worksheet, viewSheet)
                         End Sub, resetFormulaResults:=False)
                     changes.Apply()
@@ -141,55 +125,50 @@ Namespace ExcelOps
             Return (earliest, latest)
         End Function
 
-        Private Shared Sub WritePivotTimelineCache(book As WorkbookPart, name As String, fieldName As String, sheetId As UInteger,
-                                                    reportName As String, compatibilityId As UInteger, earliest As DateTime, ending As DateTime)
+        Private Shared Sub WriteNewTimelineCache(book As WorkbookPart, name As String, fieldName As String,
+                                                 sheetId As UInteger, reportName As String, compatibilityId As UInteger,
+                                                 start As DateTime, finish As DateTime, selection As ExcelPivotDateFilter)
             Dim ns = PivotTimelineNamespace
             Dim root As New XElement(ns + "timelineCacheDefinition", New XAttribute("name", name), New XAttribute("sourceName", fieldName),
                 New XElement(ns + "pivotTables", New XElement(ns + "pivotTable", New XAttribute("tabId", sheetId), New XAttribute("name", reportName))),
                 New XElement(ns + "state", New XAttribute("minimalRefreshVersion", 6), New XAttribute("lastRefreshVersion", 6),
-                    New XAttribute("pivotCacheId", compatibilityId), New XAttribute("filterType", "unknown"),
-                    New XElement(ns + "bounds", New XAttribute("startDate", FormatPivotTimelineDate(earliest)),
-                                 New XAttribute("endDate", FormatPivotTimelineDate(ending)))))
+                    New XAttribute("pivotCacheId", compatibilityId), New XAttribute("filterType", If(selection Is Nothing, "unknown", "dateBetween")),
+                    If(selection Is Nothing, Nothing, TimelineRange("selection", selection.StartDate, selection.EndDate)),
+                    TimelineRange("bounds", start, finish)))
             Dim part = book.AddNewPart(Of TimeLineCachePart)()
             part.TimelineCacheDefinition = New X15.TimelineCacheDefinition(root.ToString(SaveOptions.DisableFormatting))
             part.TimelineCacheDefinition.Save()
-            Dim workbook = book.Workbook
-            Dim extensions = workbook.GetFirstChild(Of WorkbookExtensionList)()
-            If extensions Is Nothing Then extensions = workbook.AppendChild(New WorkbookExtensionList())
-            Dim extension = extensions.Elements(Of WorkbookExtension)().
-                FirstOrDefault(Function(item) String.Equals(item.Uri?.Value, TimelineWorkbookExtensionUri, StringComparison.OrdinalIgnoreCase))
-            If extension Is Nothing Then extension = extensions.AppendChild(New WorkbookExtension With {.Uri = TimelineWorkbookExtensionUri})
-            Dim references = extension.GetFirstChild(Of X15.TimelineCacheReferences)()
-            If references Is Nothing Then references = extension.AppendChild(New X15.TimelineCacheReferences())
-            references.AppendChild(New X15.TimelineCacheReference With {.Id = book.GetIdOfPart(part)})
-            If workbook.DefinedNames Is Nothing Then workbook.AddChild(New DefinedNames())
-            workbook.DefinedNames.AppendChild(New DefinedName("#N/A") With {.Name = name})
+            RegisterPivotControlCache(book, part, name, timeline:=True)
         End Sub
 
-        Private Shared Sub WritePivotTimelineView(sheet As WorksheetPart, name As String, caption As String, earliest As DateTime)
-            Dim part = sheet.Parts.Select(Function(item) TryCast(item.OpenXmlPart, TimeLinePart)).OfType(Of TimeLinePart)().SingleOrDefault()
+        Private Shared Function PivotTimelineBounds(first As DateTime, last As DateTime) As (Start As DateTime, Finish As DateTime)
+            Dim finish = If(last.Year < 9999, New DateTime(last.Year + 1, 1, 1), DateTime.MaxValue.Date)
+            Return (New DateTime(first.Year, 1, 1), finish)
+        End Function
+
+        Private Shared Function TimelineRange(name As String, start As DateTime, finish As DateTime) As XElement
+            Return New XElement(PivotTimelineNamespace + name,
+                New XAttribute("startDate", PivotValueText(start)), New XAttribute("endDate", PivotValueText(finish)))
+        End Function
+
+        Private Shared Sub WriteTimelineView(sheet As WorksheetPart, name As String, caption As String, scrollPosition As DateTime)
+            Dim part = sheet.TimeLineParts.SingleOrDefault()
             If part Is Nothing Then
                 part = sheet.AddNewPart(Of TimeLinePart)()
                 part.Timelines = New X15.Timelines()
                 Dim extensions = sheet.Worksheet.GetFirstChild(Of WorksheetExtensionList)()
-                If extensions Is Nothing Then extensions = sheet.Worksheet.AppendChild(New WorksheetExtensionList())
+                If extensions Is Nothing Then
+                    extensions = New WorksheetExtensionList()
+                    sheet.Worksheet.AddChild(extensions)
+                End If
                 extensions.AppendChild(New WorksheetExtension(
                     New X15.TimelineReferences(New X15.TimelineReference With {.Id = sheet.GetIdOfPart(part)})) With {.Uri = TimelineWorksheetExtensionUri})
             End If
-            Dim timeline As New XElement(PivotTimelineNamespace + "timeline", New XAttribute("name", name),
-                New XAttribute("cache", name), New XAttribute("caption", caption), New XAttribute("level", 2),
-                New XAttribute("selectionLevel", 2), New XAttribute("scrollPosition", FormatPivotTimelineDate(earliest)))
-            part.Timelines.AppendChild(New X15.Timeline(timeline.ToString(SaveOptions.DisableFormatting)))
+            Dim timeline As New X15.Timeline With {.Name = name, .Cache = name, .Caption = caption, .Level = 2UI,
+                .SelectionLevel = 2UI, .ScrollPosition = scrollPosition}
+            part.Timelines.AppendChild(timeline)
             part.Timelines.Save()
         End Sub
-
-        Private Shared Function TimelineEndDate(latest As DateTime) As DateTime
-            Return If(latest.Year < 9999, New DateTime(latest.Year + 1, 1, 1), latest.Date)
-        End Function
-
-        Private Shared Function FormatPivotTimelineDate(value As DateTime) As String
-            Return value.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture)
-        End Function
 
     End Class
 

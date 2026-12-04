@@ -15,10 +15,10 @@ Namespace ExcelOps
             Dim field = PivotFieldIndex(report.Fields, definitions(0).Field)
             Dim sourceAxis As PivotAxis = Nothing
             If Not report.RowFields.Concat(report.ColumnFields).Contains(field) OrElse Not report.Axes.TryGetValue(field, sourceAxis) OrElse
-                report.DateGroups.Fields.Count > 0 OrElse report.CalculatedFields.Count > 0 OrElse
+                report.DateGroups.Fields.Count > 0 OrElse report.ItemGroups.Fields.Count > 0 OrElse report.NumberGroups.Count > 0 OrElse
                 If(report.Layout.ValueFilters?.Count, 0) > 0 OrElse report.VisibleItems.ContainsKey(field) OrElse
                 report.Measures.Any(Function(item) item.Aggregation <> ExcelPivotAggregation.Sum OrElse item.Display <> ExcelPivotValueDisplay.Normal) Then
-                Throw UnsupportedOperation("Using calculated items with calendar groups, ranked or filtered items on the calculated field, or values other than normal Sum values")
+                Throw UnsupportedOperation("Using calculated items with grouped fields, ranked or filtered items on the calculated field, or values other than normal Sum values")
             End If
             Dim labels As New HashSet(Of String)(sourceAxis.Items.OfType(Of String)(), StringComparer.OrdinalIgnoreCase)
             Dim result As New List(Of PivotCalculatedItem)
@@ -51,8 +51,13 @@ Namespace ExcelOps
             Return result.ToArray()
         End Function
 
-        Private Sub ApplyPivotCalculatedItems(report As PivotReport)
+        Private Sub ApplyPivotCalculatedItems(report As PivotReport, sourceDependencies As Integer())
             If report.CalculatedItems.Length = 0 Then Return
+            ' Calculated fields are evaluated after calculated items modify their source aggregates.
+            Dim targets = Enumerable.Range(0, report.Measures.Length).
+                Where(Function(index) Not report.CalculatedFields.ContainsKey(report.Measures(index).Field)).
+                Select(Function(index) (Values:=report.Results, Index:=index)).
+                Concat(sourceDependencies.Select(Function(index) (Values:=report.RawTotals, Index:=index))).ToArray()
             Dim field = report.CalculatedItems(0).Field
             Dim byRow = report.RowFields.Contains(field)
             Dim primary = If(byRow, report.AllRows, report.AllColumns)
@@ -65,7 +70,7 @@ Namespace ExcelOps
             ' Calculated items display the combinations that have no source rows, too.
             Dim primaryMembers = PivotCalculatedAxisMembers(report, primaryFields, fieldPosition)
             Dim oppositeMembers = PivotCalculatedAxisMembers(report, oppositeFields, -1)
-            ValidateCalculatedPivotGrid(report, byRow, primaryMembers, oppositeMembers)
+            ValidateCalculatedPivotGrid(report, byRow, primaryMembers, oppositeMembers, targets.Length)
             Dim oppositePaths = PivotCalculatedPaths(oppositeMembers).Select(Function(path) opposite.AddPath(path)).ToArray()
             Dim evaluator As New FormulaCalculation(Me)
             For Each item In report.CalculatedItems
@@ -74,14 +79,15 @@ Namespace ExcelOps
                     Dim bands = primary.AddPath(path)
                     For Each otherBands In oppositePaths
                         Dim otherLeaf = otherBands(otherBands.Length - 1)
-                        For measureIndex = 0 To report.Measures.Length - 1
-                            Dim index = measureIndex
+                        For Each target In targets
+                            Dim values = target.Values
+                            Dim index = target.Index
                             item.ReadValue =
                                 Function(member)
                                     Dim existing = FindCalculatedPivotSourceBand(primary.Root, path, fieldPosition, member)
                                     Dim aggregate As PivotAggregate = Nothing
                                     If existing IsNot Nothing Then
-                                        report.Results.TryGetValue((If(byRow, existing, otherLeaf), If(byRow, otherLeaf, existing), index), aggregate)
+                                        values.TryGetValue((If(byRow, existing, otherLeaf), If(byRow, otherLeaf, existing), index), aggregate)
                                     End If
                                     Return If(aggregate?.Value(ExcelPivotAggregation.Sum), 0.0)
                                 End Function
@@ -93,7 +99,7 @@ Namespace ExcelOps
                             End Try
                             For Each band In bands
                                 For Each otherBand In otherBands
-                                    AddPivotResult(report.Results, If(byRow, band, otherBand), If(byRow, otherBand, band), index, value)
+                                    AddPivotResult(values, If(byRow, band, otherBand), If(byRow, otherBand, band), index, value)
                                 Next
                             Next
                         Next
@@ -113,12 +119,13 @@ Namespace ExcelOps
                 End Function).ToArray()
         End Function
 
-        Private Sub ValidateCalculatedPivotGrid(report As PivotReport, byRow As Boolean, primary As Integer()(), opposite As Integer()())
+        Private Sub ValidateCalculatedPivotGrid(report As PivotReport, byRow As Boolean, primary As Integer()(), opposite As Integer()(),
+                                                aggregateCount As Integer)
             Dim rows = CalculatedPivotAxisSize(If(byRow, primary, opposite), 1048576L - report.Target.RowIndex - report.FirstDataRow)
             Dim columns = CalculatedPivotAxisSize(If(byRow, opposite, primary),
                 (16384L - report.Target.ColumnIndex - report.FirstDataColumn) \ report.Measures.Length)
             Dim limit = System.Math.Min(PackageLoadLimits.MaxXmlPartBytes, PackageLoadLimits.MaxXmlPartCharacters)
-            If rows * columns * report.Measures.Length > limit \ 14L Then
+            If rows * columns * Math.Max(report.Measures.Length, aggregateCount) > limit \ 14L Then
                 Throw New IO.InvalidDataException("Calculated PivotTable items exceed the worksheet part size limit.")
             End If
         End Sub
