@@ -60,6 +60,8 @@ These are synthetic warm medians from an Intel Core i7-13700 and RTX 4060 on .NE
 
 There were three warm samples per XLSX I/O case, seven per workbook A/B case and thirty per matrix variant. The first OpenCL call took roughly 0.8 seconds per fresh process in this run. The GPU measurements start with host arrays. The workbook timings use the CPU library implementation and include materialization and result storage.
 
+For the depth-16, fan-out-64 case, the shared prepared index took 2.5 ms to build after formula dependencies were recorded. The warm median edit took 25.1 ms with on-demand indexing and 20.8 ms with the prepared index, with nine samples per case. The single fresh-process preparation took 11.6 ms and its edit was slower than the on-demand edit. This comparison measures the optional preparation and the first edit separately.
+
 The separate worksheet-part profile below uses the default SpreadsheetML namespace, one million cells and five warm samples. XML validation here means reading the entire worksheet with an XML reader. The package checks and the production cell conversion are outside that probe.
 
 | Worksheet shape | SDK root load | Numeric read with XML parsing to end | Allocations for SDK root / XML reader |

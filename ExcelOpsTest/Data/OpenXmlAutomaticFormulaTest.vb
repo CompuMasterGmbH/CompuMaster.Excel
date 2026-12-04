@@ -103,10 +103,10 @@ Public Class OpenXmlAutomaticFormulaTest
 
             workbook.WriteCellFormula("Sheet1", 0, 2, "B1+1", False)
             If restoreFormula Then workbook.WriteCellFormula("Sheet1", 0, 2, "A1+1", False)
-            Dim indices = Await Task.Run(Function() snapshot.GetType().GetMethod("BuildIndices", flags).
+            Dim index = Await Task.Run(Function() snapshot.GetType().GetMethod("BuildIndex", flags).
                 Invoke(snapshot, New Object() {CancellationToken.None}))
-            Dim published = CBool(engine.GetMethod("PublishPreparedDependencyIndices", flags).
-                Invoke(workbook, New Object() {snapshot, indices, CancellationToken.None}))
+            Dim published = CBool(engine.GetMethod("PublishPreparedDependencyIndex", flags).
+                Invoke(workbook, New Object() {snapshot, index, CancellationToken.None}))
             Assert.That(published, [Is].False)
 
             workbook.WriteCellValue("Sheet1", 0, If(restoreFormula, 0, 1), 8.0)
@@ -214,8 +214,9 @@ Public Class OpenXmlAutomaticFormulaTest
         End Using
     End Sub
 
-    <Test>
-    Public Sub ResolvesTextReferencesAcrossOpenWorkbooksAndTracksSourceEdits()
+    <TestCase(False)>
+    <TestCase(True)>
+    Public Async Function ResolvesTextReferencesAcrossOpenWorkbooksAndTracksSourceEdits(prepareInBackground As Boolean) As Task
         Dim session As New ExcelFormulaSession()
         Dim sourcePath = TestEnvironment.FullPathOfExistingTestFile("test_data", "FormulaConformance", "FormulaReferenceSource.xlsx")
         Dim options = MakeOptions(session)
@@ -233,6 +234,10 @@ Public Class OpenXmlAutomaticFormulaTest
             target.WriteCellFormula("Sheet1", 0, 2, "SUM(OFFSET(" & singleCell & ",1,0,2,1))", False)
             target.WriteCellFormula("Sheet1", 0, 3, "INDEX(" & range & ",2)", False)
             target.RecalculateAll()
+            If prepareInBackground Then
+                source.RecalculateAll()
+                Assert.That(Await target.PrepareReverseDependencyIndexAsync(), [Is].True)
+            End If
             Assert.That(Enumerable.Range(0, 4).Select(Function(column) Result(target, column)), [Is].EqualTo({41.0, 126.0, 85.0, 42.0}))
 
             source.WriteCellValue("Source Data", 1, 0, 52.0)
@@ -244,7 +249,7 @@ Public Class OpenXmlAutomaticFormulaTest
                 Assert.That(target.LookupCellErrorValue("Sheet1", 0, column), [Is].EqualTo("#REF!"))
             Next
         End Using
-    End Sub
+    End Function
 
     <Test>
     Public Sub ReusesTheSessionDependencyGraphWhenExternalInputsChange()

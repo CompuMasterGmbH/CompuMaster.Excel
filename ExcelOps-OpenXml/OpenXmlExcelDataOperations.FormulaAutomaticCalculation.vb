@@ -10,7 +10,7 @@ Namespace ExcelOps
         Private ReadOnly _pendingCellEdits As New HashSet(Of FormulaLocation)
         Private _completeDependencyRevision As Long?
         Private _dependencyGraphVersion As Long
-        Private _preparedReverseDependencies As ReverseFormulaDependencies
+        Private _preparedReverseDependencies As PreparedDependencyIndex
 
         ''' <summary>Prepares the reverse formula dependency index on a background task.</summary>
         ''' <param name="cancellationToken">A token that cancels the preparation.</param>
@@ -24,8 +24,8 @@ Namespace ExcelOps
                     cancellationToken.ThrowIfCancellationRequested()
                     Dim preparation = CaptureDependencyIndexPreparation()
                     If preparation Is Nothing Then Return False
-                    Dim indices = preparation.BuildIndices(cancellationToken)
-                    Return PublishPreparedDependencyIndices(preparation, indices, cancellationToken)
+                    Dim index = preparation.BuildIndex(cancellationToken)
+                    Return PublishPreparedDependencyIndex(preparation, index, cancellationToken)
                 End Function, cancellationToken)
         End Function
 
@@ -37,26 +37,24 @@ Namespace ExcelOps
                 Dim available = OpenCalculationWorkbooks(Me, session)
                 If available.Any(Function(workbook) workbook.UsesAutomaticValueCalculation() AndAlso
                     workbook._completeDependencyRevision.GetValueOrDefault(-1) <> revision) Then Return Nothing
-                Dim graphs = available.Select(
-                    Function(workbook) (
-                        Workbook:=workbook,
-                        Version:=workbook._dependencyGraphVersion,
-                        Dependencies:=workbook._formulaDependencies.Values.Select(Function(dependency) dependency.CopyForIndex()).ToArray())
-                    ).ToArray()
-                Return New DependencyIndexPreparation(revision, graphs)
+                Dim graphs = available.Select(Function(workbook) (Workbook:=workbook, Version:=workbook._dependencyGraphVersion)).ToArray()
+                ' Only the active evaluation frame mutates a dependency record. Published records are replaced, never edited.
+                Dim dependencies = available.SelectMany(Function(workbook) workbook._formulaDependencies.Values).ToArray()
+                Return New DependencyIndexPreparation(revision, graphs, dependencies)
             End Using
         End Function
 
-        Private Function PublishPreparedDependencyIndices(preparation As DependencyIndexPreparation, indices As ReverseFormulaDependencies(),
-                                                          cancellationToken As CancellationToken) As Boolean
+        Private Function PublishPreparedDependencyIndex(preparation As DependencyIndexPreparation, index As ReverseFormulaDependencies,
+                                                        cancellationToken As CancellationToken) As Boolean
             Using LockWorkbookOperation()
                 cancellationToken.ThrowIfCancellationRequested()
                 If IsClosed OrElse If(_formulaSession?.Snapshot().Revision, 0L) <> preparation.SessionRevision OrElse
                     preparation.Graphs.Any(Function(graph) graph.Workbook.IsClosed OrElse graph.Workbook._dependencyGraphVersion <> graph.Version OrElse
                         (graph.Workbook.UsesAutomaticValueCalculation() AndAlso
                          graph.Workbook._completeDependencyRevision.GetValueOrDefault(-1) <> preparation.SessionRevision)) Then Return False
-                For index = 0 To indices.Length - 1
-                    preparation.Graphs(index).Workbook._preparedReverseDependencies = indices(index)
+                Dim prepared As New PreparedDependencyIndex With {.Index = index}
+                For Each graph In preparation.Graphs
+                    graph.Workbook._preparedReverseDependencies = prepared
                 Next
                 Return True
             End Using
@@ -69,16 +67,24 @@ Namespace ExcelOps
 
         Private NotInheritable Class DependencyIndexPreparation
             Friend ReadOnly SessionRevision As Long
-            Friend ReadOnly Graphs As (Workbook As OpenXmlExcelDataOperations, Version As Long, Dependencies As FormulaDependencies())()
+            Friend ReadOnly Graphs As (Workbook As OpenXmlExcelDataOperations, Version As Long)()
+            Private ReadOnly _dependencies As FormulaDependencies()
 
-            Friend Sub New(sessionRevision As Long, graphs As (Workbook As OpenXmlExcelDataOperations, Version As Long, Dependencies As FormulaDependencies())())
+            Friend Sub New(sessionRevision As Long, graphs As (Workbook As OpenXmlExcelDataOperations, Version As Long)(),
+                           dependencies As FormulaDependencies())
                 Me.SessionRevision = sessionRevision
                 Me.Graphs = graphs
+                _dependencies = dependencies
             End Sub
 
-            Friend Function BuildIndices(cancellationToken As CancellationToken) As ReverseFormulaDependencies()
-                Return Graphs.Select(Function(graph) New ReverseFormulaDependencies(graph.Dependencies, cancellationToken)).ToArray()
+            Friend Function BuildIndex(cancellationToken As CancellationToken) As ReverseFormulaDependencies
+                Return New ReverseFormulaDependencies(_dependencies, cancellationToken)
             End Function
+        End Class
+
+        Private NotInheritable Class PreparedDependencyIndex
+            ' All members of the calculation session see invalidation through the same object.
+            Friend Index As ReverseFormulaDependencies
         End Class
 
         Private Sub RecordCellEdit(sheetName As String, rowIndex As Integer, columnIndex As Integer, calculateOnEdit As Boolean)
@@ -105,6 +111,7 @@ Namespace ExcelOps
 
         Private Sub InvalidatePreparedDependencyIndex()
             _dependencyGraphVersion += 1
+            If _preparedReverseDependencies IsNot Nothing Then _preparedReverseDependencies.Index = Nothing
             _preparedReverseDependencies = Nothing
         End Sub
 
@@ -180,20 +187,15 @@ Namespace ExcelOps
                 Me.Cell = cell
             End Sub
 
-            Friend Function CopyForIndex() As FormulaDependencies
-                Dim copy As New FormulaDependencies(Cell) With {.IsVolatile = IsVolatile}
-                copy.Precedents.UnionWith(Precedents)
-                Return copy
-            End Function
         End Class
 
         Private NotInheritable Class ReverseFormulaDependencies
-            Private ReadOnly _dependencies As FormulaDependencies()
+            Friend ReadOnly Dependencies As FormulaDependencies()
             Private ReadOnly _cells As New Dictionary(Of FormulaLocation, List(Of Integer))
             Private ReadOnly _ranges As New Dictionary(Of FormulaLocation, List(Of (Bounds As FormulaPrecedent, Index As Integer)))
 
             Friend Sub New(dependencies As FormulaDependencies(), Optional cancellationToken As CancellationToken = Nothing)
-                _dependencies = dependencies
+                Me.Dependencies = dependencies
                 For index = 0 To dependencies.Length - 1
                     If (index Mod 256) = 0 Then cancellationToken.ThrowIfCancellationRequested()
                     For Each precedent In dependencies(index).Precedents
@@ -226,14 +228,14 @@ Namespace ExcelOps
                         If Not candidate.Bounds.Includes(changed) Then Continue For
                         ' Match the order of the dependency snapshot, including custom formula callbacks.
                         While nextExact < exactCount AndAlso exact(nextExact) <= candidate.Index
-                            include(_dependencies(exact(nextExact)).Cell)
+                            include(Dependencies(exact(nextExact)).Cell)
                             nextExact += 1
                         End While
-                        include(_dependencies(candidate.Index).Cell)
+                        include(Dependencies(candidate.Index).Cell)
                     Next
                 End If
                 While nextExact < exactCount
-                    include(_dependencies(exact(nextExact)).Cell)
+                    include(Dependencies(exact(nextExact)).Cell)
                     nextExact += 1
                 End While
             End Sub
@@ -258,7 +260,7 @@ Namespace ExcelOps
                 For Each item In _run.Dependencies
                     Dim workbook = item.Key.Workbook
                     Dim previous As FormulaDependencies = Nothing
-                    If workbook._preparedReverseDependencies IsNot Nothing AndAlso
+                    If workbook._preparedReverseDependencies?.Index IsNot Nothing AndAlso
                         workbook._formulaDependencies.TryGetValue(item.Key, previous) AndAlso
                         previous.IsVolatile = item.Value.IsVolatile AndAlso previous.Precedents.SetEquals(item.Value.Precedents) Then Continue For
                     workbook._formulaDependencies(item.Key) = item.Value
@@ -298,7 +300,11 @@ Namespace ExcelOps
                     Sub(location)
                         If affected.Add(location) Then queue.Enqueue(location)
                     End Sub
-                Dim dependencies = available.SelectMany(Function(workbook) workbook._formulaDependencies.Values).ToArray()
+                Dim prepared = _owner._preparedReverseDependencies
+                Dim reverse As ReverseFormulaDependencies = Nothing
+                If _run.FullyCalculated.Count = 0 AndAlso prepared?.Index IsNot Nothing AndAlso
+                    available.All(Function(workbook) workbook._preparedReverseDependencies Is prepared) Then reverse = prepared.Index
+                Dim dependencies = If(reverse?.Dependencies, available.SelectMany(Function(workbook) workbook._formulaDependencies.Values).ToArray())
                 For Each workbook In available
                     For Each location In workbook._pendingCellEdits
                         include(location)
@@ -311,18 +317,9 @@ Namespace ExcelOps
                 ' A small edit can finish before building an index pays for itself.
                 Const UnindexedChanges As Integer = 4
                 Dim visited = 0
-                Dim reverse As ReverseFormulaDependencies = Nothing
-                Dim usePrepared = _run.FullyCalculated.Count = 0 AndAlso
-                    available.All(Function(workbook) workbook._preparedReverseDependencies IsNot Nothing)
                 While queue.Count > 0
                     Dim changed = queue.Dequeue()
-                    If usePrepared Then
-                        For Each workbook In available
-                            workbook._preparedReverseDependencies.IncludeDependents(changed, include)
-                        Next
-                        Continue While
-                    End If
-                    If visited = UnindexedChanges AndAlso dependencies.Length > UnindexedChanges Then
+                    If reverse Is Nothing AndAlso visited = UnindexedChanges AndAlso dependencies.Length > UnindexedChanges Then
                         reverse = New ReverseFormulaDependencies(dependencies)
                     End If
                     visited += 1
