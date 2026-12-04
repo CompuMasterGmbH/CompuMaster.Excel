@@ -43,8 +43,10 @@ Namespace ExcelOps
                 cache.CacheFields Is Nothing OrElse cache.CacheHierarchies IsNot Nothing OrElse cache.Kpis IsNot Nothing OrElse
                 cache.TupleCache IsNot Nothing OrElse cache.MeasureGroups IsNot Nothing OrElse cache.CalculatedMembers IsNot Nothing Then Return False
             Dim connection = PivotSourceConnection(cache)
-            Return connection IsNot Nothing AndAlso connection.OlapProperties Is Nothing AndAlso
-                (connection.DatabaseProperties IsNot Nothing OrElse connection.TextProperties IsNot Nothing)
+            If connection Is Nothing OrElse If(connection.Deleted?.Value, False) OrElse
+                (connection.DatabaseProperties Is Nothing AndAlso connection.TextProperties Is Nothing) Then Return False
+            Dim metadata = ReadWorkbookConnection(connection)
+            Return Not metadata.IsOlap AndAlso Not metadata.ConnectsToDataModel
         End Function
 
         Private Function PrepareExternalPivotValues(cache As PivotCacheDefinition, sourceValues As Object(,)) As ExternalPivotValues

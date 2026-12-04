@@ -351,8 +351,10 @@ Partial Public Class OpenXmlExcelOpsTest
         AssertPivotValueComparisonTotal(workbook, totals.Sum())
     End Sub
 
-    <Test>
-    Public Sub RefreshExternalPivotTableKeepsWorkbookConnectionAndRejectsChangedHeaders()
+    <TestCase("flat")>
+    <TestCase("olap")>
+    <TestCase("model")>
+    Public Sub RefreshExternalPivotTableValidatesConnectionAndKeepsItsMetadata(sourceKind As String)
         Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite)
         Const cached = FormulaCalculationMode.UseCachedValueOnly
         Using original As New MemoryStream(), output As New MemoryStream()
@@ -365,12 +367,21 @@ Partial Public Class OpenXmlExcelOpsTest
                 workbook.SaveCopyTo(original, SaveOptionsForDisabledCalculationEngines.NoReset, recalculateWorkbook:=False)
             End Using
             original.Position = 0
-            Dim stored As String
             Using document = SpreadsheetDocument.Open(original, True)
                 Dim book = document.WorkbookPart
                 Dim connections = book.AddNewPart(Of ConnectionsPart)()
-                stored = "<connections xmlns=""http://schemas.openxmlformats.org/spreadsheetml/2006/main""><connection id=""1"" name=""Sales source"" type=""1"" refreshedVersion=""3""><dbPr connection=""Provider=Fixture"" command=""ReportData"" commandType=""2"" /></connection></connections>"
-                connections.Connections = New DocumentFormat.OpenXml.Spreadsheet.Connections(stored)
+                Dim connection As New DocumentFormat.OpenXml.Spreadsheet.Connection(
+                    New DocumentFormat.OpenXml.Spreadsheet.DatabaseProperties With {
+                        .Connection = "Provider=Fixture", .Command = "ReportData", .CommandType = 2UI
+                    }) With {.Id = 1UI, .Name = "Sales source", .Type = 1UI, .RefreshedVersion = CByte(3)}
+                If sourceKind = "olap" Then connection.AppendChild(New DocumentFormat.OpenXml.Spreadsheet.OlapProperties())
+                If sourceKind = "model" Then
+                    connection.AppendChild(New DocumentFormat.OpenXml.Spreadsheet.ConnectionExtensionList(
+                        New DocumentFormat.OpenXml.Spreadsheet.ConnectionExtension(New DocumentFormat.OpenXml.Office2013.Excel.Connection With {.Model = True}) With {
+                            .Uri = "{DE250136-89BD-433C-8126-D09CA5730AF9}"
+                        }))
+                End If
+                connections.Connections = New DocumentFormat.OpenXml.Spreadsheet.Connections(connection)
                 connections.Connections.Save()
                 Dim cache = book.PivotTableCacheDefinitionParts.Single().PivotCacheDefinition
                 cache.CacheSource = New DocumentFormat.OpenXml.Spreadsheet.CacheSource With {
@@ -380,8 +391,18 @@ Partial Public Class OpenXmlExcelOpsTest
             End Using
             original.Position = 0
             Using workbook As New OpenXmlExcelDataOperations(original, options)
-                Assert.That(workbook.GetPivotTables("Sheet1").Single().SourceConnectionName, [Is].EqualTo("Sales source"))
+                Dim info = workbook.GetPivotTables("Sheet1").Single()
+                Assert.That(info.SourceConnectionName, [Is].EqualTo("Sales source"))
+                Assert.That(info.SourceConnectionId, [Is].EqualTo(1UI))
+                Assert.That(workbook.GetWorkbookExternalData().Connections.Single().Id, [Is].EqualTo(info.SourceConnectionId))
                 Assert.Throws(Of NotSupportedException)(Sub() workbook.RefreshPivotTable("Sheet1", "SalesPivot", cached))
+                If sourceKind <> "flat" Then
+                    Assert.Throws(Of NotSupportedException)(Sub() workbook.RefreshExternalPivotTable("Sheet1", "SalesPivot", New Object(,) {
+                        {"Region", "Sales"}, {"East", 12}
+                    }))
+                    AssertPivotValueComparisonTotal(workbook, 11)
+                    Return
+                End If
                 Assert.Throws(Of ArgumentException)(Sub() workbook.RefreshExternalPivotTable("Sheet1", "SalesPivot", New Object(,) {
                     {"Sales", "Region"}, {7, "East"}
                 }))

@@ -936,7 +936,7 @@ reportWorkbook.RefreshPivotTable("Summary", "ControlPivot",
     FormulaCalculationMode.UseCachedValueOnly);
 ```
 
-Open XML uses the attached workbook's current data. For a classic report backed by a flat database or text connection, the application can retrieve the rows and call `RefreshExternalPivotTable`. The update rebuilds the cache and all reports that use it, keeping the Excel connection in the workbook. Use `GetPivotTables` to identify the connection by its stored ID and name.
+Open XML uses the attached workbook's current data. For a classic report backed by a flat database or text connection, the application can retrieve the rows and call `RefreshExternalPivotTable`. The update rebuilds the cache and all reports that use it, keeping the Excel connection in the workbook. Use `GetPivotTables` to identify the connection by its stored ID and name. The ID matches the connection returned by `GetWorkbookExternalData`.
 
 ```csharp
 workbook.RefreshExternalPivotTable("Summary", "SalesPivot", new object[,]
