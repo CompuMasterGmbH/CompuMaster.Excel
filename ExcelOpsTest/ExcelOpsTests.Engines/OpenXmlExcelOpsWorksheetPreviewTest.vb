@@ -264,6 +264,29 @@ Public Class OpenXmlExcelOpsWorksheetPreviewTest
         End Using
     End Sub
 
+    ' An unreadable rule scope leaves the viewport readable in its base styles.
+    <TestCase("A:A"), TestCase("#REF!")>
+    Public Sub UnreadableConditionalRuleScopeLeavesBaseFormatting(references As String)
+        Dim data = CreateWorkbook(
+            Sub(part, sheets)
+                Dim styles = part.AddNewPart(Of WorkbookStylesPart)()
+                styles.Stylesheet = New Stylesheet(New DifferentialFormats(New DifferentialFormat(RuleFill("FF0000FF"))))
+                Dim row As New Row(New Cell(New CellValue("5")) With {.CellReference = "A1"}) With {.RowIndex = 1UI}
+                Dim worksheet As New Worksheet(New SheetData(row),
+                    ConditionalGroup("A1", New ConditionalFormattingRule(New Formula("5")) With {
+                        .Type = ConditionalFormatValues.CellIs, .Operator = ConditionalFormattingOperatorValues.Equal, .Priority = 1, .FormatId = 0UI}),
+                    ConditionalGroup(references, New ConditionalFormattingRule(New Formula("A1>0")) With {
+                        .Type = ConditionalFormatValues.Expression, .Priority = 2, .FormatId = 0UI}))
+                AddWorksheet(part, sheets, "Overview", worksheet)
+            End Sub)
+
+        Using book As New OpenXmlExcelDataOperations(data, New ExcelDataOperationsOptions(WriteProtectionMode.ReadOnly))
+            Dim cell = book.ReadWorksheetPreview("Overview", 0, 0, 1, 1, showConditionalFormatting:=True).Cells.Single()
+            Assert.That(cell.Text, [Is].EqualTo("5"))
+            Assert.That(cell.BackgroundColor, [Is].Null)
+        End Using
+    End Sub
+
     Private Shared Function RuleFill(argb As String) As Fill
         Return New Fill(New PatternFill(New BackgroundColor With {.Rgb = argb}))
     End Function

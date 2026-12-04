@@ -566,7 +566,7 @@ Pass `showConditionalFormatting: true` to apply classic cell-value rules with li
 var preview = workbook.ReadWorksheetPreview("Summary", 0, 0, 30, 8, showConditionalFormatting: true);
 ```
 
-Formula-based rules, data bars, color scales, and icon sets require other views. If an applicable preview rule cannot be evaluated, the affected cell displays its base style. Use `GetDisplayedCellFormatting` to inspect styles supported by the full classic-rule evaluator, or open the workbook in Excel for rules outside engine coverage. The overload without `showConditionalFormatting` displays stored styles.
+Formula-based rules, data bars, color scales, and icon sets require other views. If an applicable preview rule cannot be evaluated, the affected cell displays its base style. If a rule has an unreadable range such as `#REF!`, the viewport uses base styles. Use `GetDisplayedCellFormatting` to inspect styles supported by the full classic-rule evaluator, or open the workbook in Excel for rules outside engine coverage. The overload without `showConditionalFormatting` displays stored styles.
 
 ### Read, copy, and customize styles
 

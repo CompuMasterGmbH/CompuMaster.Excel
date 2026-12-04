@@ -11,6 +11,7 @@ Namespace ExcelOps
             Dim result As New List(Of PreviewConditionalRule)
             For Each group In worksheet.Elements(Of ConditionalFormatting)()
                 Dim ranges = PreviewConditionalRanges(sheetName, group.SequenceOfReferences?.InnerText, intersects)
+                If ranges Is Nothing Then Return Array.Empty(Of PreviewConditionalRule)()
                 If ranges.Length = 0 Then Continue For
 
                 For Each rule In group.Elements(Of ConditionalFormattingRule)()
@@ -25,6 +26,7 @@ Namespace ExcelOps
             For Each extension In worksheet.Elements(Of WorksheetExtensionList)()
                 For Each group In extension.Descendants(Of Excel2010.ConditionalFormatting)()
                     Dim ranges = PreviewConditionalRanges(sheetName, group.GetFirstChild(Of OfficeExcel.ReferenceSequence)()?.InnerText, intersects)
+                    If ranges Is Nothing Then Return Array.Empty(Of PreviewConditionalRule)()
                     If ranges.Length = 0 Then Continue For
 
                     For Each rule In group.Elements(Of Excel2010.ConditionalFormattingRule)()
@@ -38,8 +40,13 @@ Namespace ExcelOps
         Private Shared Function PreviewConditionalRanges(sheetName As String, references As String,
                                                          intersects As Func(Of ExcelRange, Boolean)) As ExcelRange()
             If String.IsNullOrWhiteSpace(references) Then Return Array.Empty(Of ExcelRange)()
-            Return references.Split(CType(Nothing, Char()), StringSplitOptions.RemoveEmptyEntries).
-                Select(Function(reference) New ExcelRange(sheetName, reference)).Where(intersects).ToArray()
+            Try
+                Return references.Split(CType(Nothing, Char()), StringSplitOptions.RemoveEmptyEntries).
+                    Select(Function(reference) New ExcelRange(sheetName, reference)).Where(intersects).ToArray()
+            Catch ex As ArgumentException
+                ' An unreadable scope may overlap any visible cell. Use base formatting for this viewport.
+                Return Nothing
+            End Try
         End Function
 
         Private Shared Function PreviewConditionalMatcher(rule As ConditionalFormattingRule) As Func(Of Object, Boolean)
