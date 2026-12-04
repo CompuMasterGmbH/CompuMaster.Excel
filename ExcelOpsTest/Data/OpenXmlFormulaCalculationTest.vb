@@ -1362,6 +1362,38 @@ Public Class OpenXmlFormulaCalculationTest
         End Try
     End Sub
 
+    ' A fixed array must insert new cells in worksheet order and keep neighboring implicit cell addresses.
+    <Test>
+    Public Sub WritesNewFixedArrayCellsBetweenAndAfterExistingCells()
+        Dim original = CreateWorkbook()
+        Using stream As New MemoryStream()
+            stream.Write(original, 0, original.Length)
+            Using file = SpreadsheetDocument.Open(stream, True)
+                Dim sheet = file.WorkbookPart.Workbook.Sheets.Elements(Of Sheet)().First()
+                Dim part = DirectCast(file.WorkbookPart.GetPartById(sheet.Id.Value), WorksheetPart)
+                part.Worksheet = New Worksheet(New SheetData(
+                    New Row(
+                        New Cell With {.CellReference = "A2", .CellValue = New CellValue(10)},
+                        New Cell With {.CellReference = "B2", .CellFormula = New CellFormula("_xlfn.SEQUENCE(2,3)") With {
+                            .FormulaType = CellFormulaValues.Array, .Reference = "B2:D3"}},
+                        New Cell With {.CellReference = "D2"},
+                        New Cell With {.CellReference = "E2", .CellValue = New CellValue(50)},
+                        New Cell With {.CellValue = New CellValue(60)}) With {.RowIndex = 2UI},
+                    New Row(New Cell With {.CellReference = "A3", .CellValue = New CellValue(70)}, New ExtensionList()) With {.RowIndex = 3UI}))
+            End Using
+            Using workbook As New OpenXmlExcelDataOperations(stream.ToArray(), Options())
+                workbook.RecalculateAll()
+                Assert.That(ReadResult(workbook, "C2"), [Is].EqualTo(2.0))
+                Assert.That(ReadResult(workbook, "D2"), [Is].EqualTo(3.0))
+                Assert.That(ReadResult(workbook, "B3"), [Is].EqualTo(4.0))
+                Assert.That(ReadResult(workbook, "D3"), [Is].EqualTo(6.0))
+                Assert.That(ReadResult(workbook, "E2"), [Is].EqualTo(50.0))
+                Assert.That(ReadResult(workbook, "F2"), [Is].EqualTo(60.0))
+                Assert.That(ReadResult(workbook, "A3"), [Is].EqualTo(70.0))
+            End Using
+        End Using
+    End Sub
+
     <Test>
     Public Sub RecalculatesAndClearsTheWholeFixedArrayRange()
         Dim original = CreateWorkbook()

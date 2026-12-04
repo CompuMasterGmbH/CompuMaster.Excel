@@ -1,4 +1,7 @@
 ﻿Imports CompuMaster.Excel.ExcelOps
+Imports System.Reflection
+Imports System.Threading
+Imports System.Threading.Tasks
 Imports CompuMaster.Excel.ExcelOps.ExcelDataOperationsBase
 Imports CompuMaster.Excel.ExcelOps.ExcelDataOperationsOptions
 Imports NUnit.Framework
@@ -51,6 +54,67 @@ Public Class OpenXmlAutomaticFormulaTest
             Assert.That(Result(workbook, 5), [Is].EqualTo(40739.75))
         End Using
     End Sub
+
+    ' An edit that walks a longer chain must merge indexed cell and range dependents in their original order.
+    <TestCase(False)>
+    <TestCase(True)>
+    Public Async Function OrdersIndexedCellAndRangeDependentsAndEvaluatesEachOnce(prepareInBackground As Boolean) As Task
+        Dim session As New ExcelFormulaSession()
+        Dim calls As New List(Of Integer)
+        session.RegisterFunction("APP.ORDER",
+            Function(context, arguments)
+                calls.Add(CInt(arguments(0).Value))
+                Return arguments(1)
+            End Function)
+        Dim options = MakeOptions(session)
+        options.FormulaWorkbookName = "Indexed dependencies"
+        Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, options)
+            workbook.WriteCellValue("Sheet1", 0, 0, 2.0)
+            workbook.WriteCellValue("Sheet1", 1, 6, 10.0)
+            For column = 1 To 6
+                workbook.WriteCellFormula("Sheet1", 0, column, ExcelCell.LocalCellAddress(0, column - 1) & "+1", False)
+            Next
+            workbook.WriteCellFormula("Sheet1", 0, 7, "APP.ORDER(1,SUM(G1:G2))", False)
+            workbook.WriteCellFormula("Sheet1", 0, 8, "APP.ORDER(2,G1)", False)
+            workbook.WriteCellFormula("Sheet1", 0, 9, "APP.ORDER(3,G1+SUM(G1:G2))", False)
+            workbook.RecalculateAll()
+            If prepareInBackground Then Assert.That(Await workbook.PrepareReverseDependencyIndexAsync(), [Is].True)
+            calls.Clear()
+
+            workbook.WriteCellValue("Sheet1", 0, 0, 4.0)
+            Assert.That(calls, [Is].EqualTo({1, 2, 3}))
+            Assert.That(Enumerable.Range(7, 3).Select(Function(column) Result(workbook, column)),
+                        [Is].EqualTo({20.0, 10.0, 30.0}))
+        End Using
+    End Function
+
+    ' An edit and its reversal must both make an in-flight snapshot ineligible for publication.
+    <TestCase(False)>
+    <TestCase(True)>
+    Public Async Function RejectsAnIndexCapturedBeforeAFormulaEdit(restoreFormula As Boolean) As Task
+        Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, MakeOptions())
+            workbook.WriteCellFormula("Sheet1", 0, 2, "A1+1", False)
+            Assert.That(Await workbook.PrepareReverseDependencyIndexAsync(), [Is].False)
+            workbook.RecalculateAll()
+            Const flags = BindingFlags.Instance Or BindingFlags.NonPublic
+            Dim engine = GetType(OpenXmlExcelDataOperations)
+            Dim snapshot = engine.GetMethod("CaptureDependencyIndexPreparation", flags).Invoke(workbook, Nothing)
+            Assert.That(snapshot, [Is].Not.Null)
+
+            workbook.WriteCellFormula("Sheet1", 0, 2, "B1+1", False)
+            If restoreFormula Then workbook.WriteCellFormula("Sheet1", 0, 2, "A1+1", False)
+            Dim indices = Await Task.Run(Function() snapshot.GetType().GetMethod("BuildIndices", flags).
+                Invoke(snapshot, New Object() {CancellationToken.None}))
+            Dim published = CBool(engine.GetMethod("PublishPreparedDependencyIndices", flags).
+                Invoke(workbook, New Object() {snapshot, indices, CancellationToken.None}))
+            Assert.That(published, [Is].False)
+
+            workbook.WriteCellValue("Sheet1", 0, If(restoreFormula, 0, 1), 8.0)
+            Assert.That(Result(workbook, 2), [Is].EqualTo(9.0))
+            workbook.RecalculateAll()
+            Assert.That(Result(workbook, 2), [Is].EqualTo(9.0))
+        End Using
+    End Function
 
     ' The normalized results were verified with Excel's real clock and calculation modes.
     <Test>
@@ -110,8 +174,9 @@ Public Class OpenXmlAutomaticFormulaTest
         End Using
     End Sub
 
-    <Test>
-    Public Sub FollowsChangingIndirectTargetsThroughAnOffsetInBothCalculationModes()
+    <TestCase(False)>
+    <TestCase(True)>
+    Public Async Function FollowsChangingIndirectTargetsThroughAnOffsetInBothCalculationModes(prepareInBackground As Boolean) As Task
         Using workbook As New OpenXmlExcelDataOperations(DirectCast(Nothing, String), OpenMode.CreateFile, MakeOptions())
             workbook.WriteCellValue("Sheet1", 0, 0, "A2")
             workbook.WriteCellValue("Sheet1", 1, 0, 10.0)
@@ -120,6 +185,7 @@ Public Class OpenXmlAutomaticFormulaTest
             workbook.WriteCellFormula("Sheet1", 0, 2, "OFFSET(B1,0,0)", False)
             workbook.WriteCellFormula("Sheet1", 0, 3, "C1+1", False)
             workbook.RecalculateAll()
+            If prepareInBackground Then Assert.That(Await workbook.PrepareReverseDependencyIndexAsync(), [Is].True)
             Assert.That(Result(workbook, 3), [Is].EqualTo(11.0))
 
             workbook.WriteCellValue("Sheet1", 0, 0, "A3")
@@ -135,7 +201,7 @@ Public Class OpenXmlAutomaticFormulaTest
             workbook.RecalculateCell("Sheet1", 0, 3)
             Assert.That(Result(workbook, 3), [Is].EqualTo(41.0))
         End Using
-    End Sub
+    End Function
 
     <Test>
     Public Sub TracksCellsThatWereEmptyWhenAnAggregateWasLastEvaluated()

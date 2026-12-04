@@ -1,11 +1,85 @@
 ﻿Imports System.Runtime.CompilerServices
 
+Imports System.Threading
+Imports System.Threading.Tasks
+
 Namespace ExcelOps
 
     Partial Public Class OpenXmlExcelDataOperations
         Private ReadOnly _formulaDependencies As New Dictionary(Of FormulaLocation, FormulaDependencies)
         Private ReadOnly _pendingCellEdits As New HashSet(Of FormulaLocation)
         Private _completeDependencyRevision As Long?
+        Private _dependencyGraphVersion As Long
+        Private _preparedReverseDependencies As ReverseFormulaDependencies
+
+        ''' <summary>Prepares the reverse formula dependency index on a background task.</summary>
+        ''' <param name="cancellationToken">A token that cancels the preparation.</param>
+        ''' <returns>True if the index is ready for the captured calculation state.</returns>
+        ''' <remarks>Call after a full calculation with <see cref="ExcelDataOperationsOptions.CalculateOnCellEdit"/> enabled.
+        ''' This method uses the recorded dependencies and does not evaluate formulas or change cached formula results.
+        ''' It returns false when the required graph is unavailable or changes before the index is published.</remarks>
+        Public Function PrepareReverseDependencyIndexAsync(Optional cancellationToken As CancellationToken = Nothing) As Task(Of Boolean)
+            Return Task.Run(
+                Function()
+                    cancellationToken.ThrowIfCancellationRequested()
+                    Dim preparation = CaptureDependencyIndexPreparation()
+                    If preparation Is Nothing Then Return False
+                    Dim indices = preparation.BuildIndices(cancellationToken)
+                    Return PublishPreparedDependencyIndices(preparation, indices, cancellationToken)
+                End Function, cancellationToken)
+        End Function
+
+        Private Function CaptureDependencyIndexPreparation() As DependencyIndexPreparation
+            Using LockWorkbookOperation()
+                If IsClosed OrElse Not UsesAutomaticValueCalculation() Then Return Nothing
+                Dim session = _formulaSession?.Snapshot()
+                Dim revision = If(session?.Revision, 0L)
+                Dim available = OpenCalculationWorkbooks(Me, session)
+                If available.Any(Function(workbook) workbook.UsesAutomaticValueCalculation() AndAlso
+                    workbook._completeDependencyRevision.GetValueOrDefault(-1) <> revision) Then Return Nothing
+                Dim graphs = available.Select(
+                    Function(workbook) (
+                        Workbook:=workbook,
+                        Version:=workbook._dependencyGraphVersion,
+                        Dependencies:=workbook._formulaDependencies.Values.Select(Function(dependency) dependency.CopyForIndex()).ToArray())
+                    ).ToArray()
+                Return New DependencyIndexPreparation(revision, graphs)
+            End Using
+        End Function
+
+        Private Function PublishPreparedDependencyIndices(preparation As DependencyIndexPreparation, indices As ReverseFormulaDependencies(),
+                                                          cancellationToken As CancellationToken) As Boolean
+            Using LockWorkbookOperation()
+                cancellationToken.ThrowIfCancellationRequested()
+                If IsClosed OrElse If(_formulaSession?.Snapshot().Revision, 0L) <> preparation.SessionRevision OrElse
+                    preparation.Graphs.Any(Function(graph) graph.Workbook.IsClosed OrElse graph.Workbook._dependencyGraphVersion <> graph.Version OrElse
+                        (graph.Workbook.UsesAutomaticValueCalculation() AndAlso
+                         graph.Workbook._completeDependencyRevision.GetValueOrDefault(-1) <> preparation.SessionRevision)) Then Return False
+                For index = 0 To indices.Length - 1
+                    preparation.Graphs(index).Workbook._preparedReverseDependencies = indices(index)
+                Next
+                Return True
+            End Using
+        End Function
+
+        Private Shared Function OpenCalculationWorkbooks(owner As OpenXmlExcelDataOperations, session As ExcelFormulaSessionSnapshot) As OpenXmlExcelDataOperations()
+            Return If(session Is Nothing, {owner}, session.Workbooks.Values.OfType(Of OpenXmlExcelDataOperations)().
+                Where(Function(workbook) Not workbook.IsClosed).ToArray())
+        End Function
+
+        Private NotInheritable Class DependencyIndexPreparation
+            Friend ReadOnly SessionRevision As Long
+            Friend ReadOnly Graphs As (Workbook As OpenXmlExcelDataOperations, Version As Long, Dependencies As FormulaDependencies())()
+
+            Friend Sub New(sessionRevision As Long, graphs As (Workbook As OpenXmlExcelDataOperations, Version As Long, Dependencies As FormulaDependencies())())
+                Me.SessionRevision = sessionRevision
+                Me.Graphs = graphs
+            End Sub
+
+            Friend Function BuildIndices(cancellationToken As CancellationToken) As ReverseFormulaDependencies()
+                Return Graphs.Select(Function(graph) New ReverseFormulaDependencies(graph.Dependencies, cancellationToken)).ToArray()
+            End Function
+        End Class
 
         Private Sub RecordCellEdit(sheetName As String, rowIndex As Integer, columnIndex As Integer, calculateOnEdit As Boolean)
             Dim session = _formulaSession?.Snapshot()
@@ -13,7 +87,7 @@ Namespace ExcelOps
                 Not session.Workbooks.Values.OfType(Of OpenXmlExcelDataOperations)().Any(Function(workbook) workbook.LoadOptions.CalculateOnCellEdit)) Then Return
 
             Dim location As New FormulaLocation(Me, sheetName, rowIndex, columnIndex)
-            _formulaDependencies.Remove(location)
+            If _formulaDependencies.Remove(location) Then InvalidatePreparedDependencyIndex()
             _pendingCellEdits.Add(location)
             If calculateOnEdit Then
                 Dim calculation As New FormulaCalculation(Me)
@@ -25,7 +99,13 @@ Namespace ExcelOps
             _formulaDependencies.Clear()
             _pendingCellEdits.Clear()
             _completeDependencyRevision = Nothing
+            InvalidatePreparedDependencyIndex()
             _formulaSession?.InvalidateWorkbookDependencies()
+        End Sub
+
+        Private Sub InvalidatePreparedDependencyIndex()
+            _dependencyGraphVersion += 1
+            _preparedReverseDependencies = Nothing
         End Sub
 
         Private Function UsesAutomaticValueCalculation() As Boolean
@@ -47,6 +127,10 @@ Namespace ExcelOps
                 Me.Column = column
             End Sub
 
+            Friend Function WorksheetKey() As FormulaLocation
+                Return New FormulaLocation(Workbook, Sheet, -1, -1)
+            End Function
+
             ''' <inheritdoc/>
             Public Overloads Function Equals(other As FormulaLocation) As Boolean Implements IEquatable(Of FormulaLocation).Equals
                 Return Workbook Is other.Workbook AndAlso Row = other.Row AndAlso Column = other.Column AndAlso
@@ -65,19 +149,25 @@ Namespace ExcelOps
         End Structure
 
         Private Structure FormulaPrecedent
-            Private ReadOnly _start As FormulaLocation
+            Friend ReadOnly First As FormulaLocation
             Private ReadOnly _lastRow As Integer
             Private ReadOnly _lastColumn As Integer
 
             Friend Sub New(start As FormulaLocation, lastRow As Integer, lastColumn As Integer)
-                _start = start
+                First = start
                 _lastRow = lastRow
                 _lastColumn = lastColumn
             End Sub
 
+            Friend ReadOnly Property IsSingleCell As Boolean
+                Get
+                    Return First.Row = _lastRow AndAlso First.Column = _lastColumn
+                End Get
+            End Property
+
             Friend Function Includes(cell As FormulaLocation) As Boolean
-                Return _start.Workbook Is cell.Workbook AndAlso String.Equals(_start.Sheet, cell.Sheet, StringComparison.OrdinalIgnoreCase) AndAlso
-                    _start.Row <= cell.Row AndAlso cell.Row <= _lastRow AndAlso _start.Column <= cell.Column AndAlso cell.Column <= _lastColumn
+                Return First.Workbook Is cell.Workbook AndAlso String.Equals(First.Sheet, cell.Sheet, StringComparison.OrdinalIgnoreCase) AndAlso
+                    First.Row <= cell.Row AndAlso cell.Row <= _lastRow AndAlso First.Column <= cell.Column AndAlso cell.Column <= _lastColumn
             End Function
         End Structure
 
@@ -88,6 +178,64 @@ Namespace ExcelOps
 
             Friend Sub New(cell As FormulaLocation)
                 Me.Cell = cell
+            End Sub
+
+            Friend Function CopyForIndex() As FormulaDependencies
+                Dim copy As New FormulaDependencies(Cell) With {.IsVolatile = IsVolatile}
+                copy.Precedents.UnionWith(Precedents)
+                Return copy
+            End Function
+        End Class
+
+        Private NotInheritable Class ReverseFormulaDependencies
+            Private ReadOnly _dependencies As FormulaDependencies()
+            Private ReadOnly _cells As New Dictionary(Of FormulaLocation, List(Of Integer))
+            Private ReadOnly _ranges As New Dictionary(Of FormulaLocation, List(Of (Bounds As FormulaPrecedent, Index As Integer)))
+
+            Friend Sub New(dependencies As FormulaDependencies(), Optional cancellationToken As CancellationToken = Nothing)
+                _dependencies = dependencies
+                For index = 0 To dependencies.Length - 1
+                    If (index Mod 256) = 0 Then cancellationToken.ThrowIfCancellationRequested()
+                    For Each precedent In dependencies(index).Precedents
+                        If precedent.IsSingleCell Then
+                            AddDependent(_cells, precedent.First, index)
+                        Else
+                            AddDependent(_ranges, precedent.First.WorksheetKey(), (precedent, index))
+                        End If
+                    Next
+                Next
+            End Sub
+
+            Private Shared Sub AddDependent(Of T)(index As Dictionary(Of FormulaLocation, List(Of T)), key As FormulaLocation, entry As T)
+                Dim dependents As List(Of T) = Nothing
+                If Not index.TryGetValue(key, dependents) Then
+                    dependents = New List(Of T)
+                    index.Add(key, dependents)
+                End If
+                dependents.Add(entry)
+            End Sub
+
+            Friend Sub IncludeDependents(changed As FormulaLocation, include As Action(Of FormulaLocation))
+                Dim exact As List(Of Integer) = Nothing
+                Dim ranges As List(Of (Bounds As FormulaPrecedent, Index As Integer)) = Nothing
+                _cells.TryGetValue(changed, exact)
+                Dim nextExact = 0
+                Dim exactCount = If(exact?.Count, 0)
+                If _ranges.TryGetValue(changed.WorksheetKey(), ranges) Then
+                    For Each candidate In ranges
+                        If Not candidate.Bounds.Includes(changed) Then Continue For
+                        ' Match the order of the dependency snapshot, including custom formula callbacks.
+                        While nextExact < exactCount AndAlso exact(nextExact) <= candidate.Index
+                            include(_dependencies(exact(nextExact)).Cell)
+                            nextExact += 1
+                        End While
+                        include(_dependencies(candidate.Index).Cell)
+                    Next
+                End If
+                While nextExact < exactCount
+                    include(_dependencies(exact(nextExact)).Cell)
+                    nextExact += 1
+                End While
             End Sub
         End Class
 
@@ -104,18 +252,23 @@ Namespace ExcelOps
                 If Not _run.TrackDependencies Then Return
                 For Each workbook In _run.FullyCalculated
                     workbook._formulaDependencies.Clear()
+                    workbook.InvalidatePreparedDependencyIndex()
                     workbook._completeDependencyRevision = If(_run.Session?.Revision, 0L)
                 Next
                 For Each item In _run.Dependencies
-                    item.Key.Workbook._formulaDependencies(item.Key) = item.Value
+                    Dim workbook = item.Key.Workbook
+                    Dim previous As FormulaDependencies = Nothing
+                    If workbook._preparedReverseDependencies IsNot Nothing AndAlso
+                        workbook._formulaDependencies.TryGetValue(item.Key, previous) AndAlso
+                        previous.IsVolatile = item.Value.IsVolatile AndAlso previous.Precedents.SetEquals(item.Value.Precedents) Then Continue For
+                    workbook._formulaDependencies(item.Key) = item.Value
+                    workbook.InvalidatePreparedDependencyIndex()
                 Next
             End Sub
 
             Friend Sub RecalculateAfterEdit()
                 _run.AutomaticAfterEdit = True
-                Dim available = If(_run.Session Is Nothing, {_owner},
-                    _run.Session.Workbooks.Values.OfType(Of OpenXmlExcelDataOperations)().
-                        Where(Function(workbook) Not workbook.IsClosed).ToArray())
+                Dim available = OpenCalculationWorkbooks(_owner, _run.Session)
                 Dim automatic = New HashSet(Of OpenXmlExcelDataOperations)(available.Where(Function(workbook) workbook.UsesAutomaticValueCalculation()))
                 If automatic.Count = 0 Then Return
 
@@ -155,11 +308,35 @@ Namespace ExcelOps
                     If formula.IsVolatile Then include(formula.Cell)
                 Next
 
+                ' A small edit can finish before building an index pays for itself.
+                Const UnindexedChanges As Integer = 4
+                Dim visited = 0
+                Dim reverse As ReverseFormulaDependencies = Nothing
+                Dim usePrepared = _run.FullyCalculated.Count = 0 AndAlso
+                    available.All(Function(workbook) workbook._preparedReverseDependencies IsNot Nothing)
                 While queue.Count > 0
                     Dim changed = queue.Dequeue()
-                    For Each formula In dependencies
-                        If formula.Precedents.Any(Function(precedent) precedent.Includes(changed)) Then include(formula.Cell)
-                    Next
+                    If usePrepared Then
+                        For Each workbook In available
+                            workbook._preparedReverseDependencies.IncludeDependents(changed, include)
+                        Next
+                        Continue While
+                    End If
+                    If visited = UnindexedChanges AndAlso dependencies.Length > UnindexedChanges Then
+                        reverse = New ReverseFormulaDependencies(dependencies)
+                    End If
+                    visited += 1
+                    If reverse IsNot Nothing Then
+                        reverse.IncludeDependents(changed, include)
+                    Else
+                        For Each formula In dependencies
+                            For Each precedent In formula.Precedents
+                                If Not precedent.Includes(changed) Then Continue For
+                                include(formula.Cell)
+                                Exit For
+                            Next
+                        Next
+                    End If
                 End While
 
                 For Each location In affected

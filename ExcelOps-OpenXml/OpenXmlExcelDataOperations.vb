@@ -364,6 +364,7 @@ Namespace ExcelOps
                 _formulaDependencies.Clear()
                 _pendingCellEdits.Clear()
                 _completeDependencyRevision = Nothing
+                InvalidatePreparedDependencyIndex()
                 _formulaRanges.Clear()
                 _authoredDynamicMetadata = Nothing
                 _editedStyles = Nothing
@@ -402,6 +403,7 @@ Namespace ExcelOps
                     If IsClosed Then Return
                     If AutoCalculationEnabledWorkbookSetting <> value Then
                         _completeDependencyRevision = Nothing
+                        InvalidatePreparedDependencyIndex()
                         MarkUnsaved()
                     End If
                     Dim originalMode = If(WorkbookPart.Workbook.CalculationProperties?.CalculationMode?.Value, CalculateModeValues.Auto)
@@ -690,6 +692,8 @@ Namespace ExcelOps
         End Sub
 
         Private Shared Sub SaveWorksheet(worksheet As Worksheet, target As WorksheetPart)
+            If TrySavePlainWorksheet(worksheet, target) Then Return
+
             ' EPPlus 4 replaces worksheet content with unprefixed elements. Keep that
             ' content in SpreadsheetML even when the SDK writes an explicit root prefix.
             Using packaged As New MemoryStream()
@@ -724,6 +728,31 @@ Namespace ExcelOps
                 End Using
             End Using
         End Sub
+
+        Private Shared Function TrySavePlainWorksheet(worksheet As Worksheet, target As WorksheetPart) As Boolean
+            ' Opening the source part for writing can detach its loaded root.
+            If ReferenceEquals(worksheet.OpenXmlPart, target) OrElse worksheet.MCAttributes IsNot Nothing OrElse
+                worksheet.GetFirstChild(Of WorksheetExtensionList)() IsNot Nothing Then Return False
+            Dim spreadsheetNamespace = worksheet.NamespaceUri
+            Dim namespaces = worksheet.NamespaceDeclarations.ToList()
+            If namespaces.Any(Function(item) item.Key.Length = 0) Then Return False
+
+            ' Keep the SDK's namespace normalization for extension markup and locally declared namespaces.
+            For Each element In worksheet.Descendants()
+                If element.NamespaceUri <> spreadsheetNamespace OrElse TypeOf element Is OpenXmlUnknownElement OrElse
+                    element.MCAttributes IsNot Nothing OrElse element.NamespaceDeclarations.Any() Then Return False
+            Next
+
+            namespaces.Add(New KeyValuePair(Of String, String)(String.Empty, spreadsheetNamespace))
+            Using output = target.GetStream(FileMode.Create, FileAccess.Write), writer = OpenXmlWriter.Create(output)
+                writer.WriteStartElement(worksheet, worksheet.GetAttributes(), namespaces)
+                For Each child In worksheet.ChildElements
+                    writer.WriteElement(child)
+                Next
+                writer.WriteEndElement()
+            End Using
+            Return True
+        End Function
 
         Private Shared Function CalculationFeatureDisabled() As FeatureDisabledException
             Return New FeatureDisabledException("Calculation engine", "Initial formula evaluation requires the Open XML calculation module to be enabled.")

@@ -44,8 +44,7 @@ Namespace ExcelOps
             Dim currentIndex = -1
             Dim nextCell As Cell = Nothing
             For Each cell In row.Elements(Of Cell)()
-                currentIndex = If(cell.CellReference Is Nothing, currentIndex + 1,
-                                  New ExcelCell(Nothing, cell.CellReference.Value, ExcelCell.ValueTypes.All).ColumnIndex)
+                currentIndex = WorksheetCellColumn(cell, currentIndex)
                 If currentIndex = columnIndex Then Return cell
                 If currentIndex > columnIndex Then
                     nextCell = cell
@@ -58,6 +57,11 @@ Namespace ExcelOps
                 Return row.InsertBefore(result, row.GetFirstChild(Of ExtensionList)())
             End If
             Return row.InsertBefore(result, nextCell)
+        End Function
+
+        Private Shared Function WorksheetCellColumn(cell As Cell, previousColumn As Integer) As Integer
+            Return If(cell.CellReference Is Nothing, previousColumn + 1,
+                      New ExcelCell(Nothing, cell.CellReference.Value, ExcelCell.ValueTypes.All).ColumnIndex)
         End Function
 
         Private Function GetCell(sheetName As String, rowIndex As Integer, columnIndex As Integer) As Cell

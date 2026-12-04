@@ -201,6 +201,17 @@ Information Rights Management and sensitivity-label encryption require the corre
 
 - **Bessel functions.** Open XML follows the worksheet approximation for `BESSELJ` and `BESSELY` in the tested argument range. For example, `=BESSELJ(0,0)` returns approximately 1.00000000283141, and `=BESSELY(0.25,0)` returns approximately -0.9315730314941617. The evaluator uses a general numerical routine for very high orders or very small nonzero arguments with order above one. Results in those cases can differ from Excel. [BESSELJ](https://support.microsoft.com/en-us/excel/functions/besselj-function) [BESSELY](https://support.microsoft.com/en-us/excel/functions/bessely-function)
 
+### Prepare automatic calculation for interactive editing
+
+With `CalculateOnCellEdit` enabled, Open XML records formula dependencies during calculation and builds a reverse index on demand for larger edits. An application can also opt in to preparing the index after a full calculation.
+
+```csharp
+if (prepareIndex)
+    await workbook.PrepareReverseDependencyIndexAsync(cancellationToken);
+```
+
+The method builds the index from the recorded graph on a background task. Formula evaluation and writing formula results use the regular calculation path. If initial calculation was disabled, call `RecalculateAll()` through the application's workbook operation queue before preparing the index. Preparation can return `false` if the graph is incomplete, a dependency changes, or a workbook closes before publication. Edits and undo or redo operations that use the workbook APIs invalidate affected dependency information through the same engine paths.
+
 ### Choose a formula evaluation culture when opening workbooks
 
 **Formula syntax** defines how you write function names, argument separators and numeric literals. Use invariant formula text such as `SUM(1.5,2)` with `WriteCellFormula`. Open XML stores the formula in invariant syntax. In a German Excel interface with standard German separators, the user enters the same formula as `=SUMME(1,5;2)`. [Excel FormulaLocal reference](https://learn.microsoft.com/en-us/office/vba/api/excel.range.formulalocal)

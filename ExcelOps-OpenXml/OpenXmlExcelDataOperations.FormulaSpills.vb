@@ -1,5 +1,6 @@
 ﻿Imports DocumentFormat.OpenXml.Packaging
 Imports DocumentFormat.OpenXml.Spreadsheet
+Imports DocumentFormat.OpenXml
 
 Namespace ExcelOps
 
@@ -198,15 +199,18 @@ Namespace ExcelOps
                         Dim matrix = entry.Value
                         Dim bottom = oldRange.First.Row + If(matrix?.Rows, 1) - 1
                         Dim right = oldRange.First.Column + If(matrix?.Columns, 1) - 1
-                        For Each item In worksheet.Cells
-                            Dim row = item.Key.RowIndex
-                            Dim column = item.Key.ColumnIndex
-                            If item.Value.CellMetaIndex Is Nothing AndAlso oldRange.Contains(row, column) AndAlso (row > bottom OrElse column > right) AndAlso
-                                (item.Value.CellFormula Is Nothing OrElse IsSpillPlaceholder(item.Value)) Then
-                                item.Value.CellFormula = Nothing
-                                ClearStoredCellResult(item.Value)
-                            End If
-                        Next
+                        If bottom < oldRange.Last.Row OrElse right < oldRange.Last.Column Then
+                            For Each item In worksheet.Cells
+                                Dim row = item.Key.RowIndex
+                                Dim column = item.Key.ColumnIndex
+                                If item.Value.CellMetaIndex Is Nothing AndAlso oldRange.Contains(row, column) AndAlso
+                                   (row > bottom OrElse column > right) AndAlso
+                                   (item.Value.CellFormula Is Nothing OrElse IsSpillPlaceholder(item.Value)) Then
+                                    item.Value.CellFormula = Nothing
+                                    ClearStoredCellResult(item.Value)
+                                End If
+                            Next
+                        End If
                         If bottom <> oldRange.Last.Row OrElse right <> oldRange.Last.Column Then
                             Dim anchor = worksheet.Cells((oldRange.First.Row, oldRange.First.Column))
                             Dim address = ExcelCell.LocalCellAddress(oldRange.First.Row, oldRange.First.Column)
@@ -217,7 +221,7 @@ Namespace ExcelOps
                         End If
                     Next
 
-                    Dim data = GetSheetData(worksheet.Part)
+                    Dim insertion As SpillCellInsertion = Nothing
                     For Each entry In worksheet.SpillChildren.OrderBy(Function(item) item.Key.RowIndex).
                             ThenBy(Function(item) item.Key.ColumnIndex)
                         Dim row = entry.Key.RowIndex
@@ -226,7 +230,8 @@ Namespace ExcelOps
                         Dim matrix = worksheet.SpillResults(spill)
                         Dim cell As Cell = Nothing
                         If Not worksheet.Cells.TryGetValue(entry.Key, cell) Then
-                            cell = FindCell(FindRow(data, row, True), row, column, True)
+                            If insertion Is Nothing Then insertion = New SpillCellInsertion(GetSheetData(worksheet.Part))
+                            cell = insertion.GetOrInsert(row, column)
                         End If
                         WriteCachedResult(cell, If(matrix.At(row - spill.First.Row, column - spill.First.Column), 0.0))
                     Next
@@ -237,6 +242,37 @@ Namespace ExcelOps
                     Next
                 Next
             End Sub
+
+            Private NotInheritable Class SpillCellInsertion
+                Private ReadOnly _data As SheetData
+                Private _rowIndex As Integer = -1
+                Private _row As Row
+                Private _nextCell As Cell
+                Private _nextColumn As Integer
+                Private _extension As ExtensionList
+
+                Friend Sub New(data As SheetData)
+                    _data = data
+                End Sub
+
+                Friend Function GetOrInsert(row As Integer, column As Integer) As Cell
+                    ' Spill outputs arrive in worksheet order. Reuse the position within each row.
+                    If _rowIndex <> row Then
+                        _rowIndex = row
+                        _row = FindRow(_data, row, True)
+                        _extension = _row.GetFirstChild(Of ExtensionList)()
+                        _nextCell = _row.GetFirstChild(Of Cell)()
+                        _nextColumn = If(_nextCell Is Nothing, -1, WorksheetCellColumn(_nextCell, -1))
+                    End If
+                    While _nextCell IsNot Nothing AndAlso _nextColumn < column
+                        _nextCell = _nextCell.NextSibling(Of Cell)()
+                        If _nextCell IsNot Nothing Then _nextColumn = WorksheetCellColumn(_nextCell, _nextColumn)
+                    End While
+                    If _nextCell IsNot Nothing AndAlso _nextColumn = column Then Return _nextCell
+                    Dim cell As New Cell With {.CellReference = ExcelCell.LocalCellAddress(row, column)}
+                    Return _row.InsertBefore(cell, If(DirectCast(_nextCell, OpenXmlElement), _extension))
+                End Function
+            End Class
 
         End Class
 
