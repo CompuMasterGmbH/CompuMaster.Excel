@@ -19,6 +19,8 @@
     <Compile Include="..\TestAndDemoSpreadsheetPreview\Avalonia\WorkbookWindow.SheetCommands.cs" Link="WorkbookWindow.SheetCommands.cs" />
     <Compile Include="..\TestAndDemoSpreadsheetPreview\Avalonia\WorkbookWindows.cs" Link="WorkbookWindows.cs" />
     <Compile Include="..\TestAndDemoSpreadsheetPreview\PreviewSampleWorkbook.cs" Link="PreviewSampleWorkbook.cs" />
+    <EmbeddedResource Include="..\TestAndDemoSpreadsheetPreview\Avalonia\Assets\CompuMasterXlsx.png"
+                      LogicalName="SpreadsheetPreviewSample.CompuMasterXlsx.png" />
     <EmbeddedResource Include="..\TestAndDemoSpreadsheetPreview\Avalonia\DemoStrings.resx" Link="DemoStrings.resx"
                       LogicalName="SpreadsheetPreview.Avalonia.Demo.DemoStrings.resources" />
     <EmbeddedResource Include="..\TestAndDemoSpreadsheetPreview\Avalonia\DemoStrings.de.resx" Link="DemoStrings.de.resx"

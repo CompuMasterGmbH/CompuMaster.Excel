@@ -22,7 +22,7 @@ Open large files on a worker thread and assign the workbook on the Avalonia UI t
 
 The worksheet view is intended for tabular data. It displays the used area of visible worksheets with base cell styles, merged cells, and frozen rows and columns. Set `ShowFullGrid` to navigate into unused rows and columns, and use `SelectCell(rowIndex, columnIndex)` to jump to a zero-based address. Read `SelectionKind` and `SelectedRanges` to inspect the selection. Each rectangle uses zero-based inclusive coordinates, and a disjoint selection contains separate rectangles. The host can subscribe to `WorksheetContextRequested` to provide actions for the selected areas.
 
-The tab strip shows saved worksheet colors. Set `ShowWorksheetTabs` to `false` when the host supplies its own worksheet navigation, or set `ShowCellStatus` to `false` when the host supplies its own cell status. The host can provide add, rename, and delete commands for the tab strip. Workbook editing, conditional formatting, embedded drawings, charts, and print layout use separate engine APIs. The Avalonia grid currently displays base cell formats. See the [Open XML compatibility guide](../ExcelOps-OpenXml/COMPATIBILITY.md) for supported conditional formatting rules and visual styles.
+The tab strip shows saved worksheet colors. Set `ShowWorksheetTabs` to `false` when the host supplies its own worksheet navigation, or set `ShowCellStatus` to `false` when the host supplies its own cell status. The host can provide add, rename, and delete commands for the tab strip. Workbook editing, embedded drawings, charts, and print layout use separate engine APIs. Set `ShowConditionalFormatting` to `true` to display styles from classic cell-value rules with literal operands. For example, a rule can color values greater than 10. The control displays base formatting by default. See the [Open XML compatibility guide](../ExcelOps-OpenXml/COMPATIBILITY.md#preview-conditional-cell-formatting) for the behavior when rules overlap.
 
 ### Restrict the available commands
 
@@ -57,7 +57,7 @@ CompuMaster XLSX opens a blank workbook at startup. Use **File** to create, open
 - Use **Edit** to clear the active cell or recalculate the workbook. The status bar shows when a worksheet is ready, being edited, or protected, and identifies whole-row, whole-column, and whole-sheet selections.
 - Use **Window** to choose an open workbook. Press Ctrl+Tab to switch forward and Ctrl+Shift+Tab to switch backward.
 
-The command ribbon below the menu groups the demo commands into **Workbook**, **Cells**, and **Worksheet**. Use **Workbook** for file actions, recalculation, and workbook protection. Use **Cells** for clipboard actions and formatting, and **Worksheet** for adding a sheet, worksheet protection, and tab visibility. The app and worksheet preview select their English or German interface text from the current UI culture. Numeric input follows the current format culture. Formulas and number format codes use the workbook's invariant syntax.
+The command ribbon below the menu groups the demo commands into **Workbook**, **Cells**, and **Worksheet**. Use **Workbook** for file actions, recalculation, and workbook protection. Use **Cells** for clipboard actions and formatting, and **Worksheet** for adding a sheet, worksheet protection, and tab visibility. The app and worksheet preview select their English or German interface text from the current UI culture. Numeric input follows the current format culture. Formulas and number format codes use the workbook's invariant syntax. The app enables supported conditional formatting in the worksheet grid.
 
 The demo source accepts `WorkbookCommandOptions` when creating `WorkbookWindows`. Pass `useCompactToolbar: true` to build the compact toolbar with the toolbar mask. The default uses the ribbon mask. The demo omits empty menu groups and ribbon pages when commands are filtered.
 
@@ -88,13 +88,13 @@ The application accepts both the Office and CompuMaster extensions. New workbook
 | Macro-enabled template | `.xltm` | `.cmxltm` |
 | Add-in | `.xlam` | `.cmxlam` |
 
-Use **File > Set up file associations** from the installed application, or launch its executable with `--register-file-types`. Setup applies to the five CompuMaster extensions. Opening an associated file passes its path to the application.
+Use **File > Set up file associations** from the installed application, or launch its executable with `--register-file-types`. Setup applies to the five CompuMaster extensions. The app has separate application and workbook icons. Opening an associated file passes its path to the application.
 
 - **Windows:** Setup registers the app for the current user, sets the fallback handler for unclaimed extensions, and opens **Default apps**. Use that page to confirm or change an existing selection.
 - **Linux:** Setup installs per-user MIME types and a launcher with `xdg-mime`, then sets and checks the launcher for all five MIME types. Run setup in the desktop session.
 - **macOS:** Move the `.app` to a permanent location before running setup. The bundle declares the custom types and uses the native default app API on macOS 12 or later. macOS can ask for confirmation.
 
-For your own application, pass `OpenXmlWorkbookFileFormats.Office`, `.CompuMaster`, `.OfficeAndCompuMaster`, or a custom extension-to-kind mapping to `WorkbookFileDialogs` and to the engine options. Use `WindowsWorkbookFileAssociations` or `LinuxWorkbookFileAssociations` for custom per-user registrations. On macOS, declare your extensions and UTIs in your own app bundle, package the native helper, and pass those UTIs to `MacWorkbookFileAssociations.RegisterForCurrentUserAsync`.
+For your own application, pass `OpenXmlWorkbookFileFormats.Office`, `.CompuMaster`, `.OfficeAndCompuMaster`, or a custom extension-to-kind mapping to `WorkbookFileDialogs` and to the engine options. Use `WindowsWorkbookFileAssociations` or `LinuxWorkbookFileAssociations` for custom per-user registrations. The icon overloads accept an ICO document icon on Windows and PNG application and document icons on Linux. On macOS, declare your extensions and UTIs in your own app bundle, package the native helper, and pass those UTIs to `MacWorkbookFileAssociations.RegisterForCurrentUserAsync`.
 
 ```csharp
 var formats = new OpenXmlWorkbookFileFormats(
@@ -114,10 +114,6 @@ To run from source:
 ```console
 dotnet run --project TestAndDemoSpreadsheetPreview/Avalonia/SpreadsheetPreview.Avalonia.Demo.csproj
 ```
-
-### Open design tasks
-
-- [ ] Design the application icon and use it in the window, taskbar, and release packages.
 
 ## Run the Windows Forms compatibility example
 

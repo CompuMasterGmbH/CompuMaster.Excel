@@ -89,7 +89,7 @@ Namespace ExcelOps
         ''' <summary>Gets whether a stored formula has no saved result.</summary>
         Public ReadOnly Property IsFormulaResultMissing As Boolean
 
-        ''' <summary>Gets the stored base formatting, including inherited formatting.</summary>
+        ''' <summary>Gets the displayed formatting, including inherited formatting and any requested conditional formatting.</summary>
         ''' <remarks>Cells with the same style may share this detached description. Treat it as read-only.</remarks>
         Public ReadOnly Property Formatting As ExcelCellFormatting
 

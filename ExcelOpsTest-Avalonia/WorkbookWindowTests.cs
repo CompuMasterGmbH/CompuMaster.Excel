@@ -85,6 +85,22 @@ public sealed class WorkbookWindowTests
         }
     }
 
+    /// <summary>Verifies the demo uses its packaged icon and enables supported conditional formatting.</summary>
+    [AvaloniaTest]
+    public void DemoUsesItsIconAndEnablesConditionalFormatting()
+    {
+        var window = ShowWorkbookWindow();
+        try
+        {
+            Assert.That(window.Icon, Is.Not.Null);
+            Assert.That(Find<WorksheetPreviewControl>(window, "WorkbookGrid").ShowConditionalFormatting, Is.True);
+        }
+        finally
+        {
+            CloseWithoutSaving(window);
+        }
+    }
+
     /// <summary>Verifies the commands and workbook status occupy distinct rows and reflect an edit.</summary>
     [AvaloniaTest]
     public void ToolbarAndStatusHaveTheirOwnRows()

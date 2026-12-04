@@ -12,16 +12,17 @@ internal static class WorkbookFileAssociationSetup
     {
         var executable = Environment.ProcessPath ?? throw new InvalidOperationException(Get("FileAssociationInstallRequired"));
         var extensions = OpenXmlWorkbookFileFormats.CompuMaster.Extensions.Keys;
+        var assets = Path.Combine(AppContext.BaseDirectory, "Assets");
         if (OperatingSystem.IsWindows())
         {
             WindowsWorkbookFileAssociations.RegisterForCurrentUser(executable, WorkbookWindows.ApplicationName, ApplicationId,
-                extensions, setDefaultForUnclaimedExtensions: true);
+                extensions, setDefaultForUnclaimedExtensions: true, Path.Combine(assets, "Workbook.ico"));
             WindowsWorkbookFileAssociations.OpenDefaultAppsSettings();
         }
         else if (OperatingSystem.IsLinux())
         {
             await LinuxWorkbookFileAssociations.RegisterForCurrentUserAsync(executable, WorkbookWindows.ApplicationName,
-                ApplicationId, extensions);
+                ApplicationId, extensions, Path.Combine(assets, "CompuMasterXlsx.png"), Path.Combine(assets, "Workbook.png"));
         }
         else if (OperatingSystem.IsMacOS())
         {

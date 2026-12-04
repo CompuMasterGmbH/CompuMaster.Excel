@@ -6,6 +6,9 @@ Imports DocumentFormat.OpenXml
 Imports DocumentFormat.OpenXml.Packaging
 Imports DocumentFormat.OpenXml.Spreadsheet
 Imports NUnit.Framework
+Imports Color = System.Drawing.Color
+Imports Excel2010 = DocumentFormat.OpenXml.Office2010.Excel
+Imports OfficeExcel = DocumentFormat.OpenXml.Office.Excel
 
 <TestFixture>
 Public Class OpenXmlExcelOpsWorksheetPreviewTest
@@ -156,6 +159,120 @@ Public Class OpenXmlExcelOpsWorksheetPreviewTest
             End Using
         End Using
     End Sub
+
+    ' A preview may combine resolved rules, but an unresolved rule affects only its own cells.
+    <Test, SetCulture("en-US")>
+    Public Sub AppliesLiteralConditionalRulesInPriorityOrderUsingOnlyCachedValues()
+        Dim data = CreateWorkbook(
+            Sub(part, sheets)
+                Dim styles = part.AddNewPart(Of WorkbookStylesPart)()
+                styles.Stylesheet = New Stylesheet(New DifferentialFormats(
+                    New DifferentialFormat(RuleFill("FF008000"), New NumberingFormat With {.NumberFormatId = 164UI, .FormatCode = "0.00"}),
+                    New DifferentialFormat(RuleFill("FFFF0000"), New Font(New Bold())),
+                    New DifferentialFormat(RuleFill("FF0000FF"))))
+                Dim row As New Row(
+                    New Cell(New CellValue("5")) With {.CellReference = "A1"},
+                    New Cell(New CellValue("5")) With {.CellReference = "B1"},
+                    New Cell(New CellValue("5")) With {.CellReference = "C1"},
+                    New Cell(New CellFormula("2+3")) With {.CellReference = "D1"},
+                    New Cell(New CellValue("#N/A")) With {.CellReference = "E1", .DataType = CellValues.Error},
+                    New Cell(New CellFormula("1+1"), New CellValue("5")) With {.CellReference = "F1"},
+                    TextCell("G1", "Ready"),
+                    New Cell(New CellValue("1")) With {.CellReference = "H1", .DataType = CellValues.Boolean},
+                    New Cell(New CellValue("5")) With {.CellReference = "I1"},
+                    New Cell(New CellValue("5")) With {.CellReference = "J1"}) With {.RowIndex = 1UI}
+
+                Dim extendedRule As New Excel2010.ConditionalFormattingRule(New OfficeExcel.Formula("I1>0")) With {
+                    .Priority = 6, .Id = "{48B211A5-7399-470B-88C9-A9A3211334B2}"
+                }
+                extendedRule.SetAttribute(New OpenXmlAttribute("type", "", "expression"))
+                Dim extended As New Excel2010.ConditionalFormatting(extendedRule, New OfficeExcel.ReferenceSequence("I1"))
+                Dim extension As New WorksheetExtension(New Excel2010.ConditionalFormattings(extended)) With {
+                    .Uri = "{78C0D931-6437-407d-A8EE-F0AAD7539E65}"
+                }
+                Dim worksheet As New Worksheet(New SheetData(row),
+                    ConditionalGroup("A1:XFD1048576", New ConditionalFormattingRule(New Formula("0"), New Formula("10")) With {
+                        .Type = ConditionalFormatValues.CellIs, .Operator = ConditionalFormattingOperatorValues.Between, .Priority = 9, .FormatId = 1UI}),
+                    ConditionalGroup("A1:XFD1048576", New ConditionalFormattingRule(New Formula("3")) With {
+                        .Type = ConditionalFormatValues.CellIs, .Operator = ConditionalFormattingOperatorValues.GreaterThan, .Priority = 3, .FormatId = 0UI}),
+                    ConditionalGroup("A1", New ConditionalFormattingRule(New Formula("5")) With {
+                        .Type = ConditionalFormatValues.CellIs, .Operator = ConditionalFormattingOperatorValues.Equal, .Priority = 1, .FormatId = 2UI, .StopIfTrue = True}),
+                    ConditionalGroup("A1 B1", New ConditionalFormattingRule(New Formula("A1>0")) With {
+                        .Type = ConditionalFormatValues.Expression, .Priority = 5, .FormatId = 1UI}),
+                    ConditionalGroup("E1", New ConditionalFormattingRule(New Formula("""#N/A""")) With {
+                        .Type = ConditionalFormatValues.CellIs, .Operator = ConditionalFormattingOperatorValues.Equal, .Priority = 2, .FormatId = 2UI}),
+                    ConditionalGroup("G1", New ConditionalFormattingRule(New Formula("""ready""")) With {
+                        .Type = ConditionalFormatValues.CellIs, .Operator = ConditionalFormattingOperatorValues.Equal, .Priority = 7, .FormatId = 2UI}),
+                    ConditionalGroup("H1", New ConditionalFormattingRule(New Formula("TRUE")) With {
+                        .Type = ConditionalFormatValues.CellIs, .Operator = ConditionalFormattingOperatorValues.Equal, .Priority = 8, .FormatId = 2UI}),
+                    ConditionalGroup("J1", New ConditionalFormattingRule(New Formula("B1")) With {
+                        .Type = ConditionalFormatValues.CellIs, .Operator = ConditionalFormattingOperatorValues.Equal, .Priority = 4, .FormatId = 2UI}),
+                    New WorksheetExtensionList(extension))
+                AddWorksheet(part, sheets, "Overview", worksheet)
+            End Sub)
+
+        Using book As New OpenXmlExcelDataOperations(data, New ExcelDataOperationsOptions(WriteProtectionMode.ReadOnly))
+            Dim baseAppearance = book.ReadWorksheetPreview("Overview", 0, 0, 1, 10).Cells
+            Dim cells = book.ReadWorksheetPreview("Overview", 0, 0, 1, 10, showConditionalFormatting:=True).Cells.ToDictionary(Function(cell) cell.ColumnIndex)
+
+            Using Assert.EnterMultipleScope()
+                Assert.That(baseAppearance(2).Text, [Is].EqualTo("5"))
+                Assert.That(baseAppearance.All(Function(cell) Not cell.BackgroundColor.HasValue), [Is].True)
+                Assert.That(cells(0).BackgroundColor?.ToArgb(), [Is].EqualTo(Color.Blue.ToArgb()))
+                Assert.That(cells(0).Formatting.Bold, [Is].False)
+                Assert.That(cells(1).BackgroundColor, [Is].Null)
+                Assert.That(cells(1).Text, [Is].EqualTo("5"))
+                Assert.That(cells(2).BackgroundColor?.ToArgb(), [Is].EqualTo(Color.Green.ToArgb()))
+                Assert.That(cells(2).Formatting.Bold, [Is].True)
+                Assert.That(cells(2).Text, [Is].EqualTo("5.00"))
+                Assert.That(cells(3).IsFormulaResultMissing, [Is].True)
+                Assert.That(cells(3).BackgroundColor, [Is].Null)
+                Assert.That(cells(4).Text, [Is].EqualTo("#N/A"))
+                Assert.That(cells(4).BackgroundColor, [Is].Null)
+                Assert.That(cells(5).Formula, [Is].EqualTo("1+1"))
+                Assert.That(cells(5).Text, [Is].EqualTo("5.00"))
+                Assert.That(cells(6).BackgroundColor?.ToArgb(), [Is].EqualTo(Color.Blue.ToArgb()))
+                Assert.That(cells(7).BackgroundColor?.ToArgb(), [Is].EqualTo(Color.Blue.ToArgb()))
+                Assert.That(cells(8).BackgroundColor, [Is].Null)
+                Assert.That(cells(9).BackgroundColor, [Is].Null)
+                Assert.That(book.HasUnsavedChanges, [Is].False)
+                Assert.That(book.GetCellFormatting(New ExcelCell("Overview", "C1", ExcelCell.ValueTypes.All)).Bold, [Is].False)
+            End Using
+        End Using
+    End Sub
+
+    ' A merged cell can display an anchor that lies outside the requested rectangle.
+    <Test>
+    Public Sub FormatsVisibleMergedContentUsingTheAnchorRule()
+        Dim data = CreateWorkbook(
+            Sub(part, sheets)
+                Dim styles = part.AddNewPart(Of WorkbookStylesPart)()
+                styles.Stylesheet = New Stylesheet(New DifferentialFormats(New DifferentialFormat(RuleFill("FF0000FF"))))
+                Dim row As New Row(New Cell(New CellValue("5")) With {.CellReference = "A1"}) With {.RowIndex = 1UI}
+                Dim worksheet As New Worksheet(New SheetData(row),
+                    New MergeCells(New MergeCell With {.Reference = "A1:C3"}),
+                    ConditionalGroup("A1", New ConditionalFormattingRule(New Formula("5")) With {
+                        .Type = ConditionalFormatValues.CellIs, .Operator = ConditionalFormattingOperatorValues.Equal, .Priority = 1, .FormatId = 0UI}))
+                AddWorksheet(part, sheets, "Overview", worksheet)
+            End Sub)
+
+        Using book As New OpenXmlExcelDataOperations(data, New ExcelDataOperationsOptions(WriteProtectionMode.ReadOnly))
+            Dim preview = book.ReadWorksheetPreview("Overview", 1, 1, 2, 2, showConditionalFormatting:=True)
+            Dim anchor = preview.Cells.Single()
+            Assert.That((anchor.RowIndex, anchor.ColumnIndex), [Is].EqualTo((0, 0)))
+            Assert.That(anchor.BackgroundColor?.ToArgb(), [Is].EqualTo(Color.Blue.ToArgb()))
+        End Using
+    End Sub
+
+    Private Shared Function RuleFill(argb As String) As Fill
+        Return New Fill(New PatternFill(New BackgroundColor With {.Rgb = argb}))
+    End Function
+
+    Private Shared Function ConditionalGroup(references As String, rule As ConditionalFormattingRule) As ConditionalFormatting
+        Return New ConditionalFormatting(rule) With {
+            .SequenceOfReferences = New ListValue(Of StringValue) With {.InnerText = references}
+        }
+    End Function
 
     Private Shared Function CreateWorkbook(configure As Action(Of WorkbookPart, Sheets)) As Byte()
         Using stream As New MemoryStream()

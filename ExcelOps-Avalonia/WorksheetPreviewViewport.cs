@@ -12,7 +12,8 @@ internal readonly record struct PreviewAxisCell(int Index, double Offset, double
 
 internal readonly record struct PreviewMerge(PreviewCellAddress Anchor, PreviewCellAddress End, Rect Bounds);
 
-internal sealed class WorksheetPreviewReader(OpenXmlExcelDataOperations workbook, string name, int rowCount, int columnCount)
+internal sealed class WorksheetPreviewReader(OpenXmlExcelDataOperations workbook, string name, int rowCount, int columnCount,
+    bool showConditionalFormatting)
 {
     internal const int RowsPerRead = 64;
     internal const int ColumnsPerRead = 32;
@@ -32,7 +33,8 @@ internal sealed class WorksheetPreviewReader(OpenXmlExcelDataOperations workbook
             return block;
 
         block = workbook.ReadWorksheetPreview(name, start.Row, start.Column,
-            Math.Min(RowsPerRead, RowCount - start.Row), Math.Min(ColumnsPerRead, ColumnCount - start.Column));
+            Math.Min(RowsPerRead, RowCount - start.Row), Math.Min(ColumnsPerRead, ColumnCount - start.Column),
+            showConditionalFormatting);
         if (_blocks.Count >= MaxCachedBlocks)
             _blocks.Remove(_blockOrder.Dequeue());
 

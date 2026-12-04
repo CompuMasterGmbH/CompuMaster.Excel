@@ -558,6 +558,16 @@ formatting.SetRowHeight("Sheet1", 0, 24);
 
 The formatting applies to the XLSX output. The HTML exporter displays the style properties listed in the [engine guide](README.md).
 
+### Preview conditional cell formatting
+
+Pass `showConditionalFormatting: true` to apply classic cell-value rules with literal operands to the viewport. For example, a rule on `A1:A30` that compares the cell value with the number `10` can change the fill or font color of cells whose stored value exceeds 10. The preview uses cached formula results when available. It applies the rule order and the **Stop If True** setting.
+
+```csharp
+var preview = workbook.ReadWorksheetPreview("Summary", 0, 0, 30, 8, showConditionalFormatting: true);
+```
+
+Formula-based rules, data bars, color scales, and icon sets require other views. If an applicable preview rule cannot be evaluated, the affected cell displays its base style. Use `GetDisplayedCellFormatting` to inspect styles supported by the full classic-rule evaluator, or open the workbook in Excel for rules outside engine coverage. The overload without `showConditionalFormatting` displays stored styles.
+
 ### Read, copy, and customize styles
 
 Read a stored style with `GetCellFormatting`. The returned properties include inherited row and column styles. Read `FontStyleColor`, `FillStyleColor`, or a border's `StyleColor` to distinguish RGB, indexed and design colors and retain Excel's tint value. `CopyCellFormatting` transfers all stored formatting, including properties outside the typed patch. It also maps style records into a destination workbook.

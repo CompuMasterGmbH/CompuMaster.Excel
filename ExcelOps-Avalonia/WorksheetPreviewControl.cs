@@ -39,6 +39,10 @@ public sealed partial class WorksheetPreviewControl : UserControl
     public static readonly StyledProperty<bool> ShowFullGridProperty =
         AvaloniaProperty.Register<WorksheetPreviewControl, bool>(nameof(ShowFullGrid));
 
+    /// <summary>Identifies the <see cref="ShowConditionalFormatting"/> styled property.</summary>
+    public static readonly StyledProperty<bool> ShowConditionalFormattingProperty =
+        AvaloniaProperty.Register<WorksheetPreviewControl, bool>(nameof(ShowConditionalFormatting));
+
     /// <summary>Identifies the <see cref="ShowWorksheetTabs"/> styled property.</summary>
     public static readonly StyledProperty<bool> ShowWorksheetTabsProperty =
         AvaloniaProperty.Register<WorksheetPreviewControl, bool>(nameof(ShowWorksheetTabs), defaultValue: true);
@@ -271,6 +275,15 @@ public sealed partial class WorksheetPreviewControl : UserControl
         set => SetValue(ShowFullGridProperty, value);
     }
 
+    /// <summary>Gets or sets whether to show supported conditional cell styles.</summary>
+    /// <remarks>The default displays base styles. When enabled, classic cell-value comparisons with literal
+    /// operands can affect appearance using stored values. This property does not recalculate formulas.</remarks>
+    public bool ShowConditionalFormatting
+    {
+        get => GetValue(ShowConditionalFormattingProperty);
+        set => SetValue(ShowConditionalFormattingProperty, value);
+    }
+
     /// <summary>Gets or sets whether to show the worksheet tab bar. The default is <see langword="true"/>.</summary>
     /// <remarks>The host can assign <see cref="SelectedWorksheet"/> when the tab bar is hidden.</remarks>
     public bool ShowWorksheetTabs
@@ -379,7 +392,7 @@ public sealed partial class WorksheetPreviewControl : UserControl
             RefreshWorksheets(preservePosition: false);
         else if (change.Property == SelectedWorksheetProperty && !_updatingSelection && Workbook is not null)
             ApplyWorksheet(SelectedWorksheet, preservePosition: false);
-        else if (change.Property == ShowFullGridProperty && Workbook is not null)
+        else if ((change.Property == ShowFullGridProperty || change.Property == ShowConditionalFormattingProperty) && Workbook is not null)
             ApplyWorksheet(SelectedWorksheet, preservePosition: true);
         else if (change.Property == ShowWorksheetTabsProperty)
         {
@@ -621,7 +634,8 @@ public sealed partial class WorksheetPreviewControl : UserControl
                 _selectionPermissions = workbook.GetWorksheetAllowedActions(name);
                 _reader = new WorksheetPreviewReader(workbook, name,
                     ShowFullGrid ? FullGridRows : _sheet.RowCount,
-                    ShowFullGrid ? FullGridColumns : _sheet.ColumnCount);
+                    ShowFullGrid ? FullGridColumns : _sheet.ColumnCount,
+                    ShowConditionalFormatting);
             }
             catch (Exception ex) when (IsPreviewException(ex))
             {
