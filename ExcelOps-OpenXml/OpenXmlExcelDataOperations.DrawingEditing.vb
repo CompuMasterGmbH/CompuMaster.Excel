@@ -63,14 +63,8 @@ Namespace ExcelOps
             Dim id As UInteger
             EditWorksheetPackage(range.SheetName,
                 Sub(part)
-                    Dim drawing = part.DrawingsPart
-                    If drawing Is Nothing Then
-                        drawing = part.AddNewPart(Of DrawingsPart)()
-                        drawing.WorksheetDrawing = New Graphic.WorksheetDrawing()
-                        part.Worksheet.AddChild(New Drawing With {.Id = part.GetIdOfPart(drawing)})
-                    End If
-                    id = drawing.WorksheetDrawing.Descendants(Of Graphic.NonVisualDrawingProperties)().
-                        Select(Function(item) If(item.Id?.Value, 0UI)).DefaultIfEmpty().Max() + 1UI
+                    Dim drawing = GetOrCreateWorksheetDrawing(part)
+                    id = NextWorksheetDrawingId(drawing)
                     Dim image = AddDrawingImage(drawing, imageType, bytes)
                     Dim picture As New Graphic.Picture(
                         New Graphic.NonVisualPictureProperties(New Graphic.NonVisualDrawingProperties With {.Id = id, .Name = name, .Description = description},
@@ -448,6 +442,21 @@ Namespace ExcelOps
             ValidateFormattingRange(range)
             ValidateCoordinates(range.AddressEnd.RowIndex + 1, range.AddressEnd.ColumnIndex + 1)
         End Sub
+
+        Private Shared Function GetOrCreateWorksheetDrawing(worksheet As WorksheetPart) As DrawingsPart
+            Dim drawing = worksheet.DrawingsPart
+            If drawing Is Nothing Then
+                drawing = worksheet.AddNewPart(Of DrawingsPart)()
+                drawing.WorksheetDrawing = New Graphic.WorksheetDrawing()
+                worksheet.Worksheet.AddChild(New Drawing With {.Id = worksheet.GetIdOfPart(drawing)})
+            End If
+            Return drawing
+        End Function
+
+        Private Shared Function NextWorksheetDrawingId(drawing As DrawingsPart) As UInteger
+            Return drawing.WorksheetDrawing.Descendants(Of Graphic.NonVisualDrawingProperties)().
+                Select(Function(item) If(item.Id?.Value, 0UI)).DefaultIfEmpty().Max() + 1UI
+        End Function
 
         Private Shared Function CreateWorksheetObjectAnchor(range As ExcelRange, subject As OpenXmlElement) As Graphic.TwoCellAnchor
             Dim first = range.AddressStart

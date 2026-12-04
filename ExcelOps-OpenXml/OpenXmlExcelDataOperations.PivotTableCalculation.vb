@@ -13,17 +13,33 @@ Namespace ExcelOps
             If Not [Enum].IsDefined(GetType(FormulaCalculationMode), mode) Then Throw New ArgumentOutOfRangeException(NameOf(mode))
             Dim first = source.AddressStart
             Dim last = source.AddressEnd
-            If first.RowIndex >= last.RowIndex Then Throw New ArgumentException("Expected headers and at least one source row.", NameOf(source))
-            Dim dataRows = CLng(last.RowIndex - first.RowIndex)
+            Dim worksheet = GetWorksheetPart(source.SheetName)
+            Dim storedHeaders As String() = Nothing
+            If sourceName IsNot Nothing Then
+                Dim table = CurrentTable(FindTableForFiltering(worksheet, sourceName))
+                If If(table.HeaderRowCount?.Value, 1UI) = 0UI Then
+                    storedHeaders = table.TableColumns?.Elements(Of TableColumn)().Select(Function(column) DecodeText(column.Name?.Value)).ToArray()
+                    If storedHeaders Is Nothing OrElse storedHeaders.Length <> last.ColumnIndex - first.ColumnIndex + 1 Then
+                        Throw New IO.InvalidDataException("The headerless table has invalid column names.")
+                    End If
+                End If
+            End If
+            Dim offset = If(storedHeaders Is Nothing, 0, 1)
+            Dim dataRows = CLng(last.RowIndex - first.RowIndex) + offset
+            If dataRows < 1 Then Throw New ArgumentException("Expected headers and at least one source row.", NameOf(source))
             Dim fieldCount = last.ColumnIndex - first.ColumnIndex + 1
             Dim minimumCacheLength = dataRows * (7L + 4L * fieldCount)
             Dim partLimit = System.Math.Min(PackageLoadLimits.MaxXmlPartBytes, PackageLoadLimits.MaxXmlPartCharacters)
             If minimumCacheLength > partLimit OrElse (dataRows + 1) * fieldCount > Integer.MaxValue Then
                 Throw New IO.InvalidDataException("The PivotTable source cannot fit within the Open XML cache part limits.")
             End If
-            Dim worksheet = GetWorksheetPart(source.SheetName)
             Dim sharedStrings = WorkbookPart.SharedStringTablePart?.SharedStringTable?.Elements(Of SharedStringItem)().ToArray()
-            Dim values(last.RowIndex - first.RowIndex, last.ColumnIndex - first.ColumnIndex) As Object
+            Dim values(CInt(dataRows), fieldCount - 1) As Object
+            If storedHeaders IsNot Nothing Then
+                For column = 0 To storedHeaders.Length - 1
+                    values(0, column) = storedHeaders(column)
+                Next
+            End If
             Dim cells = EnumerateWorksheetCells(GetSheetData(worksheet)).
                 Where(Function(item) CellIsInRange(item.RowIndex, item.ColumnIndex, source)).ToArray()
             For Each item In cells
@@ -36,7 +52,7 @@ Namespace ExcelOps
                 If TypeOf value Is DateTime Then
                     value = CDbl(DirectCast(value, DateTime).ToOADate() - If(If(WorkbookPart.Workbook.WorkbookProperties?.Date1904?.Value, False), 1462, 0))
                 End If
-                values(item.RowIndex - first.RowIndex, item.ColumnIndex - first.ColumnIndex) = value
+                values(item.RowIndex - first.RowIndex + offset, item.ColumnIndex - first.ColumnIndex) = value
             Next
 
             Dim fields(values.GetUpperBound(1)) As String

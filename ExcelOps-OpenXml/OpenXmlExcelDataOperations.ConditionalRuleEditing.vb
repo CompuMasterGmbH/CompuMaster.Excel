@@ -25,6 +25,19 @@ Namespace ExcelOps
         ''' <returns>The assigned priority.</returns>
         Public Function SetConditionalFormattingRule(range As ExcelRange, rule As ExcelConditionalRule) As Integer
             ValidateFormattingRange(range)
+            Return SetConditionalRule(range.SheetName, WorksheetRuleAddress(range), rule)
+        End Function
+
+        ''' <summary>Creates or replaces a classic conditional-formatting rule across multiple areas.</summary>
+        ''' <param name="areas">Ordered, nonoverlapping areas on a single worksheet. Relative formulas use the first area's upper-left cell.</param>
+        ''' <param name="rule">The rule with priority zero to append or a positive priority to create or replace.</param>
+        ''' <returns>The assigned priority.</returns>
+        Public Function SetConditionalFormattingRuleForAreas(areas As IReadOnlyList(Of ExcelRange), rule As ExcelConditionalRule) As Integer
+            Dim ranges = ValidateWorksheetRuleAreas(areas)
+            Return SetConditionalRule(ranges(0).SheetName, String.Join(" ", ranges.Select(AddressOf WorksheetRuleAddress)), rule)
+        End Function
+
+        Private Function SetConditionalRule(sheetName As String, address As String, rule As ExcelConditionalRule) As Integer
             If rule Is Nothing Then Throw New ArgumentNullException(NameOf(rule))
             If rule.Priority < 0 Then Throw New ArgumentOutOfRangeException(NameOf(rule))
             Dim expression = String.Equals(rule.Type, "expression", StringComparison.OrdinalIgnoreCase)
@@ -38,11 +51,11 @@ Namespace ExcelOps
                 Throw New ArgumentException("Expected rule formula operands.", NameOf(rule))
             End If
             Using LockWorkbookOperation()
-                Dim part = GetWorksheetPart(range.SheetName)
+                Dim part = GetWorksheetPart(sheetName)
                 Dim worksheet = part.Worksheet
                 Dim existing = worksheet.Descendants(Of ConditionalFormattingRule)().ToArray()
                 Dim previous = If(rule.Priority = 0, Nothing, existing.SingleOrDefault(Function(item) If(item.Priority?.Value, 0) = rule.Priority))
-                If previous IsNot Nothing AndAlso previous.GetFirstChild(Of ExtensionList)() IsNot Nothing Then
+                If previous IsNot Nothing AndAlso previous.GetFirstChild(Of ConditionalFormattingRuleExtensionList)() IsNot Nothing Then
                     Throw UnsupportedOperation("Replacing conditional formatting with extensions")
                 End If
                 Dim priority = If(rule.Priority = 0, NextConditionalPriority(worksheet, existing), rule.Priority)
@@ -70,7 +83,6 @@ Namespace ExcelOps
                     replacement.FormatId = WorksheetStyleTransfer.AppendStyleRecord(styles.DifferentialFormats, differential)
                     _editedStyles = styles
                 End If
-                Dim address = WorksheetRuleAddress(range)
                 Dim group = worksheet.Elements(Of ConditionalFormatting)().FirstOrDefault(
                     Function(item) String.Equals(item.SequenceOfReferences?.InnerText, address, StringComparison.OrdinalIgnoreCase))
                 If group Is Nothing Then
@@ -99,7 +111,7 @@ Namespace ExcelOps
                 Dim part = GetWorksheetPart(sheetName)
                 Dim rule = part.Worksheet.Descendants(Of ConditionalFormattingRule)().SingleOrDefault(Function(item) If(item.Priority?.Value, 0) = priority)
                 If rule Is Nothing Then Return False
-                If rule.GetFirstChild(Of ExtensionList)() IsNot Nothing Then Throw UnsupportedOperation("Removing conditional formatting with extensions")
+                If rule.GetFirstChild(Of ConditionalFormattingRuleExtensionList)() IsNot Nothing Then Throw UnsupportedOperation("Removing conditional formatting with extensions")
                 RemoveClassicConditionalRule(rule)
                 _changedSheets.Add(part)
                 Return True

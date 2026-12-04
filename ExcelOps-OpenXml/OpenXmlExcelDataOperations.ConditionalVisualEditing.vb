@@ -70,7 +70,7 @@ Namespace ExcelOps
             End Select
             Return New ConditionalFormatValueObject With {
                 .Type = New ConditionalFormatValueObjectValues(ExcelStyleToken(value.Kind.ToString())),
-                .Val = text, .GreaterThanOrEqual = value.IncludeEqual
+                .Val = If(text Is Nothing, Nothing, New StringValue(text)), .GreaterThanOrEqual = value.IncludeEqual
             }
         End Function
 

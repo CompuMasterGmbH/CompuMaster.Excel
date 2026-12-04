@@ -71,7 +71,14 @@ Namespace ExcelOps
         Private Sub InstallWorksheetFilter(part As WorksheetPart, range As ExcelRange, previous As AutoFilter, replacement As AutoFilter,
                                            Optional referenceDate As DateTime? = Nothing, Optional candidateStyles As Stylesheet = Nothing)
             EnsureNoOtherFiltersInRange(part, range, Nothing)
-            Dim changes = PrepareValueFilterVisibility(range, previous, replacement, referenceDate, candidateStyles)
+            Dim advanced As ExcelRange = Nothing
+            If previous Is Nothing AndAlso If(part.Worksheet.SheetProperties?.FilterMode?.Value, False) Then
+                Dim saved = ReadAdvancedFilterRanges(range.SheetName)
+                If saved.HasValue Then advanced = saved.Value.DataRange
+            End If
+            If advanced IsNot Nothing Then EnsureNoOtherFiltersInRange(part, advanced, Nothing)
+            Dim changes = PrepareValueFilterVisibility(range, previous, replacement, referenceDate, candidateStyles, advanced)
+            If advanced IsNot Nothing Then changes.AddRange(PrepareAdvancedFilterVisibility(part, advanced, range, Nothing))
             If previous Is Nothing Then
                 part.Worksheet.AddChild(replacement)
             Else
@@ -166,6 +173,13 @@ Namespace ExcelOps
             If currentTablePart IsNot Nothing AndAlso FilterRowsOverlap(worksheetFilter, range) Then
                 Throw UnsupportedOperation("Applying table filters to rows shared with another active filter")
             End If
+            If currentTablePart IsNot Nothing AndAlso worksheetFilter Is Nothing AndAlso If(part.Worksheet.SheetProperties?.FilterMode?.Value, False) Then
+                Dim saved = ReadAdvancedFilterRanges(range.SheetName)
+                If saved.HasValue AndAlso range.AddressStart.RowIndex < saved.Value.DataRange.AddressEnd.RowIndex + 1 AndAlso
+                    saved.Value.DataRange.AddressStart.RowIndex < range.AddressEnd.RowIndex + 1 Then
+                    Throw UnsupportedOperation("Applying table filters to rows shared with an active advanced filter")
+                End If
+            End If
             If part.TableDefinitionParts.Any(Function(item) item IsNot currentTablePart AndAlso
                 FilterRowsOverlap(CurrentTable(item).GetFirstChild(Of AutoFilter)(), range)) Then
                 Throw UnsupportedOperation("Applying a filter to rows shared with another active table filter")
@@ -226,7 +240,7 @@ Namespace ExcelOps
 
         Private Function PrepareValueFilterVisibility(range As ExcelRange, previous As AutoFilter,
                                                        replacement As AutoFilter, referenceDate As DateTime?,
-                                                       candidateStyles As Stylesheet) As List(Of (Index As Integer, Hidden As Boolean))
+                                                       candidateStyles As Stylesheet, Optional priorAdvancedRange As ExcelRange = Nothing) As List(Of (Index As Integer, Hidden As Boolean))
             Dim result As New List(Of (Index As Integer, Hidden As Boolean))
             Dim data = GetSheetData(GetWorksheetPart(range.SheetName))
             Dim oldFilters = BuildFilterRowPredicate(range, previous)
@@ -235,7 +249,9 @@ Namespace ExcelOps
             For rowIndex = range.AddressStart.RowIndex + 1 To range.AddressEnd.RowIndex
                 Dim row = FindRow(data, rowIndex, False)
                 Dim oldHidden = If(row?.Hidden?.Value, False)
-                Dim keepHidden = oldHidden AndAlso oldFilters(rowIndex)
+                Dim inPriorAdvanced = priorAdvancedRange IsNot Nothing AndAlso rowIndex > priorAdvancedRange.AddressStart.RowIndex AndAlso
+                    rowIndex <= priorAdvancedRange.AddressEnd.RowIndex
+                Dim keepHidden = oldHidden AndAlso Not inPriorAdvanced AndAlso oldFilters(rowIndex)
                 Dim hide = keepHidden OrElse outline.Contains(rowIndex) OrElse Not newFilters(rowIndex)
                 If oldHidden <> hide Then result.Add((rowIndex, hide))
             Next

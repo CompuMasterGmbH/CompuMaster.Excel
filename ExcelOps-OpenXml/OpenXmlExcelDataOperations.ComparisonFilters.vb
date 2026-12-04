@@ -150,6 +150,8 @@ Namespace ExcelOps
                     tests.Add(BuildDynamicFilterTest(range, column, refreshThresholds, today))
                 ElseIf IsVisualFilterColumn(column) Then
                     tests.Add(BuildVisualFilterTest(range, column, If(candidateStyles, CurrentStyles)))
+                ElseIf IsDateGroupFilterColumn(column) Then
+                    tests.Add(BuildDateGroupFilterTest(range, column))
                 ElseIf custom Is Nothing Then
                     Dim standalone As New AutoFilter(column.CloneNode(True))
                     Dim values = PrepareFilterLookups(ReadValueFilterCriteria(standalone))

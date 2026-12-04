@@ -98,7 +98,22 @@ Namespace ExcelOps
                             modified.Add(sheet)
                         Next
                         Dim commonCache As (Id As UInteger, Part As PivotTableCacheDefinitionPart) = Nothing
-                        If sharedAxes IsNot Nothing Then commonCache = WritePivotCache(book, operations(0).Report, sharedAxes, cacheExtensions)
+                        Dim timelineDates As New Dictionary(Of String, (First As DateTime, Last As DateTime))(StringComparer.OrdinalIgnoreCase)
+                        If sharedAxes IsNot Nothing Then
+                            commonCache = WritePivotCache(book, operations(0).Report, sharedAxes, cacheExtensions)
+                            Dim timeFields = If(controls, Array.Empty(Of PivotControl)()).Where(Function(control) control.IsTimeline).
+                                Select(Function(control) control.SourceField).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
+                            If timeFields.Length > 0 Then
+                                Dim sharedCache = commonCache.Part.PivotCacheDefinition
+                                Dim fields = sharedCache.CacheFields.Elements(Of CacheField)().ToArray()
+                                Dim date1904 = If(book.Workbook.WorkbookProperties?.Date1904?.Value, False)
+                                For Each name In timeFields
+                                    Dim fieldIndex = PivotFieldIndex(operations(0).Report.Fields, name)
+                                    timelineDates.Add(name, ReadPivotTimelineDates(fields(fieldIndex), date1904, rewriteItems:=True))
+                                Next
+                                sharedCache.Save()
+                            End If
+                        End If
                         For Each operation In operations
                             Dim report = operation.Report
                             If report Is Nothing Then Continue For
@@ -115,7 +130,7 @@ Namespace ExcelOps
                         prepareCharts?.Invoke(book)
                         RefreshPivotCharts(book, reports)
                         If controls IsNot Nothing AndAlso controls.Length > 0 Then
-                            SavePivotControlSelections(book, controls, reports, sharedAxes)
+                            SavePivotControlSelections(book, controls, reports, sharedAxes, timelineDates)
                         End If
                         For Each sheet In modified
                             SaveWorksheet(sheet.Worksheet, sheet)
