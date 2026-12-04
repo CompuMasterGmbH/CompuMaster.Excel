@@ -5,8 +5,14 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <Product>CompuMaster XLSX</Product>
+    <ApplicationIcon>Assets/CompuMasterXlsx.ico</ApplicationIcon>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Assets/CompuMasterXlsx.png" LogicalName="SpreadsheetPreviewSample.CompuMasterXlsx.png" />
+    <None Update="Assets/CompuMasterXlsx.png;Assets/Workbook.png;Assets/Workbook.ico"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia.Desktop" Version="12.1.4" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.4" />

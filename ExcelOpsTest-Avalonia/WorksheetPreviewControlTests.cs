@@ -373,6 +373,66 @@ public sealed class WorksheetPreviewControlTests
         }
     }
 
+    /// <summary>Verifies optional conditional fills in rendered cells and recalculation-free refresh after a value change.</summary>
+    [AvaloniaTest]
+    public void RendersConditionalFillsOnlyWhenEnabledAndRefreshesThemAfterEdits()
+    {
+        const string sheet = "Sheet1";
+        using var workbook = new OpenXmlExcelDataOperations((string?)null, ExcelDataOperationsBase.OpenMode.CreateFile,
+            new ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite));
+        var firstCell = new ExcelCell(sheet, "A1", ExcelCell.ValueTypes.All);
+        var fill = Color.FromRgb(243, 145, 37);
+        workbook.WriteRangeValues(firstCell, new object[,] { { 7 }, { 12 } });
+        workbook.SetConditionalFormattingRule(new ExcelRange(sheet, "A1:A2"), new ExcelConditionalRule
+        {
+            Type = "cellIs",
+            Comparison = ExcelRuleOperator.GreaterThan,
+            Formula1 = "10",
+            Formatting = new ExcelCellFormatting { FillColor = System.Drawing.Color.FromArgb(fill.R, fill.G, fill.B) },
+        });
+        var rowHeight = workbook.ReadWorksheetPreview(sheet, 0, 0, 2, 1).RowHeights[0];
+        var control = new WorksheetPreviewControl { Workbook = workbook };
+        var window = Show(control);
+        try
+        {
+            var grid = Find<Control>(control, "WorksheetGrid");
+            var origin = grid.TranslatePoint(default, window) ?? throw new AssertionException("The worksheet grid is not attached.");
+            var scale = window.RenderScaling;
+            PixelRect FillRegion(double rowTop) => new(
+                (int)((origin.X + WorksheetPreviewGrid.RowHeaderWidth + 4) * scale),
+                (int)((origin.Y + WorksheetPreviewGrid.ColumnHeaderHeight + rowTop + 3) * scale),
+                (int)(20 * scale), (int)(6 * scale));
+
+            void AssertFills(bool first, bool second)
+            {
+                Dispatcher.UIThread.RunJobs();
+                using var frame = CaptureFrame(window);
+                Assert.That(ContainsOpaqueColor(frame, fill, FillRegion(0)), Is.EqualTo(first), "A1 fill");
+                Assert.That(ContainsOpaqueColor(frame, fill, FillRegion(rowHeight)), Is.EqualTo(second), "A2 fill");
+            }
+
+            Assert.That(control.ShowConditionalFormatting, Is.False);
+            AssertFills(false, false);
+            control.SelectCell(1, 0);
+
+            control.ShowConditionalFormatting = true;
+            AssertFills(false, true);
+            Assert.That(control.ActiveCellAddress, Is.EqualTo("A2"));
+
+            workbook.WriteRangeValues(firstCell, new object[,] { { 11 }, { 8 } });
+            control.Refresh();
+            AssertFills(true, false);
+            Assert.That(control.ActiveCellAddress, Is.EqualTo("A2"));
+
+            control.ShowConditionalFormatting = false;
+            AssertFills(false, false);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
     private static WriteableBitmap CaptureFrame(Window window) => window.CaptureRenderedFrame()
         ?? throw new AssertionException("Avalonia produced no preview frame.");
 

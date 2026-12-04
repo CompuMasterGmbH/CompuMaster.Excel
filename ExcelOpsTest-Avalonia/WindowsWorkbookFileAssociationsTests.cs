@@ -42,6 +42,37 @@ public sealed class WindowsWorkbookFileAssociationsTests
             Is.EqualTo($"\"{Path.GetFullPath(movedApplication)}\" \"%1\""));
     }
 
+    /// <summary>Verifies associated files can use their own icon independently of the application.</summary>
+    [Test]
+    public void DocumentIconIsIndependentFromTheApplicationIcon()
+    {
+        var root = new TestRegistry();
+        var icon = Path.Combine(Path.GetTempPath(), "Workbook, document icon.ico");
+        root.Apply(WorkbookFileAssociationRegistration.Create(Executable, DisplayName, ApplicationId, [".cmxlsx"], icon));
+
+        var capabilities = (string)root.UserValues[(RegisteredApplications, DisplayName)];
+        var programId = root.UserValues[(capabilities + @"\FileAssociations", ".cmxlsx")];
+        var defaultIcon = ($@"{Classes}\{programId}\DefaultIcon", string.Empty);
+        var applicationIcon = $"\"{Path.GetFullPath(Executable)}\",0";
+        Assert.That(root.UserValues[defaultIcon], Is.EqualTo($"\"{Path.GetFullPath(icon)}\",0"));
+        Assert.That(root.UserValues[(capabilities, "ApplicationIcon")], Is.EqualTo(applicationIcon));
+
+        root.Apply(CreatePlan([".cmxlsx"]));
+        Assert.That(root.UserValues[defaultIcon], Is.EqualTo(applicationIcon));
+    }
+
+    /// <summary>Verifies an icon can only be loaded from a fully qualified icon-bearing file path.</summary>
+    [Test]
+    public void RejectsMalformedDocumentIconPaths()
+    {
+        Assert.That(() => WorkbookFileAssociationRegistration.Create(Executable, DisplayName, ApplicationId, [".cmxlsx"],
+            "relative.ico"), Throws.TypeOf<ArgumentException>());
+        Assert.That(() => WorkbookFileAssociationRegistration.Create(Executable, DisplayName, ApplicationId, [".cmxlsx"],
+            Path.Combine(Path.GetTempPath(), "Workbook.png")), Throws.TypeOf<ArgumentException>());
+        Assert.That(() => WorkbookFileAssociationRegistration.Create(Executable, DisplayName, ApplicationId, [".cmxlsx"],
+            Path.Combine(Path.GetTempPath(), "Workbook%1.ico")), Throws.TypeOf<ArgumentException>());
+    }
+
     /// <summary>Verifies opt-in fallback defaults leave both registry scopes and user choices intact.</summary>
     [Test]
     public void DefaultSetupClaimsOnlyExtensionsWithoutAnotherDefault()

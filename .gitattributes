@@ -4,6 +4,7 @@
 *.gif binary
 *.gz binary
 *.ico binary
+*.icns binary
 *.jpg binary
 *.jpeg binary
 *.png binary

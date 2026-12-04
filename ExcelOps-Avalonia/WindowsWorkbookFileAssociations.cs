@@ -29,12 +29,24 @@ public static class WindowsWorkbookFileAssociations
     /// <exception cref="FileNotFoundException">The executable does not exist.</exception>
     /// <exception cref="InvalidOperationException">The display name is already registered for another application.</exception>
     public static void RegisterForCurrentUser(string executablePath, string applicationDisplayName, string applicationId,
-        IEnumerable<string> extensions, bool setDefaultForUnclaimedExtensions = false)
+        IEnumerable<string> extensions, bool setDefaultForUnclaimedExtensions = false) =>
+        RegisterForCurrentUser(executablePath, applicationDisplayName, applicationId, extensions,
+            setDefaultForUnclaimedExtensions, documentIconPath: null);
+
+    /// <inheritdoc cref="RegisterForCurrentUser(string, string, string, IEnumerable{string}, bool)"/>
+    /// <param name="documentIconPath">The full path to an installed icon file (.ico, .exe, or .dll) for associated documents,
+    /// or <see langword="null"/> to use the application executable's icon. The application icon is unchanged.</param>
+    /// <exception cref="FileNotFoundException">The executable or the supplied icon file does not exist.</exception>
+    public static void RegisterForCurrentUser(string executablePath, string applicationDisplayName, string applicationId,
+        IEnumerable<string> extensions, bool setDefaultForUnclaimedExtensions, string? documentIconPath)
     {
         EnsureWindows();
-        var registration = WorkbookFileAssociationRegistration.Create(executablePath, applicationDisplayName, applicationId, extensions);
+        var registration = WorkbookFileAssociationRegistration.Create(executablePath, applicationDisplayName, applicationId,
+            extensions, documentIconPath);
         if (!File.Exists(executablePath))
             throw new FileNotFoundException("The workbook application executable does not exist.", executablePath);
+        if (documentIconPath is not null && !File.Exists(documentIconPath))
+            throw new FileNotFoundException("The workbook document icon does not exist.", documentIconPath);
 
         using var user = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Default);
         using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Default);
@@ -85,14 +97,17 @@ internal sealed class WorkbookFileAssociationRegistration
     private const string ExplorerExtensionsKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts";
 
     private readonly string _executablePath;
+    private readonly string _documentIconPath;
     private readonly string _displayName;
     private readonly string _capabilitiesKey;
     private readonly string _progId;
     private readonly string[] _extensions;
 
-    private WorkbookFileAssociationRegistration(string executablePath, string displayName, string applicationId, string[] extensions)
+    private WorkbookFileAssociationRegistration(string executablePath, string displayName, string applicationId, string[] extensions,
+        string? documentIconPath)
     {
         _executablePath = executablePath;
+        _documentIconPath = documentIconPath ?? executablePath;
         _displayName = displayName;
         _capabilitiesKey = $@"Software\CompuMaster\Excel\WorkbookAssociations\{applicationId}\Capabilities";
         // An application-specific ProgID also keeps arbitrary application IDs out of Classes.
@@ -102,7 +117,7 @@ internal sealed class WorkbookFileAssociationRegistration
     }
 
     internal static WorkbookFileAssociationRegistration Create(string executablePath, string applicationDisplayName,
-        string applicationId, IEnumerable<string> extensions)
+        string applicationId, IEnumerable<string> extensions, string? documentIconPath = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(executablePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(applicationDisplayName);
@@ -113,6 +128,13 @@ internal sealed class WorkbookFileAssociationRegistration
             executablePath.Contains('"') || executablePath.Contains('%') ||
             !string.Equals(Path.GetExtension(executablePath), ".exe", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Expected a fully qualified .exe path without quotes or percent signs.", nameof(executablePath));
+
+        if (documentIconPath is not null &&
+            (!Path.IsPathFullyQualified(documentIconPath) || documentIconPath.Any(char.IsControl) ||
+             documentIconPath.Contains('"') || documentIconPath.Contains('%') ||
+             Path.GetExtension(documentIconPath).ToLowerInvariant() is not (".ico" or ".exe" or ".dll")))
+            throw new ArgumentException("Expected a fully qualified .ico, .exe, or .dll path without quotes or percent signs.",
+                nameof(documentIconPath));
 
         if (applicationDisplayName.Any(char.IsControl) || applicationDisplayName.StartsWith('@'))
             throw new ArgumentException("Expected a plain application display name.", nameof(applicationDisplayName));
@@ -126,7 +148,7 @@ internal sealed class WorkbookFileAssociationRegistration
             throw new ArgumentException("Specify at least one workbook extension.", nameof(extensions));
 
         return new WorkbookFileAssociationRegistration(Path.GetFullPath(executablePath), applicationDisplayName,
-            applicationId.ToLowerInvariant(), names);
+            applicationId.ToLowerInvariant(), names, documentIconPath is null ? null : Path.GetFullPath(documentIconPath));
     }
 
     private static string NormalizeExtension(string extension)
@@ -148,7 +170,7 @@ internal sealed class WorkbookFileAssociationRegistration
 
         var classKey = $@"{ClassesKey}\{_progId}";
         writeUserValue(classKey, string.Empty, _displayName);
-        writeUserValue($@"{classKey}\DefaultIcon", string.Empty, $"\"{_executablePath}\",0");
+        writeUserValue($@"{classKey}\DefaultIcon", string.Empty, $"\"{_documentIconPath}\",0");
         writeUserValue($@"{classKey}\shell\open\command", string.Empty, $"\"{_executablePath}\" \"%1\"");
         writeUserValue(_capabilitiesKey, "ApplicationName", _displayName);
         writeUserValue(_capabilitiesKey, "ApplicationDescription", _displayName);

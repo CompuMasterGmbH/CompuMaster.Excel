@@ -30,6 +30,7 @@ if (($platform -eq 'win' -and !$IsWindows) -or
 
 $app = 'SpreadsheetPreview.Avalonia.Demo'
 $project = Join-Path $PSScriptRoot "../TestAndDemoSpreadsheetPreview/Avalonia/$app.csproj"
+$assets = Join-Path (Split-Path -Parent $project) "Assets"
 $output = (New-Item -ItemType Directory -Path $OutputDirectory -Force).FullName
 $stage = [IO.Directory]::CreateTempSubdirectory('compumaster-spreadsheet-preview-')
 
@@ -60,7 +61,8 @@ try {
 
     foreach ($requiredFile in @($executableName, "$app.dll", "$app.runtimeconfig.json",
             $runtimeLibrary, 'CompuMaster.Excel.Avalonia.dll', 'CompuMaster.Excel.OpenXml.dll',
-            "de/$app.resources.dll", 'de/CompuMaster.Excel.Avalonia.resources.dll')) {
+            "de/$app.resources.dll", 'de/CompuMaster.Excel.Avalonia.resources.dll',
+            'Assets/CompuMasterXlsx.png', 'Assets/Workbook.png', 'Assets/Workbook.ico')) {
         if (!(Test-Path -LiteralPath (Join-Path $publishDirectory $requiredFile) -PathType Leaf)) {
             throw "The $Runtime publish output is missing '$requiredFile'."
         }
@@ -76,6 +78,8 @@ try {
         $bundleVersion = [regex]::Match($version, '^[0-9]+(?:\.[0-9]+){2}').Value
         $bundleIdentifier = 'com.compumaster.xlsx'
         $bundleName = 'CompuMaster XLSX'
+        $bundleResources = (New-Item -ItemType Directory -Path (Join-Path $package 'Contents/Resources')).FullName
+        Copy-Item -LiteralPath (Join-Path $assets 'CompuMasterXlsx.icns'), (Join-Path $assets 'Workbook.icns') -Destination $bundleResources
         $workbookTypes = [ordered]@{
             cmxlsx = 'CompuMaster XLSX Workbook'
             cmxlsm = 'CompuMaster XLSX Macro-Enabled Workbook'
@@ -90,6 +94,8 @@ try {
         <dict>
             <key>CFBundleTypeName</key>
             <string>$($type.Value)</string>
+            <key>CFBundleTypeIconFile</key>
+            <string>Workbook.icns</string>
             <key>CFBundleTypeRole</key>
             <string>Editor</string>
             <key>LSHandlerRank</key>
@@ -107,6 +113,8 @@ try {
         <dict>
             <key>UTTypeIdentifier</key>
             <string>$identifier</string>
+            <key>UTTypeIconFile</key>
+            <string>Workbook.icns</string>
             <key>UTTypeDescription</key>
             <string>$($type.Value)</string>
             <key>UTTypeConformsTo</key>
@@ -138,6 +146,8 @@ try {
     <string>$bundleName</string>
     <key>CFBundleDisplayName</key>
     <string>$bundleName</string>
+    <key>CFBundleIconFile</key>
+    <string>CompuMasterXlsx.icns</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>CFBundlePackageType</key>
@@ -192,6 +202,11 @@ $($exportedTypes -join "`n")
     }
     if ($IsMacOS) {
         $smokePackage = Join-Path $smokeDirectory $folder
+        foreach ($icon in @('CompuMasterXlsx.icns', 'Workbook.icns')) {
+            if (!(Test-Path -LiteralPath (Join-Path $smokePackage "Contents/Resources/$icon") -PathType Leaf)) {
+                throw "The $Runtime archive is missing the '$icon' bundle resource."
+            }
+        }
         $smokeRegistrationTool = Join-Path $smokePackage 'Contents/MacOS/RegisterWorkbookFileTypes'
         xcrun lipo $smokeRegistrationTool -verify_arch $macArchitecture
         & $smokeRegistrationTool --check $smokePackage @workbookTypeIdentifiers

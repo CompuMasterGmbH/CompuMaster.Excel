@@ -17,7 +17,13 @@ namespace SpreadsheetPreviewSample;
 
 internal sealed partial class WorkbookWindow : Window
 {
-    private readonly WorksheetPreviewControl _preview = new() { Name = "WorkbookGrid", ShowFullGrid = true, ShowCellStatus = false };
+    private readonly WorksheetPreviewControl _preview = new()
+    {
+        Name = "WorkbookGrid",
+        ShowFullGrid = true,
+        ShowConditionalFormatting = true,
+        ShowCellStatus = false,
+    };
     private readonly TextBox _address = new() { Name = "CellAddress", MinWidth = 82, PlaceholderText = "A1" };
     private readonly TextBox _input = new() { Name = "CellInput", PlaceholderText = Get("CellInputPlaceholder") };
     private readonly TextBlock _message = new() { TextWrapping = TextWrapping.Wrap, IsVisible = false };
@@ -51,6 +57,9 @@ internal sealed partial class WorkbookWindow : Window
         _windows = windows;
         _commandOptions = windows.CommandOptions;
         _preview.CommandOptions = _commandOptions;
+        using (var iconStream = typeof(WorkbookWindow).Assembly.GetManifestResourceStream("SpreadsheetPreviewSample.CompuMasterXlsx.png")
+            ?? throw new InvalidOperationException("The application icon resource is missing."))
+            Icon = new WindowIcon(iconStream);
         Activated += (_, _) => _windows.RecordActivation(this);
         Width = 1040;
         Height = 680;

@@ -48,6 +48,15 @@ Namespace ExcelOps
         ''' <exception cref="ArgumentOutOfRangeException">The rectangle exceeds the worksheet grid or contains more than 10,000 cells.</exception>
         Public Function ReadWorksheetPreview(sheetName As String, startRowIndex As Integer, startColumnIndex As Integer,
                                              rowCount As Integer, columnCount As Integer) As OpenXmlWorksheetPreview
+            Return ReadWorksheetPreview(sheetName, startRowIndex, startColumnIndex, rowCount, columnCount, showConditionalFormatting:=False)
+        End Function
+
+        ''' <inheritdoc cref="ReadWorksheetPreview(String, Integer, Integer, Integer, Integer)"/>
+        ''' <param name="showConditionalFormatting">Whether to apply classic cell value rules with literal operands.</param>
+        ''' <remarks>Uses saved cell values only and respects rule priority and Stop If True. A cell retains its base
+        ''' appearance if an applicable rule cannot be resolved in this mode.</remarks>
+        Public Function ReadWorksheetPreview(sheetName As String, startRowIndex As Integer, startColumnIndex As Integer,
+                                             rowCount As Integer, columnCount As Integer, showConditionalFormatting As Boolean) As OpenXmlWorksheetPreview
             If startRowIndex < 0 OrElse startRowIndex >= OpenXmlExcelDataOperations.RowCount Then Throw New ArgumentOutOfRangeException(NameOf(startRowIndex))
             If startColumnIndex < 0 OrElse startColumnIndex >= OpenXmlExcelDataOperations.ColumnCount Then Throw New ArgumentOutOfRangeException(NameOf(startColumnIndex))
             If rowCount <= 0 OrElse rowCount > OpenXmlExcelDataOperations.RowCount - startRowIndex Then Throw New ArgumentOutOfRangeException(NameOf(rowCount))
@@ -110,7 +119,14 @@ Namespace ExcelOps
                     Next
                 Next
 
-                Dim results = ReadPreviewCellValues(sheetName, pending)
+                Dim rules As PreviewConditionalRule() = Array.Empty(Of PreviewConditionalRule)()
+                If showConditionalFormatting AndAlso pending.Count <> 0 Then
+                    rules = ReadPreviewConditionalRules(worksheet, sheetName,
+                        Function(range) (range.AddressStart.RowIndex <= lastRowIndex AndAlso range.AddressEnd.RowIndex >= startRowIndex AndAlso
+                            range.AddressStart.ColumnIndex <= lastColumnIndex AndAlso range.AddressEnd.ColumnIndex >= startColumnIndex) OrElse
+                            outsideAnchors.Any(Function(group) group.Any(Function(column) CellIsInRange(group.Key, column, range))))
+                End If
+                Dim results = ReadPreviewCellValues(sheetName, pending, rules)
                 Return New OpenXmlWorksheetPreview(results, merges, rowHeights, columnWidths)
             End Using
         End Function
@@ -160,7 +176,8 @@ Namespace ExcelOps
         End Function
 
         Private Function ReadPreviewCellValues(sheetName As String,
-                                               pending As List(Of (Row As Integer, Column As Integer, Cell As Cell, StyleIndex As UInteger))) As OpenXmlWorksheetPreviewCell()
+                                               pending As List(Of (Row As Integer, Column As Integer, Cell As Cell, StyleIndex As UInteger)),
+                                               rules As PreviewConditionalRule()) As OpenXmlWorksheetPreviewCell()
             If pending.Count = 0 Then Return Array.Empty(Of OpenXmlWorksheetPreviewCell)()
             Dim styles = CurrentStyles
             Dim palette = GetThemePalette()
@@ -174,9 +191,7 @@ Namespace ExcelOps
                 Dim entry = pending(position)
                 Dim appearance As (Formatting As ExcelCellFormatting, Format As NumberFormat, Foreground As Color?, Background As Color?) = Nothing
                 If Not styled.TryGetValue(entry.StyleIndex, appearance) Then
-                    Dim formatting = ReadStoredCellFormatting(styles, entry.StyleIndex)
-                    appearance = (formatting, New NumberFormat(formatting.NumberFormat),
-                        ResolvePreviewColor(formatting.FontStyleColor, palette), ResolvePreviewColor(formatting.FillStyleColor, palette))
+                    appearance = PreviewAppearance(ReadStoredCellFormatting(styles, entry.StyleIndex), palette)
                     styled.Add(entry.StyleIndex, appearance)
                 End If
                 Dim missing = IsMissingFormulaResult(entry.Cell)
@@ -185,7 +200,17 @@ Namespace ExcelOps
                     Dim sharedIndex = PreviewSharedStringIndex(entry.Cell)
                     Dim value = If(sharedIndex.HasValue, sharedStrings(sharedIndex.GetValueOrDefault()),
                         ReadCellValue(sheetName, entry.Row, entry.Column, entry.Cell))
-                    text = If(entry.Cell?.DataType?.Value = CellValues.Error, CStr(value), FormatCellValue(value, appearance.Format))
+                    Dim isError = entry.Cell?.DataType?.Value = CellValues.Error
+                    If rules.Length <> 0 AndAlso value IsNot Nothing AndAlso Not isError.GetValueOrDefault() Then
+                        Try
+                            Dim conditional = ReadPreviewConditionalStyle(rules, entry.Row, entry.Column, value, styles, entry.StyleIndex)
+                            If conditional IsNot Nothing Then appearance = PreviewAppearance(conditional, palette)
+                        Catch ex As Exception When TypeOf ex Is FormatException OrElse TypeOf ex Is OverflowException OrElse TypeOf ex Is ArgumentException OrElse
+                                                   TypeOf ex Is NotSupportedException OrElse TypeOf ex Is IO.InvalidDataException
+                            ' An unreadable differential style leaves the base cell readable.
+                        End Try
+                    End If
+                    text = If(isError, CStr(value), FormatCellValue(value, appearance.Format))
                 End If
                 results(position) = New OpenXmlWorksheetPreviewCell(entry.Row, entry.Column, If(text, String.Empty), entry.Cell?.CellFormula?.Text, missing,
                     appearance.Formatting, appearance.Foreground, appearance.Background)
@@ -213,6 +238,12 @@ Namespace ExcelOps
             End If
             If indexes.Count <> 0 Then Throw New FormatException("The cell refers to a missing shared string.")
             Return strings
+        End Function
+
+        Private Shared Function PreviewAppearance(formatting As ExcelCellFormatting, palette As String()) As (
+            Formatting As ExcelCellFormatting, Format As NumberFormat, Foreground As Color?, Background As Color?)
+            Return (formatting, New NumberFormat(formatting.NumberFormat),
+                ResolvePreviewColor(formatting.FontStyleColor, palette), ResolvePreviewColor(formatting.FillStyleColor, palette))
         End Function
 
         Private Shared Function ResolvePreviewColor(styleColor As ExcelStyleColor, palette As String()) As Color?

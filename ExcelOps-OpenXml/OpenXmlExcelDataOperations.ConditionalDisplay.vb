@@ -97,16 +97,32 @@ Namespace ExcelOps
         End Function
 
         Private Shared Function ReadConditionalLiteral(formula As String) As Object
+            Dim value As Object = Nothing
+            If TryReadConditionalLiteral(formula, value) Then Return value
+            Throw New NotSupportedException("A conditional rule operand requires formula evaluation.")
+        End Function
+
+        Private Shared Function TryReadConditionalLiteral(formula As String, ByRef value As Object) As Boolean
             Dim text = OptionalStoredRuleFormula(formula)
             Dim number As Double
             Dim booleanValue As Boolean
-            If Double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, number) Then Return number
-            If Boolean.TryParse(text, booleanValue) Then Return booleanValue
+            If Double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, number) Then
+                value = number
+                Return True
+            End If
+            If Boolean.TryParse(text, booleanValue) Then
+                value = booleanValue
+                Return True
+            End If
             If text IsNot Nothing AndAlso text.Length >= 2 AndAlso text(0) = """"c AndAlso text(text.Length - 1) = """"c Then
                 Dim inner = text.Substring(1, text.Length - 2)
-                If Not inner.Replace("""""", "").Contains("""") Then Return inner.Replace("""""", """")
+                If Not inner.Replace("""""", "").Contains("""") Then
+                    value = inner.Replace("""""", """")
+                    Return True
+                End If
             End If
-            Throw New NotSupportedException("A conditional rule operand requires formula evaluation.")
+            value = Nothing
+            Return False
         End Function
 
         Private Shared Function CompareConditionalLiterals(value As Object, first As Object, second As Object, op As ExcelRuleOperator) As Boolean
