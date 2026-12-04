@@ -947,7 +947,9 @@ workbook.RefreshExternalPivotTable("Summary", "SalesPivot", new object[,]
 });
 ```
 
-Supply the connection's original headers in source order. The application executes its own data query and supplies at least one result row. The original workbook connection remains available for a later Excel refresh. OLAP and embedded Data Model reports can be inspected through `GetPivotTables`. Their refresh requires the model or cube runtime. [External data compatibility work](https://github.com/CompuMasterGmbH/CompuMaster.Excel/issues/99)
+Supply the connection's original headers in source order. The application executes its own data query and supplies at least one result row. The original workbook connection remains available for a later Excel refresh.
+
+See [OLAP and embedded Data Model limits](#olap-and-embedded-data-model-limits) for model-backed reports.
 
 Use `CopySheets` or `MoveSheets` with both the report sheet and its source worksheet when transferring a range-based report to another workbook. For example, transfer `Summary` and `Data` together if the report uses `Data!A1:F500`. Transferred reports retain their shared caches and use the destination names assigned to the source sheets. A source worksheet that is still needed by a report in the original workbook cannot be moved on its own.
 
@@ -1017,13 +1019,19 @@ If you copy the PivotTable alone, its original chart remains linked to the origi
 
 `AddPivotTimeline` creates a native timeline using a date field or the original date field of a calendar group. The first view shows months. `SetPivotTimelineSelection` updates the report and saved control selection. Imported numeric source cells need Excel date formatting. Classic bar, column and area PivotCharts support stacked and 100% stacked layouts. [Excel timeline state](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/5ffb2144-d867-4acf-ac8e-142cebc4d238)
 
-Calculated fields and calculated items can be authored for their supported layouts. A report that combines them needs Excel to evaluate the combined rules. The same applies to Data Model and OLAP reports, whose provider and data model are separate from a worksheet-backed classic cache.
+Classic PivotTables can combine calculated fields and calculated items in supported layouts. For the scope of model calculations, see [OLAP and embedded Data Model limits](#olap-and-embedded-data-model-limits).
 
 HTML and PDF apply the standard `PivotStyleLight16` using the workbook theme and apply custom differential styles for common PivotTable roles. Additional built-in PivotTable style presets and interactive field buttons in the exported document require Excel.
 
 Transfer the source sheet in the same operation to keep the report's data local. For a report backed by a named Excel table, the source table is copied with the sheet. The cache and supported structured references use its destination name. If the source stays in a saved workbook, the report retains a worksheet link and its stored values. Workbook links require Excel-compatible transfer. When a source sheet moves into a saved workbook and its report stays behind, the engine changes that report to refer to the new workbook.
 
-Open XML remaps custom PivotTable field number formats during transfer and retains custom value formats during refresh. Worksheets with connection-backed tables, custom table styles, or additional table relationships require Excel for transfer. Data-model refresh still requires Excel. [Working with PivotTables in the Open XML SDK](https://learn.microsoft.com/en-us/office/open-xml/spreadsheet/working-with-pivottables) · [Refreshing PivotTables in Excel](https://support.microsoft.com/en-us/excel/refresh-pivottable-data) · [Calculate values in a PivotTable](https://support.microsoft.com/en-us/office/calculate-values-in-a-pivottable-11f41417-da80-435c-a5c6-b0185e59da77)
+Open XML remaps custom PivotTable field number formats during transfer and retains custom value formats during refresh. Worksheets with connection-backed tables, custom table styles, or additional table relationships require Excel for transfer. [Working with PivotTables in the Open XML SDK](https://learn.microsoft.com/en-us/office/open-xml/spreadsheet/working-with-pivottables) · [Refreshing PivotTables in Excel](https://support.microsoft.com/en-us/excel/refresh-pivottable-data) · [Calculate values in a PivotTable](https://support.microsoft.com/en-us/office/calculate-values-in-a-pivottable-11f41417-da80-435c-a5c6-b0185e59da77)
+
+## OLAP and embedded Data Model limits
+
+Refreshing OLAP PivotTables and recalculating embedded Excel Data Models are outside the scope of the Open XML engine. This includes evaluating cube measures, applying model relationships, and recalculating DAX measures. Use Excel or the appropriate analysis runtime to obtain fresh results.
+
+You can inspect saved PivotTable and connection metadata with `GetPivotTables` and `GetWorkbookExternalData`. Supported saves preserve the embedded model and its connections. For example, an application can edit an unrelated sheet and save a copy for later refresh in Excel. The existing PivotTable values remain a snapshot of the last refresh. `RefreshExternalPivotTable` accepts flat data for a classic PivotTable and throws `NotSupportedException` for OLAP and Data Model PivotTables. [Working with PivotTables in the Open XML SDK](https://learn.microsoft.com/en-us/office/open-xml/spreadsheet/working-with-pivottables)
 
 ## Workbook editing capability matrix
 
