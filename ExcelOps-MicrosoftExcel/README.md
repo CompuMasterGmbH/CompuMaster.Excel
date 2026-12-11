@@ -13,6 +13,10 @@ For a full engine overview and comparison chart, please see https://github.com/C
   * Please see license file in project directory
   * Pay attention to required licensing of the 3rd party components (commercial vs. community licensing, user licensing, etc.)
 
+## Saving workbooks and templates
+
+`OpenMode.OpenExistingFile` opens an existing Excel template itself. To keep the template unchanged and write a separate workbook, use `SaveCopyAs` with a `.xlsx` or `.xlsm` destination. Native Excel also supports saving legacy `.xls` workbooks, `.xlt` templates, and binary `.xlsb` workbooks. Call `RemoveVbaProject()` before saving a workbook with VBA as `.xlsx` or `.xltx`.
+
 ## Examples
 
 ### PDF Export and Printing

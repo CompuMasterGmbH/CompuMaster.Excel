@@ -4,6 +4,14 @@ A library to access and edit Excel files with common interface CompuMaster.Excel
 
 Use Spire.Xls for solutions targetting .NET Framework 4.8 or .NET 6 or higher
 
+## Saving workbooks and templates
+
+The workbook save methods support `.xlsx`, `.xltx`, `.xlsm`, `.xltm`, `.xls`, `.xlsb`, and `.ods`. Call `RemoveVbaProject()` before saving a workbook with VBA as `.xlsx`, `.xltx`, or `.ods`.
+
+Spire can save a template that contains VBA as `.xltm` without file-open password encryption. Saving that combination with a file-open password raises `NotSupportedException`. Use Excel Interop for an encrypted `.xltm` with VBA.
+
+Spire identifies ODS output in `META-INF/manifest.xml`. Use Excel Interop when an ODF reader requires the separate `mimetype` entry.
+
 ## PDF Export and Printing
 
 The common `ExcelDataOperationsBase` methods export workbooks and individual worksheets through the Spire PDF renderer. They use the configured print areas unless the caller sets `ignorePrintAreas`. Page selections use zero-based printed page indexes. PDF rendering follows this Spire edition's licensing and conversion limits.

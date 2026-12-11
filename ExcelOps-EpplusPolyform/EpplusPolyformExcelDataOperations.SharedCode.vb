@@ -63,26 +63,28 @@ Namespace ExcelOps
         End Sub
 
         ''' <inheritdoc/>
+        Protected Overrides Sub PrepareVbaForSave(destination As String)
+            Select Case Path.GetExtension(destination)?.ToLowerInvariant()
+                Case ".xlsx", ".xltx", ".xlsm", ".xltm"
+                    MyBase.PrepareVbaForSave(destination)
+                Case Else
+                    Throw New NotSupportedException(EngineName & " workbook save does not support the destination extension '" & Path.GetExtension(destination) & "'.")
+            End Select
+        End Sub
+
+        ''' <inheritdoc/>
         Protected Overrides Sub SaveAsInternal(fileName As String, cachedCalculationsOption As SaveOptionsForDisabledCalculationEngines)
-            Dim FullPath As New System.IO.FileInfo(fileName)
+            Dim destination As New FileInfo(fileName)
             EnsureVisibleSheetForSave()
-            If _discardSavedChartCaches Then
-                SaveWithoutCalculationCaches(FullPath)
-            ElseIf Me.PasswordForOpening <> Nothing Then
-                Me.WorkbookPackage.SaveAs(FullPath, Me.PasswordForOpening)
-            Else
-                Me.WorkbookPackage.SaveAs(FullPath)
-            End If
-            With Nothing
-                'WORKAROUND FOR NEXT SAVE/SAVEAS MIGHT END UP IN EXCEPTION BECAUSE OF Epplus4 BUGS, THEREFORE SAVEAS IS USED INSTEAD OF SAVE
-                Me._FilePath = fileName
-                Me.ReloadFromFile() 'WITHOUT THIS STEP , NEXT SAVE/SAVEAS MIGHT END UP IN EXCEPTION BECAUSE OF Epplus4 BUGS, THEREFORE SAVEAS IS USED INSTEAD OF SAVE
-            End With
-            Me._FilePath = FullPath.FullName
+            SavePackage(destination)
+
+            ' Reload the package so it can be saved again by the engine.
+            Me._FilePath = destination.FullName
+            Me.ReloadFromFile()
             _discardSavedChartCaches = False
         End Sub
 
-        Private Sub SaveWithoutCalculationCaches(destination As FileInfo)
+        Private Sub SaveStagedPackage(destination As FileInfo, Optional adjustFormat As Action(Of Stream) = Nothing)
             Dim encryption = WorkbookPackage.Encryption
             Dim password = If(Not String.IsNullOrEmpty(PasswordForOpening), PasswordForOpening, If(encryption.IsEncrypted, encryption.Password, Nothing))
             Dim temporaryPath = Path.Combine(destination.DirectoryName, Path.GetRandomFileName())
@@ -90,24 +92,20 @@ Namespace ExcelOps
             Try
                 Using output
                     If password Is Nothing Then
-                        WorkbookPackage.SaveAs(output)
-                        WorkbookChartCacheReset.ClearSerializedCalculationCaches(output)
+                        SavePackageStream(destination, output)
+                        FinalizePackage(output, adjustFormat)
                     Else
                         ' Keep the decrypted workbook in memory when the destination is encrypted.
                         Using packageStream As New MemoryStream()
                             Dim originalPassword = encryption.Password
                             encryption.IsEncrypted = False
                             Try
-                                WorkbookPackage.SaveAs(packageStream)
+                                SavePackageStream(destination, packageStream)
                             Finally
                                 encryption.Password = originalPassword
                             End Try
-                            WorkbookChartCacheReset.ClearSerializedCalculationCaches(packageStream)
-                            Using cleaned As New ExcelPackage(packageStream)
-                                cleaned.Encryption.Version = encryption.Version
-                                cleaned.Encryption.Algorithm = encryption.Algorithm
-                                cleaned.SaveAs(output, password)
-                            End Using
+                            FinalizePackage(packageStream, adjustFormat)
+                            WriteEncryptedPackage(destination, packageStream, output, password)
                         End Using
                     End If
                 End Using
@@ -119,6 +117,15 @@ Namespace ExcelOps
             Finally
                 File.Delete(temporaryPath)
             End Try
+        End Sub
+
+        Private Sub FinalizePackage(packageStream As Stream, adjustFormat As Action(Of Stream))
+            If _discardSavedChartCaches Then WorkbookChartCacheReset.ClearSerializedCalculationCaches(packageStream)
+            packageStream.Position = 0
+            If adjustFormat IsNot Nothing Then
+                adjustFormat(packageStream)
+                packageStream.Position = 0
+            End If
         End Sub
 
         ''' <inheritdoc/>
@@ -493,6 +500,7 @@ Namespace ExcelOps
             End If
             Try
                 Me._WorkbookPackage.Compatibility.IsWorksheets1Based = False
+                RemoveSyntheticVba(file, Nothing)
 
                 'set workbook FullCalcOnLoad always to False since it's already triggered using property of Me.AutoCalculationOnLoad
                 Me.Workbook.FullCalcOnLoad = Me.AutoCalculationOnLoad 'unknown if executed after loading already completed or if it's a workbook setting with effect on opening as user in MS Excel, too
@@ -530,12 +538,16 @@ Namespace ExcelOps
             End Try
             Try
                 Me._WorkbookPackage.Compatibility.IsWorksheets1Based = False
+                RemoveSyntheticVba(Nothing, data)
 
                 'set workbook FullCalcOnLoad always to False since it's already triggered using property of Me.AutoCalculationOnLoad
                 Me.Workbook.FullCalcOnLoad = Me.AutoCalculationOnLoad 'unknown if executed after loading already completed or if it's a workbook setting with effect on opening as user in MS Excel, too
             Catch ex As System.Xml.XmlException
                 Throw New FileCorruptedOrInvalidFileFormatException(CType(Nothing, String), ex)
             End Try
+        End Sub
+
+        Partial Private Sub RemoveSyntheticVba(file As FileInfo, data As Stream)
         End Sub
 
         Private Shared Function IsUnsupportedBinaryXlsFile(file As FileInfo) As Boolean

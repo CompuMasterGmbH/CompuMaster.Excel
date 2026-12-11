@@ -431,6 +431,10 @@ Namespace Global.CompuMaster.Excel.ExcelOps
 
         ''' <inheritdoc/>
         Protected Overrides Sub SaveInternal(cachedCalculationsOption As SaveOptionsForDisabledCalculationEngines)
+            If Not String.Equals(Me.Workbook.FullName, Me.FilePath, StringComparison.OrdinalIgnoreCase) Then
+                SaveAsInternal(Me.FilePath, cachedCalculationsOption)
+                Return
+            End If
             If Me.PasswordForOpening <> Nothing Then
                 Me.Workbook.Protect(Me.PasswordForOpening)
             End If
@@ -448,29 +452,57 @@ Namespace Global.CompuMaster.Excel.ExcelOps
         End Sub
 
         ''' <inheritdoc/>
+        Protected Overrides Sub PrepareVbaForSave(destination As String)
+            MyBase.PrepareVbaForSave(destination)
+            Select Case System.IO.Path.GetExtension(destination)?.ToLowerInvariant()
+                Case ".ods", ".csv", ".txt", ".xml"
+                    If HasVbaProject Then
+                        Throw New NotSupportedException("Remove the VBA project using RemoveVbaProject() before saving to this format.")
+                    End If
+            End Select
+        End Sub
+
+        ''' <inheritdoc/>
         Protected Overrides Sub SaveAsInternal(fileName As String, cachedCalculationsOption As SaveOptionsForDisabledCalculationEngines)
+            Dim format = GetSaveFormat(fileName)
             If Me.PasswordForOpening <> Nothing Then
                 Me.Workbook.Protect(Me.PasswordForOpening)
             End If
-            Dim Format As MsExcel.XlFileFormat?
-            Select Case System.IO.Path.GetExtension(fileName.ToLowerInvariant)
-                Case ".xlsx"
-                    Format = MsExcel.XlFileFormat.xlOpenXMLWorkbook
-                Case ".xlst"
-                    Format = MsExcel.XlFileFormat.xlOpenXMLTemplate
-                Case ".xlsm"
-                    Format = MsExcel.XlFileFormat.xlOpenXMLWorkbookMacroEnabled
-                Case ".xlt"
-                    Format = MsExcel.XlFileFormat.xlTemplate
-                Case ".xls"
-                    Format = MsExcel.XlFileFormat.xlWorkbookDefault
-            End Select
-            If Format.HasValue Then
-                Me.Workbook.SaveAs(fileName, FileFormat:=Format, Password:=Me.PasswordForOpening)
-            Else
-                Me.Workbook.SaveAs(fileName, Password:=Me.PasswordForOpening)
-            End If
+            Me.Workbook.SaveAs(fileName, FileFormat:=format, Password:=Me.PasswordForOpening)
         End Sub
+
+        Private Shared Function GetSaveFormat(fileName As String) As MsExcel.XlFileFormat
+            Select Case System.IO.Path.GetExtension(fileName).ToLowerInvariant()
+                Case ".xlsx"
+                    Return MsExcel.XlFileFormat.xlOpenXMLWorkbook
+                Case ".xltx"
+                    Return MsExcel.XlFileFormat.xlOpenXMLTemplate
+                Case ".xlsm"
+                    Return MsExcel.XlFileFormat.xlOpenXMLWorkbookMacroEnabled
+                Case ".xltm"
+                    Return MsExcel.XlFileFormat.xlOpenXMLTemplateMacroEnabled
+                Case ".xlsb"
+                    Return MsExcel.XlFileFormat.xlExcel12
+                Case ".xls"
+                    Return MsExcel.XlFileFormat.xlExcel8
+                Case ".xlt"
+                    Return MsExcel.XlFileFormat.xlTemplate
+                Case ".xlam"
+                    Return MsExcel.XlFileFormat.xlOpenXMLAddIn
+                Case ".xla"
+                    Return MsExcel.XlFileFormat.xlAddIn
+                Case ".ods"
+                    Return MsExcel.XlFileFormat.xlOpenDocumentSpreadsheet
+                Case ".csv"
+                    Return MsExcel.XlFileFormat.xlCSV
+                Case ".txt"
+                    Return MsExcel.XlFileFormat.xlTextWindows
+                Case ".xml"
+                    Return MsExcel.XlFileFormat.xlXMLSpreadsheet
+                Case Else
+                    Throw New NotSupportedException("Microsoft Excel workbook save does not support the destination extension '" & System.IO.Path.GetExtension(fileName) & "'.")
+            End Select
+        End Function
 
         Private _Workbook As MsExcelWorkbookWrapper
         ''' <summary>
@@ -539,9 +571,9 @@ Namespace Global.CompuMaster.Excel.ExcelOps
                 Dim Wb As MsExcel.Workbook
                 Try
                     If Me.PasswordForOpening <> Nothing Then
-                        Wb = Me.Workbooks.Open(file.FullName, UpdateLinks:=True, [ReadOnly]:=False, Editable:=False, Notify:=False, Password:=Me.PasswordForOpening)
+                        Wb = Me.Workbooks.Open(file.FullName, UpdateLinks:=True, [ReadOnly]:=False, Editable:=True, Notify:=False, Password:=Me.PasswordForOpening)
                     Else
-                        Wb = Me.Workbooks.Open(file.FullName, UpdateLinks:=True, [ReadOnly]:=False, Editable:=False, Notify:=False, Password:="")
+                        Wb = Me.Workbooks.Open(file.FullName, UpdateLinks:=True, [ReadOnly]:=False, Editable:=True, Notify:=False, Password:="")
                     End If
                 Catch ex As System.Runtime.InteropServices.COMException
                     If ex.ErrorCode = &H800A03EC Then

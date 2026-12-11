@@ -675,12 +675,13 @@ Namespace ExcelOps
         ''' <summary>Applies the engine's VBA policy before saving.</summary>
         ''' <param name="destination">Destination path.</param>
         Protected Overridable Sub PrepareVbaForSave(destination As String)
-            If destination.ToLowerInvariant.EndsWith(".xlsx", False, System.Globalization.CultureInfo.InvariantCulture) AndAlso Me.HasVbaProject Then
-                Throw New NotSupportedException("VBA projects are not supported for .xlsx files, run RemoveVbaProject() method, first")
-            End If
-            If destination.ToLowerInvariant.EndsWith(".xlsx", False, System.Globalization.CultureInfo.InvariantCulture) Then 'remove any last bit of a VBA project (HasVbaModule is not 100% sure)
-                Me.RemoveVbaProject()
-            End If
+            Select Case IO.Path.GetExtension(destination)?.ToLowerInvariant()
+                Case ".xlsx", ".xltx"
+                    If Me.HasVbaProject Then
+                        Throw New NotSupportedException("Remove the VBA project using RemoveVbaProject() before saving as a macro-free workbook or template.")
+                    End If
+                    Me.RemoveVbaProject()
+            End Select
         End Sub
 
         ''' <summary>Updates engine state after the workbook has been saved to a new path.</summary>

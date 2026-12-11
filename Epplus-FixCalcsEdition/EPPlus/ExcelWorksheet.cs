@@ -891,7 +891,7 @@ namespace CompuMaster.Epplus4
 #endif
             LoadColumns(xr);    //columnXml
             long start = stream.Position;
-            LoadCells(xr);
+            string sheetDataName = LoadCells(xr);
             var nextElementLength = GetAttributeLength(xr);
             long end = stream.Position - nextElementLength;
             LoadMergeCells(xr);
@@ -901,7 +901,7 @@ namespace CompuMaster.Epplus4
             //...then the rest of the Xml is extracted and loaded into the WorksheetXml document.
             stream.Seek(0, SeekOrigin.Begin);
             Encoding encoding;
-            xml = GetWorkSheetXml(stream, start, end, out encoding);
+            xml = GetWorkSheetXml(stream, start, end, sheetDataName, out encoding);
 
             // now release stream buffer (already converted whole Xml into XmlDocument Object and String)
             stream.Dispose();
@@ -1012,9 +1012,10 @@ namespace CompuMaster.Epplus4
         /// <param name="stream">the worksheet stream</param>
         /// <param name="start">Position from previous reading where we found the sheetData element</param>
         /// <param name="end">End position, where &lt;/sheetData&gt; or &lt;sheetData/&gt; is found</param>
+        /// <param name="sheetDataName">Qualified name of the worksheet data element.</param>
         /// <param name="encoding">Encoding</param>
         /// <returns>The worksheet xml, with an empty sheetdata. (Sheetdata is in memory in the worksheet)</returns>
-        private string GetWorkSheetXml(Stream stream, long start, long end, out Encoding encoding)
+        private string GetWorkSheetXml(Stream stream, long start, long end, string sheetDataName, out Encoding encoding)
         {
             StreamReader sr = new StreamReader(stream);
             int length = 0;
@@ -1031,7 +1032,8 @@ namespace CompuMaster.Epplus4
                 length += size;
             }
             while (length < start + 20 && length < end);    //the  start-pos contains the stream position of the sheetData element. Add 20 (with some safty for whitespace, streampointer diff etc, just so be sure). 
-            startmMatch = Regex.Match(sb.ToString(), string.Format("(<[^>]*{0}[^>]*>)", "sheetData"));
+            string qualifiedName = sheetDataName == null ? null : Regex.Escape(sheetDataName);
+            startmMatch = qualifiedName == null ? Match.Empty : Regex.Match(sb.ToString(), "<" + qualifiedName + @"(?=[\s/>])[^>]*>");
             if (!startmMatch.Success) //Not found
             {
                 encoding = sr.CurrentEncoding;
@@ -1047,12 +1049,13 @@ namespace CompuMaster.Epplus4
                 }
                 else
                 {
+                    string closingTag = "</" + qualifiedName + @"\s*>";
                     if (sr.Peek() != -1)        //Now find the end tag </sheetdata> so we can add the end of the xml document
                     {
                         /**** Fixes issue 14788. Fix by Philip Garrett ****/
                         long endSeekStart = end;
 
-                        while (endSeekStart >= 0)
+                        while (endSeekStart > 0)
                         {
                             endSeekStart = Math.Max(endSeekStart - BLOCKSIZE, 0);
                             int size = (int)(end - endSeekStart);
@@ -1063,15 +1066,17 @@ namespace CompuMaster.Epplus4
                             sb = new StringBuilder();
                             sb.Append(block, 0, pos);
                             s = sb.ToString();
-                            endMatch = Regex.Match(s, string.Format("(</[^>]*{0}[^>]*>)", "sheetData"));
+                            endMatch = Regex.Match(s, closingTag);
                             if (endMatch.Success)
                             {
                                 break;
                             }
                         }
                     }
-                    endMatch = Regex.Match(s, string.Format("(</[^>]*{0}[^>]*>)", "sheetData"));
-                    xml += "<sheetData/>" + s.Substring(endMatch.Index + endMatch.Length, s.Length - (endMatch.Index + endMatch.Length));
+                    endMatch = Regex.Match(s, closingTag);
+                    if (!endMatch.Success)
+                        throw new XmlException("The worksheet sheetData element was not closed.");
+                    xml += startmMatch.Value.Substring(0, startmMatch.Length - 1) + "/>" + s.Substring(endMatch.Index + endMatch.Length);
                 }
                 if (sr.Peek() > -1)
                 {
@@ -1082,31 +1087,22 @@ namespace CompuMaster.Epplus4
                 return xml;
             }
         }
-        private void GetBlockPos(string xml, string tag, ref int start, ref int end)
+        private static void GetBlockPos(string xml, string tag, ref int start, ref int end)
         {
-            Match startmMatch, endMatch;
-            startmMatch = Regex.Match(xml.Substring(start), string.Format("(<[^>]*{0}[^>]*>)", tag)); //"<[a-zA-Z:]*" + tag + "[?]*>");
+            string qualifiedName = Regex.Escape(tag);
+            Match opening = Regex.Match(xml.Substring(start), "<" + qualifiedName + @"(?=[\s/>])[^>]*>");
+            if (!opening.Success)
+                throw new XmlException("Missing worksheet element: " + tag);
 
-            if (!startmMatch.Success) //Not found
+            start += opening.Index;
+            end = start + opening.Length;
+            if (!opening.Value.EndsWith("/>", StringComparison.Ordinal))
             {
-                start = -1;
-                end = -1;
-                return;
+                Match closing = Regex.Match(xml.Substring(end), "</" + qualifiedName + @"\s*>");
+                if (!closing.Success)
+                    throw new XmlException("Unclosed worksheet element: " + tag);
+                end += closing.Index + closing.Length;
             }
-            var startPos = startmMatch.Index + start;
-            if (startmMatch.Value.Substring(startmMatch.Value.Length - 2, 1) == "/")
-            {
-                end = startPos + startmMatch.Length;
-            }
-            else
-            {
-                endMatch = Regex.Match(xml.Substring(start), string.Format("(</[^>]*{0}[^>]*>)", tag));
-                if (endMatch.Success)
-                {
-                    end = endMatch.Index + endMatch.Length + start;
-                }
-            }
-            start = startPos;
         }
         private bool ReadUntil(XmlReader xr, params string[] tagName)
         {
@@ -1248,9 +1244,11 @@ namespace CompuMaster.Epplus4
         /// Load cells
         /// </summary>
         /// <param name="xr">The reader</param>
-        private void LoadCells(XmlReader xr)
+        private string LoadCells(XmlReader xr)
         {
-            ReadUntil(xr, "sheetData", "mergeCells", "hyperlinks", "rowBreaks", "colBreaks");
+            if (!ReadUntil(xr, "sheetData", "mergeCells", "hyperlinks", "rowBreaks", "colBreaks"))
+                return null;
+            string sheetDataName = xr.Name;
             ExcelAddressBase address = null;
             string type = "";
             int style = 0;
@@ -1419,6 +1417,7 @@ namespace CompuMaster.Epplus4
             //_cells = new RangeCollection(cellList);
             //_rows = new RangeCollection(rowList);
             //_formulaCells = new RangeCollection(formulaList);
+            return sheetDataName;
         }
 
         private bool DoAddRow(XmlReader xr)
@@ -1463,9 +1462,9 @@ namespace CompuMaster.Epplus4
         /// Update merged cells
         /// </summary>
         /// <param name="sw">The writer</param>
-        private void UpdateMergedCells(StreamWriter sw)
+        private void UpdateMergedCells(StreamWriter sw, string namespaceDeclaration)
         {
-            sw.Write("<mergeCells>");
+            sw.Write("<mergeCells" + namespaceDeclaration + ">");
             foreach (string address in _mergedCells)
             {
                 sw.Write("<mergeCell ref=\"{0}\" />", address);
@@ -3438,65 +3437,68 @@ namespace CompuMaster.Epplus4
             }
             else
             {   
-                CreateNode("d:cols");
-                CreateNode("d:sheetData");
-                CreateNode("d:mergeCells");
-                CreateNode("d:hyperlinks");
-                CreateNode("d:rowBreaks");
-                CreateNode("d:colBreaks");
+                string colsName = CreateNode("d:cols").Name;
+                string sheetDataName = CreateNode("d:sheetData").Name;
+                string mergeCellsName = CreateNode("d:mergeCells").Name;
+                string hyperlinksName = CreateNode("d:hyperlinks").Name;
+                string rowBreaksName = CreateNode("d:rowBreaks").Name;
+                string colBreaksName = CreateNode("d:colBreaks").Name;
 
-                //StreamWriter sw=new StreamWriter(Part.GetStream(FileMode.Create, FileAccess.Write));
+                // The streamed elements are written without prefixes.
+                string namespaceDeclaration = _worksheetXml.DocumentElement.GetAttribute("xmlns") == ExcelPackage.schemaMain
+                    ? string.Empty
+                    : " xmlns=\"" + ExcelPackage.schemaMain + "\"";
                 var xml = _worksheetXml.OuterXml;
                 int colStart = 0, colEnd = 0;
-                GetBlockPos(xml, "cols", ref colStart, ref colEnd);
+                GetBlockPos(xml, colsName, ref colStart, ref colEnd);
 
                 sw.Write(xml.Substring(0, colStart));
                 var colBreaks = new List<int>();
                 //if (_columns.Count > 0)
                 //{
-                UpdateColumnData(sw);
+                UpdateColumnData(sw, namespaceDeclaration);
                 //}
 
                 int cellStart = colEnd, cellEnd = colEnd;
-                GetBlockPos(xml, "sheetData", ref cellStart, ref cellEnd);
+                GetBlockPos(xml, sheetDataName, ref cellStart, ref cellEnd);
 
                 sw.Write(xml.Substring(colEnd, cellStart - colEnd));
                 var rowBreaks = new List<int>();
-                UpdateRowCellData(sw);
+                UpdateRowCellData(sw, namespaceDeclaration);
 
                 int mergeStart = cellEnd, mergeEnd = cellEnd;
 
-                GetBlockPos(xml, "mergeCells", ref mergeStart, ref mergeEnd);
+                GetBlockPos(xml, mergeCellsName, ref mergeStart, ref mergeEnd);
                 sw.Write(xml.Substring(cellEnd, mergeStart - cellEnd));
 
                 CleanupMergedCells(_mergedCells);
                 if (_mergedCells.Count > 0)
                 {
-                    UpdateMergedCells(sw);
+                    UpdateMergedCells(sw, namespaceDeclaration);
                 }
 
                 int hyperStart = mergeEnd, hyperEnd = mergeEnd;
-                GetBlockPos(xml, "hyperlinks", ref hyperStart, ref hyperEnd);
+                GetBlockPos(xml, hyperlinksName, ref hyperStart, ref hyperEnd);
                 sw.Write(xml.Substring(mergeEnd, hyperStart - mergeEnd));
                 //if (_hyperLinkCells.Count > 0)
                 //{
-                UpdateHyperLinks(sw);
+                UpdateHyperLinks(sw, namespaceDeclaration);
                 // }
 
                 int rowBreakStart = hyperEnd, rowBreakEnd = hyperEnd;
-                GetBlockPos(xml, "rowBreaks", ref rowBreakStart, ref rowBreakEnd);
+                GetBlockPos(xml, rowBreaksName, ref rowBreakStart, ref rowBreakEnd);
                 sw.Write(xml.Substring(hyperEnd, rowBreakStart - hyperEnd));
                 //if (rowBreaks.Count > 0)
                 //{
-                UpdateRowBreaks(sw);
+                UpdateRowBreaks(sw, namespaceDeclaration);
                 //}
 
                 int colBreakStart = rowBreakEnd, colBreakEnd = rowBreakEnd;
-                GetBlockPos(xml, "colBreaks", ref colBreakStart, ref colBreakEnd);
+                GetBlockPos(xml, colBreaksName, ref colBreakStart, ref colBreakEnd);
                 sw.Write(xml.Substring(rowBreakEnd, colBreakStart - rowBreakEnd));
                 //if (colBreaks.Count > 0)
                 //{
-                UpdateColBreaks(sw);
+                UpdateColBreaks(sw, namespaceDeclaration);
                 //}
                 sw.Write(xml.Substring(colBreakEnd, xml.Length - colBreakEnd));
             }
@@ -3519,7 +3521,7 @@ namespace CompuMaster.Epplus4
                 }
             }
         }
-        private void UpdateColBreaks(StreamWriter sw)
+        private void UpdateColBreaks(StreamWriter sw, string namespaceDeclaration)
         {
             StringBuilder breaks = new StringBuilder();
             int count = 0;
@@ -3536,11 +3538,11 @@ namespace CompuMaster.Epplus4
             }
             if (count > 0)
             {
-                sw.Write(string.Format("<colBreaks count=\"{0}\" manualBreakCount=\"{0}\">{1}</colBreaks>", count, breaks.ToString()));
+                sw.Write(string.Format("<colBreaks{2} count=\"{0}\" manualBreakCount=\"{0}\">{1}</colBreaks>", count, breaks.ToString(), namespaceDeclaration));
             }
         }
 
-        private void UpdateRowBreaks(StreamWriter sw)
+        private void UpdateRowBreaks(StreamWriter sw, string namespaceDeclaration)
         {
             StringBuilder breaks=new StringBuilder();
             int count = 0;
@@ -3557,13 +3559,13 @@ namespace CompuMaster.Epplus4
             }
             if (count>0)
             {
-                sw.Write(string.Format("<rowBreaks count=\"{0}\" manualBreakCount=\"{0}\">{1}</rowBreaks>", count, breaks.ToString()));                
+                sw.Write(string.Format("<rowBreaks{2} count=\"{0}\" manualBreakCount=\"{0}\">{1}</rowBreaks>", count, breaks.ToString(), namespaceDeclaration));
             }
         }
         /// <summary>
         /// Inserts the cols collection into the XML document
         /// </summary>
-        private void UpdateColumnData(StreamWriter sw)
+        private void UpdateColumnData(StreamWriter sw, string namespaceDeclaration)
         {
             var cse = new CellsStoreEnumerator<ExcelCoreValue>(_values, 0, 1, 0, ExcelPackage.MaxColumns);
             bool first = true;
@@ -3571,7 +3573,7 @@ namespace CompuMaster.Epplus4
             {
                 if (first)
                 {
-                    sw.Write("<cols>");
+                    sw.Write("<cols" + namespaceDeclaration + ">");
                     first = false;
                 }
                 var col = cse.Value._value as ExcelColumn;
@@ -3623,7 +3625,7 @@ namespace CompuMaster.Epplus4
         /// <summary>
         /// Insert row and cells into the XML document
         /// </summary>
-        private void UpdateRowCellData(StreamWriter sw)
+        private void UpdateRowCellData(StreamWriter sw, string namespaceDeclaration)
         {
             ExcelStyleCollection<ExcelXfs> cellXfs = _package.Workbook.Styles.CellXfs;
 
@@ -3633,7 +3635,7 @@ namespace CompuMaster.Epplus4
             var ss = _package.Workbook._sharedStrings;
             var styles = _package.Workbook.Styles;
             var cache = new StringBuilder();
-            cache.Append("<sheetData>");
+            cache.Append("<sheetData" + namespaceDeclaration + ">");
 
             
             FixSharedFormulas(); //Fixes Issue #32
@@ -4033,7 +4035,7 @@ namespace CompuMaster.Epplus4
         /// Update xml with hyperlinks 
         /// </summary>
         /// <param name="sw">The stream</param>
-        private void UpdateHyperLinks(StreamWriter sw)
+        private void UpdateHyperLinks(StreamWriter sw, string namespaceDeclaration)
         {
                 Dictionary<string, string> hyps = new Dictionary<string, string>();
                 var cse = new CellsStoreEnumerator<Uri>(_hyperLinks);
@@ -4044,7 +4046,7 @@ namespace CompuMaster.Epplus4
                     var uri = _hyperLinks.GetValue(cse.Row, cse.Column);
                     if (first && uri != null)
                     {
-                        sw.Write("<hyperlinks>");
+                        sw.Write("<hyperlinks" + namespaceDeclaration + ">");
                         first = false;
                     }
 

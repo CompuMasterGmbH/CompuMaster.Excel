@@ -3,6 +3,7 @@ Option Explicit On
 
 Imports System.ComponentModel
 Imports System.Data
+Imports System.IO
 Imports System.Text
 Imports CompuMaster.Epplus4
 Imports CompuMaster.Epplus4.FormulaParsing
@@ -18,6 +19,31 @@ Namespace ExcelOps
     ''' </remarks>
     Public Class EpplusFreeExcelDataOperations
         Inherits ExcelDataOperationsBase
+
+        Private Sub SavePackage(destination As FileInfo)
+            If _discardSavedChartCaches Then
+                SaveStagedPackage(destination)
+            ElseIf PasswordForOpening <> Nothing Then
+                WorkbookPackage.SaveAs(destination, PasswordForOpening)
+            Else
+                WorkbookPackage.SaveAs(destination)
+            End If
+        End Sub
+
+        Private Sub SavePackageStream(destination As FileInfo, output As Stream)
+            WorkbookPackage.File = destination
+            WorkbookPackage.SaveAs(output)
+        End Sub
+
+        Private Sub WriteEncryptedPackage(destination As FileInfo, packageStream As Stream, output As Stream, password As String)
+            Using cleaned As New ExcelPackage(packageStream)
+                cleaned.File = destination
+                cleaned.Encryption.Version = WorkbookPackage.Encryption.Version
+                cleaned.Encryption.Algorithm = WorkbookPackage.Encryption.Algorithm
+                cleaned.SaveAs(output, password)
+            End Using
+        End Sub
+
 
         ''' <inheritdoc/>
         Protected Overrides ReadOnly Property DefaultCalculationOptions As ExcelEngineDefaultOptions
