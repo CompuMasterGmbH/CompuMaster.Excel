@@ -8,6 +8,18 @@ Namespace ExcelOpsTests.Engines
     Public Class SpireXlsOpsTest
         Inherits CompuMaster.Excel.Test.ExcelOpsTests.Engines.ExcelOpsTestBase(Of ExcelOps.SpireXlsDataOperations)
 
+        <TestCase(".xls")>
+        <TestCase(".xlsb")>
+        <TestCase(".ods")>
+        Public Sub SpireNativeWorkbookFormatsRoundTrip(extension As String)
+            VerifyLegacyWorkbookFormat(extension)
+        End Sub
+
+        <Test>
+        Public Sub MacroEnabledTemplatePreservesVbaFromBytes()
+            VerifyVbaTemplateFromBytes()
+        End Sub
+
         Public Overrides ReadOnly Property ExpectedEngineName As String = "Spire.Xls"
 
         Public Sub New()

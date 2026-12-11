@@ -9,6 +9,13 @@ Imports NUnit.Framework
 <TestFixture>
 Public Class OpenXmlExcelOpsFormatTest
 
+    <TestCaseSource(GetType(WorkbookFormatCases), NameOf(WorkbookFormatCases.RoundTrips))>
+    Public Sub WorkbookFormatsRoundTrip(sourceExtension As String, targetExtension As String, operation As String, hasVba As Boolean)
+        WorkbookFormatCases.RoundTrip(Function(path, options) New OpenXmlExcelDataOperations(path, ExcelDataOperationsBase.OpenMode.OpenExistingFile, options),
+                                      sourceExtension, targetExtension, operation, hasVba)
+    End Sub
+
+
     Private _directory As String
 
     <SetUp>

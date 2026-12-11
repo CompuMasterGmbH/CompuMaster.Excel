@@ -8,6 +8,18 @@ Namespace ExcelOpsTests.Engines
     Public Class FreeSpireXlsOpsTest
         Inherits CompuMaster.Excel.Test.ExcelOpsTests.Engines.ExcelOpsTestBase(Of ExcelOps.FreeSpireXlsDataOperations)
 
+        <TestCase(".xls")>
+        <TestCase(".xlsb")>
+        <TestCase(".ods")>
+        Public Sub SpireNativeWorkbookFormatsRoundTrip(extension As String)
+            VerifyLegacyWorkbookFormat(extension)
+        End Sub
+
+        <Test>
+        Public Sub MacroEnabledTemplatePreservesVbaFromBytes()
+            VerifyVbaTemplateFromBytes()
+        End Sub
+
         Public Overrides ReadOnly Property ExpectedEngineName As String = "FreeSpire.Xls"
 
         Protected Overrides Function _CreateInstance(file As String, mode As ExcelOps.ExcelDataOperationsBase.OpenMode, options As ExcelOps.ExcelDataOperationsOptions) As ExcelOps.FreeSpireXlsDataOperations

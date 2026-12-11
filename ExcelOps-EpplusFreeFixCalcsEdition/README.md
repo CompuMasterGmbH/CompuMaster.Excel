@@ -4,6 +4,10 @@ A library to access and edit Excel files with common interface CompuMaster.Excel
 
 Use Epplus 4.5 with LGPL license for solutions targetting .NET Framework 4.8 or .NET 6 or higher
 
+## Saving workbooks and templates
+
+The destination extension selects the saved workbook type for `.xlsx`, `.xltx`, `.xlsm`, and `.xltm`. Call `RemoveVbaProject()` before saving a workbook with VBA to a macro-free format. Use a binary-capable engine for `.xls` or `.xlsb` files.
+
 ## Quick & dirty engine comparison / why you shouldn't use MS Excel for all situations
 
 For a full engine overview and comparison chart, please see https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/README.md

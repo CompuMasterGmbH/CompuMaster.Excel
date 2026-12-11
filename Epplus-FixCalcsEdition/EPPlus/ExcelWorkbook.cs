@@ -841,34 +841,58 @@ namespace CompuMaster.Epplus4
 		#endregion
 		#region Workbook Private Methods
 			
+        private string GetContentTypeForSave(string extension)
+        {
+            bool hasVba = _vba != null || _package.Package.PartExists(new Uri(ExcelVbaProject.PartUri, UriKind.Relative));
+            switch (extension?.ToLowerInvariant())
+            {
+                case ".xlsx":
+                case ".xltx":
+                    if (hasVba)
+                        throw new InvalidOperationException("Remove the VBA project before saving as a macro-free workbook or template.");
+                    return extension.Equals(".xltx", StringComparison.OrdinalIgnoreCase)
+                        ? ExcelPackage.contentTypeTemplate
+                        : ExcelPackage.contentTypeWorkbookDefault;
+                case ".xlsm":
+                    return ExcelPackage.contentTypeWorkbookMacroEnabled;
+                case ".xltm":
+                    return ExcelPackage.contentTypeTemplateMacroEnabled;
+                case ".xls":
+                case ".xlt":
+                case ".xlsb":
+                case ".xla":
+                case ".xlam":
+                case ".ods":
+                case ".csv":
+                    throw new NotSupportedException("ExcelPackage cannot save the destination extension '" + extension + "'.");
+                default:
+                    bool isTemplate = Part.ContentType == ExcelPackage.contentTypeTemplate ||
+                                      Part.ContentType == ExcelPackage.contentTypeTemplateMacroEnabled;
+                    bool macroEnabled = hasVba || Part.ContentType == ExcelPackage.contentTypeTemplateMacroEnabled ||
+                                                  Part.ContentType == ExcelPackage.contentTypeWorkbookMacroEnabled;
+                    if (isTemplate)
+                        return macroEnabled ? ExcelPackage.contentTypeTemplateMacroEnabled : ExcelPackage.contentTypeTemplate;
+                    return macroEnabled ? ExcelPackage.contentTypeWorkbookMacroEnabled : ExcelPackage.contentTypeWorkbookDefault;
+            }
+        }
+
 		#region Save // Workbook Save
 		/// <summary>
 		/// Saves the workbook and all its components to the package.
 		/// For internal use only!
 		/// </summary>
-		internal void Save()  // Workbook Save
-		{
+        internal void Save(string extension = null)
+        {
             lock (SyncRoot)
             {
                 if (Worksheets.Count == 0)
                     throw new InvalidOperationException("The workbook must contain at least one worksheet");
 
-                DeleteCalcChain();
+                string contentType = GetContentTypeForSave(extension);
+                if (Part.ContentType != contentType)
+                    Part.ContentType = contentType;
 
-                if (_vba == null && !_package.Package.PartExists(new Uri(ExcelVbaProject.PartUri, UriKind.Relative)))
-                {
-                    if (Part.ContentType != ExcelPackage.contentTypeWorkbookDefault)
-                    {
-                        Part.ContentType = ExcelPackage.contentTypeWorkbookDefault;
-                    }
-                }
-                else
-                {
-                    if (Part.ContentType != ExcelPackage.contentTypeWorkbookMacroEnabled)
-                    {
-                        Part.ContentType = ExcelPackage.contentTypeWorkbookMacroEnabled;
-                    }
-                }
+                DeleteCalcChain();
 
                 UpdateDefinedNamesXml();
 

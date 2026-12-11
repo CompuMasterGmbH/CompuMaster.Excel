@@ -9,6 +9,22 @@ Namespace ExcelOpsTests.Engines
     Public Class EpplusPolyformEditionOpsTest
         Inherits ExcelOpsTestBase(Of ExcelOps.EpplusPolyformExcelDataOperations)
 
+        <TestCase(".xltx")>
+        <TestCase(".xltm")>
+        Public Sub EncryptedTemplateUsesDestinationFormat(extension As String)
+            WorkbookFormatCases.EncryptedTemplateRoundTrip(
+                Function(path, options) CreateInstance(path, ExcelDataOperationsBase.OpenMode.OpenExistingFile, options), extension)
+        End Sub
+
+        <TestCase(False)>
+        <TestCase(True)>
+        Public Sub TemplateDeclaredAsDefaultXmlTypeCanBeSavedAsWorkbook(openFromBytes As Boolean)
+            WorkbookFormatCases.RoundTrip(
+                Function(path, options) If(openFromBytes, CreateInstance(IO.File.ReadAllBytes(path), options),
+                    CreateInstance(path, ExcelDataOperationsBase.OpenMode.OpenExistingFile, options)),
+                ".xltx", ".xlsx", "SaveAs", False, useDefaultContentType:=True)
+        End Sub
+
         Public Sub New()
             AssignLicenseContext()
         End Sub

@@ -9,7 +9,9 @@ Imports System.ComponentModel
 Imports System.Data
 Imports System.Drawing
 Imports System.IO
+Imports System.IO.Compression
 Imports System.Runtime.InteropServices
+Imports System.Xml.Linq
 Imports Spire
 Imports Spire.Xls
 Imports Spire.Xls.Charts
@@ -50,9 +52,27 @@ Namespace ExcelOps
         End Property
 
         ''' <inheritdoc/>
+        Protected Overrides Sub PrepareVbaForSave(destination As String)
+            Select Case Path.GetExtension(destination)?.ToLowerInvariant()
+                Case ".xlsx", ".xltx", ".xlsm", ".xltm", ".xls", ".xlsb", ".ods"
+                    MyBase.PrepareVbaForSave(destination)
+                Case Else
+                    Throw New NotSupportedException(EngineName & " workbook save does not support the destination extension '" & Path.GetExtension(destination) & "'.")
+            End Select
+            If HasVbaProject Then
+                If String.Equals(Path.GetExtension(destination), ".xltm", StringComparison.OrdinalIgnoreCase) AndAlso
+                    Not String.IsNullOrEmpty(PasswordForOpening) Then
+                    Throw New NotSupportedException(EngineName & " cannot save a password-encrypted .xltm template containing VBA.")
+                End If
+                If String.Equals(Path.GetExtension(destination), ".ods", StringComparison.OrdinalIgnoreCase) Then
+                    Throw New NotSupportedException("Remove the VBA project using RemoveVbaProject() before saving as .ods.")
+                End If
+            End If
+        End Sub
+
+        ''' <inheritdoc/>
         Protected Overrides Sub SaveInternal(cachedCalculationsOption As SaveOptionsForDisabledCalculationEngines)
-            EnsureVisibleSheetForSave(requireWorksheet:=_emptyWorksheetPlaceholder IsNot Nothing)
-            Me._Workbook.SaveToFile(Me.FilePath) 'NOTE: _Workbook.Save is forbidden since the file path might have changed in background due to a workaround required for RemoveVbaProject
+            SaveWorkbook(Me.FilePath)
         End Sub
 
         ''' <inheritdoc/>
@@ -62,10 +82,58 @@ Namespace ExcelOps
 
         ''' <inheritdoc/>
         Protected Overrides Sub SaveAsInternal(fileName As String, cachedCalculationsOption As SaveOptionsForDisabledCalculationEngines)
+            SaveWorkbook(fileName)
+            Me.SetWorkbookFilePath(New FileInfo(fileName).FullName)
+        End Sub
+
+        Private Sub SaveWorkbook(fileName As String)
             EnsureVisibleSheetForSave(requireWorksheet:=_emptyWorksheetPlaceholder IsNot Nothing)
-            Me._Workbook.OpenPassword = Me.PasswordForOpening
-            Me._Workbook.SaveToFile(fileName)
-            Me.SetWorkbookFilePath(New System.IO.FileInfo(fileName).FullName)
+            Me.Workbook.OpenPassword = Me.PasswordForOpening
+
+            Dim extension = Path.GetExtension(fileName).ToLowerInvariant()
+            If HasVbaProject AndAlso String.IsNullOrEmpty(PasswordForOpening) AndAlso
+                (extension = ".xlsm" OrElse extension = ".xltm" OrElse extension = ".xlsb") Then
+                SaveVbaPackage(fileName, extension)
+            Else
+                Me.Workbook.SaveToFile(fileName)
+            End If
+        End Sub
+
+        Private Sub SaveVbaPackage(fileName As String, extension As String)
+            Dim template = extension = ".xltm"
+            Dim stagingExtension = If(template, ".xlsm", extension)
+            Dim temporaryPath = Path.Combine(Path.GetDirectoryName(fileName), Guid.NewGuid().ToString("N") & stagingExtension)
+            Try
+                Workbook.SaveToFile(temporaryPath)
+                Using archive = New ZipArchive(File.Open(temporaryPath, FileMode.Open, FileAccess.ReadWrite), ZipArchiveMode.Update)
+                    If archive.GetEntry("xl/vbaProject.bin") Is Nothing Then
+                        Throw New NotSupportedException(EngineName & " could not preserve the VBA project in '" & extension & "'.")
+                    End If
+
+                    If template Then
+                        ' The Spire SDK serializes a VBA template as a macro-enabled workbook.
+                        ' These two SpreadsheetML formats use the same workbook and VBA parts.
+                        Dim types = archive.GetEntry("[Content_Types].xml")
+                        Dim manifest As XDocument
+                        Using input = types.Open()
+                            manifest = XDocument.Load(input)
+                        End Using
+                        Dim workbookType = manifest.Root.Elements().Single(Function(element) CStr(element.Attribute("PartName")) = "/xl/workbook.xml")
+                        workbookType.SetAttributeValue("ContentType", "application/vnd.ms-excel.template.macroEnabled.main+xml")
+                        types.Delete()
+                        Using output = archive.CreateEntry("[Content_Types].xml").Open()
+                            manifest.Save(output)
+                        End Using
+                    End If
+                End Using
+                If File.Exists(fileName) Then
+                    File.Replace(temporaryPath, fileName, Nothing)
+                Else
+                    File.Move(temporaryPath, fileName)
+                End If
+            Finally
+                File.Delete(temporaryPath)
+            End Try
         End Sub
 
         ''' <summary>
@@ -351,11 +419,62 @@ Namespace ExcelOps
             Me._Workbook = New Spire.Xls.Workbook
             Me.Workbook.OpenPassword = Me.PasswordForOpening
             Try
+                Select Case file.Extension.ToLowerInvariant()
+                    Case ".xlsm", ".xltm"
+                        Using input = file.OpenRead()
+                            If LoadPackageWithRelativeVbaTarget(input) Then
+                                SetWorkbookFilePath(file.FullName)
+                                Return
+                            End If
+                        End Using
+                End Select
                 Me.Workbook.LoadFromFile(file.FullName)
             Catch ex As Exception When IsPasswordProtectedFilePasswordMismatch(ex)
                 Throw New FilePasswordProtectedMismatchException(file, ex)
             End Try
         End Sub
+
+        Private Function LoadPackageWithRelativeVbaTarget(source As Stream) As Boolean
+            If Not source.CanSeek OrElse source.Position <> 0 Then Return False
+
+            ' Spire reads the VBA relationship but drops the binary on save when the
+            ' relationship uses an absolute package URI, as in EPPlus4 output.
+            Try
+                If source.ReadByte() <> &H50 OrElse source.ReadByte() <> &H4B Then Return False
+                source.Position = 0
+                Const relationshipsPath As String = "xl/_rels/workbook.xml.rels"
+                Dim relationships As XDocument
+                Using archive As New ZipArchive(source, ZipArchiveMode.Read, leaveOpen:=True)
+                    Dim entry = archive.GetEntry(relationshipsPath)
+                    If entry Is Nothing Then Return False
+                    Using input = entry.Open()
+                        relationships = XDocument.Load(input)
+                    End Using
+                End Using
+                Const vbaRelationship As String = "http://schemas.microsoft.com/office/2006/relationships/vbaProject"
+                Dim vba = relationships.Root.Elements().FirstOrDefault(
+                    Function(element) CStr(element.Attribute("Type")) = vbaRelationship AndAlso
+                        CStr(element.Attribute("Target")) = "/xl/vbaProject.bin")
+                If vba Is Nothing Then Return False
+
+                vba.SetAttributeValue("Target", "vbaProject.bin")
+                Using normalized As New MemoryStream()
+                    source.Position = 0
+                    source.CopyTo(normalized)
+                    Using archive As New ZipArchive(normalized, ZipArchiveMode.Update, leaveOpen:=True)
+                        archive.GetEntry(relationshipsPath).Delete()
+                        Using output = archive.CreateEntry(relationshipsPath).Open()
+                            relationships.Save(output)
+                        End Using
+                    End Using
+                    normalized.Position = 0
+                    Workbook.LoadFromStream(normalized)
+                End Using
+                Return True
+            Finally
+                source.Position = 0
+            End Try
+        End Function
 
         ''' <inheritdoc/>
         Protected Overrides Sub LoadWorkbook(data() As Byte)
@@ -370,7 +489,7 @@ Namespace ExcelOps
             Me._Workbook = New Spire.Xls.Workbook
             Me.Workbook.OpenPassword = Me.PasswordForOpening
             Try
-                Me.Workbook.LoadFromStream(data)
+                If Not LoadPackageWithRelativeVbaTarget(data) Then Me.Workbook.LoadFromStream(data)
             Catch ex As Exception When IsPasswordProtectedFilePasswordMismatch(ex)
                 Throw New FilePasswordProtectedMismatchException(CType(Nothing, String), ex)
             End Try

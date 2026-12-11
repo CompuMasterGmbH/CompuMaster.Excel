@@ -8,6 +8,20 @@ Namespace ExcelOpsTests.Engines
     Partial Public Class MsExcelOpsTest
         Inherits ExcelOpsTestBase(Of ExcelOps.MsExcelDataOperations)
 
+        <TestCase(".xls")>
+        <TestCase(".xlsb")>
+        <TestCase(".xlt")>
+        <TestCase(".ods")>
+        Public Sub LegacyWorkbookFormatsUseNativeExcelFormat(extension As String)
+            VerifyLegacyWorkbookFormat(extension)
+        End Sub
+
+        <Test>
+        Public Sub EncryptedTemplateWithVbaUsesDestinationFormat()
+            WorkbookFormatCases.EncryptedTemplateRoundTrip(
+                Function(path, options) CreateInstance(path, ExcelDataOperationsBase.OpenMode.OpenExistingFile, options), ".xltm", hasVba:=True)
+        End Sub
+
         Public Overrides ReadOnly Property ExpectedEngineName As String = "Microsoft Excel (2013 or higher)"
 
         Protected Overrides Function _CreateInstance(file As String, mode As ExcelOps.ExcelDataOperationsBase.OpenMode, options As ExcelOps.ExcelDataOperationsOptions) As ExcelOps.MsExcelDataOperations

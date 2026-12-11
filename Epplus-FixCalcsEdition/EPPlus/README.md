@@ -6,6 +6,9 @@ This package is based on upstream EPPlus 4.5.3.3; CompuMaster NuGet releases use
 
 ### Added Features
 
+* Saves `.xlsx`, `.xltx`, `.xlsm`, and `.xltm` files with the workbook type selected by the destination extension. Call `RemoveVBAProject()` before saving a workbook with VBA to a macro-free destination.
+* Preserves worksheet cells and formulas when the source uses prefixed SpreadsheetML elements.
+
 * Lets callers replace the last worksheet while keeping the package open.
 
 * Resets internal calculation caches so Microsoft Excel recalculates dependent formulas when reopening a workbook.

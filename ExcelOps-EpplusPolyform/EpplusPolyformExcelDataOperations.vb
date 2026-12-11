@@ -4,8 +4,11 @@ Option Explicit On
 Imports System.ComponentModel
 Imports System.Data
 Imports System.Globalization
+Imports System.IO
 Imports System.Text
 Imports System.Windows.Input
+Imports SpreadsheetDocumentType = DocumentFormat.OpenXml.SpreadsheetDocumentType
+Imports DocumentFormat.OpenXml.Packaging
 Imports OfficeOpenXml
 Imports OfficeOpenXml.Drawing
 Imports OfficeOpenXml.FormulaParsing
@@ -21,6 +24,89 @@ Namespace ExcelOps
     ''' </remarks>
     Public Class EpplusPolyformExcelDataOperations
         Inherits ExcelDataOperationsBase
+
+        Private Sub RemoveSyntheticVba(file As FileInfo, data As Stream)
+            ' EPPlus 8.7 creates an in-memory VBA project when it opens a macro-enabled
+            ' workbook whose package has no VBA part. Keep the serialized workbook state.
+            If Workbook.VbaProject Is Nothing Then Return
+            If file IsNot Nothing Then
+                Using input = file.OpenRead()
+                    RemoveSyntheticVbaFromPackage(input)
+                End Using
+            ElseIf data.CanSeek Then
+                Dim originalPosition = data.Position
+                Try
+                    data.Position = 0
+                    RemoveSyntheticVbaFromPackage(data)
+                Finally
+                    data.Position = originalPosition
+                End Try
+            End If
+        End Sub
+
+        Private Sub RemoveSyntheticVbaFromPackage(input As Stream)
+            If WorkbookPackage.Encryption.IsEncrypted Then
+                Using decrypted = ExcelEncryption.DecryptPackage(input, PasswordForOpening)
+                    decrypted.Position = 0
+                    RemoveSyntheticVbaFromZip(decrypted)
+                End Using
+            Else
+                RemoveSyntheticVbaFromZip(input)
+            End If
+        End Sub
+
+        Private Sub RemoveSyntheticVbaFromZip(input As Stream)
+            Using archive As New IO.Compression.ZipArchive(input, IO.Compression.ZipArchiveMode.Read, leaveOpen:=True)
+                If Not archive.Entries.Any(Function(entry) String.Equals(entry.FullName, "xl/vbaProject.bin", StringComparison.OrdinalIgnoreCase)) Then
+                    Workbook.RemoveVBAProject()
+                End If
+            End Using
+        End Sub
+
+        Private Shared Function IsTemplate(destination As FileInfo) As Boolean
+            Return destination.Extension.Equals(".xltx", StringComparison.OrdinalIgnoreCase) OrElse
+                destination.Extension.Equals(".xltm", StringComparison.OrdinalIgnoreCase)
+        End Function
+
+        Private Sub SavePackage(destination As FileInfo)
+            ' The native template option handles the workbook structure. Check the
+            ' serialized type because EPPlus can retain a package Default entry and
+            ' chooses macro capability from the presence of a VBA project.
+            Dim destinationType = GetDestinationType(destination.Extension)
+            SaveStagedPackage(destination, Sub(stream) SetDocumentType(stream, destinationType))
+        End Sub
+
+        Private Shared Function GetDestinationType(extension As String) As SpreadsheetDocumentType
+            Select Case extension.ToLowerInvariant()
+                Case ".xltx"
+                    Return SpreadsheetDocumentType.Template
+                Case ".xltm"
+                    Return SpreadsheetDocumentType.MacroEnabledTemplate
+                Case ".xlsm"
+                    Return SpreadsheetDocumentType.MacroEnabledWorkbook
+                Case Else
+                    Return SpreadsheetDocumentType.Workbook
+            End Select
+        End Function
+
+        Private Shared Sub SetDocumentType(packageStream As Stream, expected As SpreadsheetDocumentType)
+            Using document = SpreadsheetDocument.Open(packageStream, True)
+                If document.DocumentType <> expected Then document.ChangeDocumentType(expected)
+            End Using
+        End Sub
+
+        Private Sub SavePackageStream(destination As FileInfo, output As Stream)
+            WorkbookPackage.SaveAs(output, Sub(options) options.SaveAsTemplate = IsTemplate(destination))
+        End Sub
+
+        Private Sub WriteEncryptedPackage(destination As FileInfo, packageStream As Stream, output As Stream, password As String)
+            Dim encryption = WorkbookPackage.Encryption
+            Using encrypted = ExcelEncryption.EncryptPackage(packageStream, password, encryption.Version, encryption.Algorithm)
+                encrypted.Position = 0
+                encrypted.CopyTo(output)
+            End Using
+        End Sub
+
 
         ''' <inheritdoc/>
         Protected Overrides ReadOnly Property DefaultCalculationOptions As ExcelEngineDefaultOptions

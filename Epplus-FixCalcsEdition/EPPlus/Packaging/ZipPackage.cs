@@ -388,7 +388,7 @@ namespace CompuMaster.Epplus4.Packaging
                 {
                     ct = new ContentType(c.GetAttribute("ContentType"), true, c.GetAttribute("Extension"));
                 }
-                _contentTypes.Add(GetUriKey(ct.Match), ct);
+                _contentTypes.Add(ct.IsExtension ? ct.Match : GetUriKey(ct.Match), ct);
             }
         }
 

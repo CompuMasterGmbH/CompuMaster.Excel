@@ -236,6 +236,8 @@ namespace CompuMaster.Epplus4
 
         internal const string contentTypeWorkbookDefault = @"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml";
         internal const string contentTypeWorkbookMacroEnabled = "application/vnd.ms-excel.sheet.macroEnabled.main+xml";
+        internal const string contentTypeTemplate = "application/vnd.openxmlformats-officedocument.spreadsheetml.template.main+xml";
+        internal const string contentTypeTemplateMacroEnabled = "application/vnd.ms-excel.template.macroEnabled.main+xml";
         internal const string contentTypeSharedString = @"application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml";
         //Package reference
         private Packaging.ZipPackage _package;
@@ -923,6 +925,11 @@ namespace CompuMaster.Epplus4
         /// </summary>
         public void Save()
         {
+            SaveCore(File?.Extension);
+        }
+
+        private void SaveCore(string extension)
+        {
             lock (SyncRoot)
             {
                 try
@@ -935,7 +942,7 @@ namespace CompuMaster.Epplus4
                         CloseStream();
                     }
 
-                    Workbook.Save();
+                    Workbook.Save(extension);
                     if (File == null)
                     {
                         if(Encryption.IsEncrypted)
@@ -1053,16 +1060,18 @@ namespace CompuMaster.Epplus4
             }
         }
         /// <summary>
-        /// Copies the Package to the Outstream
-        /// The package is closed after it has been saved
+        /// Copies the package to the output stream.
+        /// The package is closed after it has been saved.
+        /// If <see cref="File"/> specifies a supported workbook extension, that extension selects the output format.
         /// </summary>
         /// <param name="OutputStream">The stream to copy the package to</param>
         public void SaveAs(Stream OutputStream)
         {
             lock (SyncRoot)
             {
+                string extension = File?.Extension;
                 File = null;
-                Save();
+                SaveCore(extension);
 
                 if (OutputStream != _stream)
                 {
@@ -1071,8 +1080,9 @@ namespace CompuMaster.Epplus4
             }
         }
         /// <summary>
-        /// Copies the Package to the Outstream
-        /// The package is closed after it has been saved
+        /// Copies the package to the output stream.
+        /// The package is closed after it has been saved.
+        /// If <see cref="File"/> specifies a supported workbook extension, that extension selects the output format.
         /// </summary>
         /// <param name="OutputStream">The stream to copy the package to</param>
         /// <param name="password">The password to encrypt the workbook with. 

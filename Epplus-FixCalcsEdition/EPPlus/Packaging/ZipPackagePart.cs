@@ -110,13 +110,12 @@ namespace CompuMaster.Epplus4.Packaging
             }
             internal set
             {
-                if (!string.IsNullOrEmpty(_contentType))
+                if (!string.IsNullOrEmpty(_contentType) && _contentType != value)
                 {
-                    if (Package._contentTypes.ContainsKey(Package.GetUriKey(Uri.OriginalString)))
-                    {
-                        Package._contentTypes.Remove(Package.GetUriKey(Uri.OriginalString));
-                        Package._contentTypes.Add(Package.GetUriKey(Uri.OriginalString), new ZipPackage.ContentType(value, false, Uri.OriginalString));
-                    }
+                    // A loaded part can originally inherit its type from a Default entry.
+                    // A format change must apply only to this part.
+                    string key = Package.GetUriKey(Uri.OriginalString);
+                    Package._contentTypes[key] = new ZipPackage.ContentType(value, false, Uri.OriginalString);
                 }
                 _contentType = value;
             }

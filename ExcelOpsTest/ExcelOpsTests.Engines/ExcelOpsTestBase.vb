@@ -13,6 +13,28 @@ Namespace ExcelOpsTests.Engines
     <NonParallelizable>
     Public MustInherit Class ExcelOpsTestBase(Of T As ExcelOps.ExcelDataOperationsBase)
 
+        <TestCaseSource(GetType(WorkbookFormatCases), NameOf(WorkbookFormatCases.RoundTrips))>
+        Public Sub WorkbookFormatsRoundTrip(sourceExtension As String, targetExtension As String, operation As String, hasVba As Boolean)
+            WorkbookFormatCases.RoundTrip(Function(path, options) CreateInstance(path, ExcelDataOperationsBase.OpenMode.OpenExistingFile, options),
+                                          sourceExtension, targetExtension, operation, hasVba)
+        End Sub
+
+        Protected Sub VerifyLegacyWorkbookFormat(extension As String)
+            WorkbookFormatCases.LegacyFormatRoundTrip(
+                Function(path, options) CreateInstance(path, ExcelDataOperationsBase.OpenMode.OpenExistingFile, options), extension)
+        End Sub
+
+        Protected Sub VerifyVbaTemplateFromBytes()
+            WorkbookFormatCases.RoundTrip(Function(path, options) CreateInstance(IO.File.ReadAllBytes(path), options),
+                                          ".xlsm", ".xltm", "SaveAs", True)
+        End Sub
+
+        <Test>
+        Public Sub UnknownWorkbookFormatIsRejected()
+            WorkbookFormatCases.RejectUnsupportedFormat(
+                Function(path, options) CreateInstance(path, ExcelDataOperationsBase.OpenMode.OpenExistingFile, options))
+        End Sub
+
         <TestCase("Save")>
         <TestCase("SaveAs")>
         <TestCase("SaveCopyAs")>

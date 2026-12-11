@@ -13,6 +13,10 @@ For a full engine overview and comparison chart, please see https://github.com/C
   * Please see license file in project directory
   * Pay attention to required licensing of the 3rd party components (commercial vs. community licensing, user licensing, etc.)
 
+## Saving workbooks and templates
+
+The destination extension selects the saved workbook type for `.xlsx`, `.xltx`, `.xlsm`, and `.xltm`. Call `RemoveVbaProject()` before saving a workbook with VBA to a macro-free format. Use a binary-capable engine for `.xls` or `.xlsb` files.
+
 ## Resetting saved calculation caches
 
 Saving with `AlwaysResetCalculatedValuesForForcedCellRecalculation` clears saved formula results and linked chart caches in the output. It also removes identifiable chart previews and retains authored pictures and literal chart data. Excel can recalculate the result on open. Use `NoReset` to retain the saved values and previews.
