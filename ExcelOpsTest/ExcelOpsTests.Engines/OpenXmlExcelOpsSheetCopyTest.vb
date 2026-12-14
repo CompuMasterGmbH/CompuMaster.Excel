@@ -326,6 +326,37 @@ Partial Public Class OpenXmlExcelOpsTest
     End Sub
 
     <Test>
+    Public Sub WorksheetTransfer_OpenXmlLocalizesOnlyTheMappedWorkbooksDuringContentCopy()
+        Dim sourcePath = Path.Combine(_directory, "mapped-link-source.xlsx")
+        Dim targetPath = Path.Combine(_directory, "mapped-link-target.xlsx")
+        Dim thirdPath = Path.Combine(_directory, "mapped-link-third.xlsx")
+        Dim output = Path.Combine(_directory, "mapped-link-result.xlsx")
+        Dim linkedSheet = DataSheet.Replace("'", "''")
+        CreateStructuralWorkbook(sourcePath, {ValueCell("A1", 11)},
+            {FormulaCell("A1", $"'[1]{linkedSheet}'!$A$1+'[2]{linkedSheet}'!A1+'[3]Lookup'!A1")})
+        CreateStructuralWorkbook(targetPath, {ValueCell("A1", 6)}, {ValueCell("A1", 9)})
+        Using document = SpreadsheetDocument.Open(sourcePath, True)
+            Dim book = document.WorkbookPart
+            book.Workbook.ExternalReferences = New ExternalReferences()
+            AddMoveTestLink(book, sourcePath, DataSheet)
+            AddMoveTestLink(book, targetPath, DataSheet)
+            AddMoveTestLink(book, thirdPath, "Lookup")
+        End Using
+        Dim options As New ExcelDataOperationsOptions(WriteProtectionMode.ReadOnly) With {.DisableInitialCalculation = True}
+        Using source As New OpenXmlExcelDataOperations(sourcePath, OpenMode.OpenExistingFile, options),
+              target As New OpenXmlExcelDataOperations(targetPath, OpenMode.OpenExistingFile, options)
+            target.AddSheet("Mapped Rates")
+            source.CopySheetContent("Check", target, "Check", CopySheetOption.TargetSheetMustExist,
+                                    New Dictionary(Of String, String) From {{DataSheet, "Mapped Rates"}})
+            Assert.That(target.LookupCellFormula("Check", 0, 0), [Is].EqualTo("'Mapped Rates'!$A$1+" & DataQualifier & "A1+[1]Lookup!A1"))
+            target.SaveCopyAs(output, recalculateWorkbook:=False, SaveOptionsForDisabledCalculationEngines.NoReset)
+        End Using
+        Using saved = SpreadsheetDocument.Open(output, False)
+            Assert.That(saved.WorkbookPart.ExternalWorkbookParts.Single().ExternalRelationships.Single().Uri.LocalPath, [Is].EqualTo(thirdPath))
+        End Using
+    End Sub
+
+    <Test>
     Public Sub WorksheetTransfer_OpenXmlPreservesThemeColorsAndWorksheetRelatedParts()
         Dim sourcePath = Path.Combine(_directory, "source-theme.xlsx")
         Dim targetPath = Path.Combine(_directory, "target-theme.xlsx")

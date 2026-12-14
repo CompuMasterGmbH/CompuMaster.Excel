@@ -18,22 +18,36 @@ Namespace ExcelOps
         ''' <inheritdoc/>
         Protected Overrides Function TryCopySheetContentCore(sheetName As String, targetWorkbook As ExcelDataOperationsBase,
                                                             targetSheetName As String, copyOption As CopySheetOption) As Boolean
+            CopySheetContentWithLocks(sheetName, targetWorkbook, targetSheetName, copyOption, Nothing)
+            Return True
+        End Function
+
+        ''' <inheritdoc/>
+        Protected Overrides Sub CopySheetContentWithMappingCore(sheetName As String, targetWorkbook As ExcelDataOperationsBase,
+                                                               targetSheetName As String, copyOption As CopySheetOption,
+                                                               sheetNameMap As IReadOnlyDictionary(Of String, String))
+            CopySheetContentWithLocks(sheetName, targetWorkbook, targetSheetName, copyOption, sheetNameMap)
+        End Sub
+
+        Private Sub CopySheetContentWithLocks(sheetName As String, targetWorkbook As ExcelDataOperationsBase, targetSheetName As String,
+                                            copyOption As CopySheetOption, sheetNameMap As IReadOnlyDictionary(Of String, String))
             Dim destination = TryCast(targetWorkbook, OpenXmlExcelDataOperations)
             If destination Is Nothing Then Throw UnsupportedOperation("Copying worksheet content between different engines")
             If destination Is Me Then Throw New ArgumentException("The destination must be a different workbook.", NameOf(targetWorkbook))
             ValidateNewWorksheetName(targetSheetName, NameOf(targetSheetName))
             WorkbookApplicationCallback.ThrowIfActive()
             SyncLock WorkbookSessionLock
-                Return WithLockedWorkbooks({Me, destination},
+                WithLockedWorkbooks({Me, destination},
                     Function()
-                        CopyOpenXmlSheetContent(sheetName, destination, targetSheetName, copyOption)
+                        CopyOpenXmlSheetContent(sheetName, destination, targetSheetName, copyOption, sheetNameMap)
                         Return True
                     End Function)
             End SyncLock
-        End Function
+        End Sub
 
         Private Sub CopyOpenXmlSheetContent(sheetName As String, destination As OpenXmlExcelDataOperations,
-                                            targetSheetName As String, copyOption As CopySheetOption)
+                                            targetSheetName As String, copyOption As CopySheetOption,
+                                            sheetNameMap As IReadOnlyDictionary(Of String, String))
             Dim source = GetWorksheetPart(sheetName)
 
             Dim existing = destination.WorkbookSheets().Find(Function(sheet) String.Equals(sheet.Name.Value, targetSheetName, StringComparison.OrdinalIgnoreCase))
@@ -55,8 +69,14 @@ Namespace ExcelOps
             End If
             ValidateCopyWorkbookStyles(destination)
             Dim links As New SheetTransferLinks(destination)
+            Dim rewriteContentFormula As Func(Of String, String)
+            If sheetNameMap Is Nothing Then
+                rewriteContentFormula = Function(formula) RemapCopiedContentLinks(formula, links)
+            Else
+                rewriteContentFormula = PrepareContentFormulaRebinding(sheetName, destination, targetSheetName, sheetNameMap, links)
+            End If
             Dim worksheet = PrepareWorksheetCopy(source, sheetName, CopyWorksheetFormulaMode.PreserveFormulas, Nothing, move:=False,
-                                                observeName:=Nothing, contentLinks:=links)
+                                                observeName:=Nothing, rewriteContentFormula:=rewriteContentFormula)
 
             Using changes As New StagedWorkbookChanges()
                 changes.Add(destination,
@@ -96,6 +116,65 @@ Namespace ExcelOps
                 changes.Apply()
             End Using
         End Sub
+
+        Private Function PrepareContentFormulaRebinding(sheetName As String, destination As OpenXmlExcelDataOperations,
+                                                        targetSheetName As String, sheetNameMap As IReadOnlyDictionary(Of String, String),
+                                                        links As SheetTransferLinks) As Func(Of String, String)
+            Dim mapped As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
+            Dim sourceNames As New HashSet(Of String)(WorkSheetNames(), StringComparer.OrdinalIgnoreCase)
+            For Each entry In sheetNameMap
+                If Not sourceNames.Contains(entry.Key) Then Throw New ArgumentException($"Source worksheet '{entry.Key}' is missing.", NameOf(sheetNameMap))
+                ValidateNewWorksheetName(entry.Value, NameOf(sheetNameMap))
+                If mapped.ContainsKey(entry.Key) Then Throw New ArgumentException($"Source worksheet '{entry.Key}' has more than one mapping.", NameOf(sheetNameMap))
+                mapped.Add(entry.Key, entry.Value)
+            Next
+            Dim mappedTarget As String = Nothing
+            If mapped.TryGetValue(sheetName, mappedTarget) AndAlso Not String.Equals(mappedTarget, targetSheetName, StringComparison.OrdinalIgnoreCase) Then
+                Throw New ArgumentException("The mapping for the copied worksheet must agree with the destination worksheet name.", NameOf(sheetNameMap))
+            End If
+            mapped(sheetName) = targetSheetName
+
+            Dim bindLocal As Func(Of String, String) =
+                Function(sourceName)
+                    Dim targetName As String = Nothing
+                    If Not mapped.TryGetValue(sourceName, targetName) Then
+                        Throw New NotSupportedException($"Supply a destination mapping for referenced worksheet '{sourceName}'.")
+                    End If
+                    Return FormatSheetName(targetName)
+                End Function
+            Dim bindQualifier As Func(Of String, String, String) =
+                Function(referencedName, originalQualifier)
+                    If Not referencedName.StartsWith("[", StringComparison.Ordinal) Then Return bindLocal(referencedName)
+                    Dim external = ReadTransferExternalReference(referencedName)
+                    If MatchesTransferPath(external.Path) Then Return bindLocal(external.Sheet)
+                    If destination.MatchesTransferPath(external.Path) Then Return FormatSheetName(external.Sheet)
+                    Return links.ReferenceTo(external.Path, external.SheetNames, external.Sheet, TransferExternalBook(WorkbookPart, external.Index))
+                End Function
+            Dim workbookNames As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+            For Each book In {WorkbookPart.Workbook, destination.WorkbookPart.Workbook}
+                If book.DefinedNames Is Nothing Then Continue For
+                workbookNames.UnionWith(book.DefinedNames.Elements(Of DefinedName)().Select(Function(definition) definition.Name.Value))
+            Next
+            Dim validateName As Action(Of String, String) =
+                Sub(identifier, qualifier)
+                    If qualifier Is Nothing AndAlso (String.Equals(identifier, "TRUE", StringComparison.OrdinalIgnoreCase) OrElse
+                        String.Equals(identifier, "FALSE", StringComparison.OrdinalIgnoreCase)) Then Return
+                    Throw UnsupportedOperation("Mapping a formula that contains a defined-name operand")
+                End Sub
+            Dim validateFunction As Action(Of String, String) =
+                Sub(identifier, qualifier)
+                    If qualifier IsNot Nothing OrElse workbookNames.Contains(identifier) Then
+                        Throw UnsupportedOperation("Mapping a formula that calls a defined name")
+                    End If
+                    If String.Equals(identifier, "INDIRECT", StringComparison.OrdinalIgnoreCase) OrElse
+                       String.Equals(identifier, "_xlfn.INDIRECT", StringComparison.OrdinalIgnoreCase) Then
+                        Throw UnsupportedOperation("Mapping a formula that uses INDIRECT")
+                    End If
+                End Sub
+            Return Function(formula) If(String.IsNullOrEmpty(formula), formula,
+                RewriteFormula(formula, sheetName, sheetName, Nothing, Nothing, False, rewriteSheetQualifier:=bindQualifier,
+                               observeName:=validateName, validateInvokedName:=validateFunction))
+        End Function
 
         Private Function RemapCopiedContentLinks(value As String, links As SheetTransferLinks) As String
             If String.IsNullOrEmpty(value) OrElse Not value.Contains("["c) Then Return value
