@@ -8,9 +8,102 @@ Imports DocumentFormat.OpenXml.Spreadsheet
 Imports NUnit.Framework
 Imports UglyToad.PdfPig
 Imports UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor
+Imports PdfPage = UglyToad.PdfPig.Content.Page
 
 <TestFixture>
 Public Class OpenXmlPdfExportTest
+
+    Friend Shared ReadOnly PrinterWidthCases As TestCaseData() = {
+        New TestCaseData(10, 100, 451.0, 2), New TestCaseData(10, 100, 451.7, 1),
+        New TestCaseData(11, 100, 455.8, 2), New TestCaseData(11, 100, 456.5, 1),
+        New TestCaseData(10, 80, 361.0, 2), New TestCaseData(10, 80, 361.5, 1),
+        New TestCaseData(11, 80, 365.1, 2), New TestCaseData(11, 80, 365.7, 1)
+    }
+
+    <Test>
+    Public Sub ExportPdf_DrawsEmbeddedHeaderPictureOnEveryPage()
+        Dim fixture = TestEnvironment.FullPathOfExistingTestFile("test_data", "OpenXmlPdfAutomaticValueAxis.xlsx")
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {.DisableInitialCalculation = True}
+        Dim diagnostics As New List(Of String)
+        Using workbook As New OpenXmlExcelDataOperations(fixture, ExcelDataOperationsBase.OpenMode.OpenExistingFile, options),
+              output As New MemoryStream()
+            workbook.ExportSheetToPdfStream("PrintParity", output, New ExcelPdfExportOptions With {.ReportDiagnostic = AddressOf diagnostics.Add})
+            Assert.That(diagnostics.Any(Function(message) message.Contains("&G")), [Is].False)
+            Using document = PdfDocument.Open(output.ToArray())
+                Assert.That(document.NumberOfPages, [Is].EqualTo(2))
+                For pageNumber = 1 To document.NumberOfPages
+                    Dim page = document.GetPage(pageNumber)
+                    Dim image = page.GetImages().Single().Bounds
+                    Assert.That(image.Width, [Is].EqualTo(120).Within(0.1))
+                    Assert.That(image.Height, [Is].EqualTo(24).Within(0.1))
+                    Assert.That((image.Left + image.Right) / 2, [Is].EqualTo(page.Width / 2).Within(0.5))
+                    Assert.That(PageText(document, pageNumber), Does.Contain("Header text").And.Contain(
+                        "Page " & pageNumber.ToString(CultureInfo.InvariantCulture) & " of 2"))
+                Next
+            End Using
+        End Using
+    End Sub
+
+    <TestCaseSource(NameOf(PrinterWidthCases))>
+    Public Sub ExportPdf_UsesThePrinterGridAtTheHorizontalPageBoundary(fontSize As Integer, zoom As Integer, printableWidth As Double, pages As Integer)
+        Using font = SkiaSharp.SKFontManager.Default.MatchFamily("Arial", SkiaSharp.SKFontStyle.Normal)
+            If Not String.Equals(font?.FamilyName, "Arial", StringComparison.OrdinalIgnoreCase) Then Assert.Ignore("The reference uses the Arial font.")
+        End Using
+        Using source As New MemoryStream(), output As New MemoryStream()
+            WritePrinterWidthWorkbook(source, fontSize, zoom, printableWidth)
+            Using workbook = OpenPdfBook(source)
+                workbook.ExportSheetToPdfStream("Width", output)
+            End Using
+            Using document = PdfDocument.Open(output.ToArray())
+                Assert.That(document.NumberOfPages, [Is].EqualTo(pages))
+                Assert.That(PageText(document, 1), Does.Contain("L"))
+                Assert.That(PageText(document, pages), Does.Contain("R"))
+            End Using
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub ExportPdf_KeepsTheRightColumnOnTheSamePageAtTheA4WidthBoundary()
+        Dim fixture = TestEnvironment.FullPathOfExistingTestFile("test_data", "OpenXmlPdfArialPageBoundary.xlsx")
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {.DisableInitialCalculation = True}
+        Using workbook As New OpenXmlExcelDataOperations(fixture, ExcelDataOperationsBase.OpenMode.OpenExistingFile, options),
+              output As New MemoryStream()
+            workbook.ExportSheetToPdfStream("Layout10", output, New ExcelPdfExportOptions With {.Culture = CultureInfo.InvariantCulture})
+            Using document = PdfDocument.Open(output.ToArray())
+                Assert.That(document.NumberOfPages, [Is].EqualTo(3))
+                For pageNumber = 1 To document.NumberOfPages
+                    Dim words = document.GetPage(pageNumber).GetWords().Select(Function(word) word.Text).ToArray()
+                    Assert.That(words, Does.Contain("LEFT"), $"page {pageNumber}, column A")
+                    Assert.That(words.Any(Function(word) word.StartsWith("RIGH", StringComparison.Ordinal)), [Is].True, $"page {pageNumber}, column G")
+                Next
+            End Using
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub ExportPdf_UsesTenPointMajorUnitsForTheCompactColumnChart()
+        Dim fixture = TestEnvironment.FullPathOfExistingTestFile("test_data", "OpenXmlPdfAutomaticValueAxis.xlsx")
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {.DisableInitialCalculation = True}
+        Using workbook As New OpenXmlExcelDataOperations(fixture, ExcelDataOperationsBase.OpenMode.OpenExistingFile, options),
+              output As New MemoryStream()
+            workbook.ExportSheetToPdfStream("PrintParity", output, New ExcelPdfExportOptions With {.Culture = CultureInfo.InvariantCulture})
+            Using document = PdfDocument.Open(output.ToArray())
+                Assert.That(ReadPdfNumericLabels(document.GetPage(1)), [Is].EqualTo({0, 10, 20, 30, 40}))
+            End Using
+        End Using
+    End Sub
+
+    Friend Shared Function ReadPdfNumericLabels(page As PdfPage) As Integer()
+        Dim labels As New List(Of Integer)
+        For Each word In page.GetWords()
+            ' The source values print above the chart on the same page.
+            If word.BoundingBox.Top > page.Height - 175 OrElse word.BoundingBox.Bottom < page.Height - 320 Then Continue For
+            Dim value As Integer
+            If Integer.TryParse(word.Text, NumberStyles.None, CultureInfo.InvariantCulture, value) Then labels.Add(value)
+        Next
+        labels.Sort()
+        Return labels.ToArray()
+    End Function
 
     <Test>
     Public Sub ExportPdf_UsesSelectionOrderPagesAndWorkbookVisibility()
@@ -272,6 +365,36 @@ Public Class OpenXmlPdfExportTest
     Private Shared Function OpenPdfBook(stream As Stream) As OpenXmlExcelDataOperations
         Return New OpenXmlExcelDataOperations(stream, New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite) With {.DisableInitialCalculation = True, .DisableCalculationEngine = False})
     End Function
+
+    Friend Shared Sub WritePrinterWidthWorkbook(output As Stream, fontSize As Integer, zoom As Integer, printableWidth As Double)
+        Const rightMargin As Double = 70.866
+        Const paperWidth As Double = 210.0 * 72 / 25.4
+        Dim widths = If(fontSize = 10,
+            {3.5703125, 37.28515625, 8.140625, 8.140625, 8.140625, 8.140625, 8.140625},
+            Enumerable.Repeat(10.625, 7).ToArray())
+        Using document = SpreadsheetDocument.Create(output, SpreadsheetDocumentType.Workbook)
+            Dim workbook = document.AddWorkbookPart()
+            workbook.Workbook = New Workbook(New Sheets())
+            Dim styles = workbook.AddNewPart(Of WorkbookStylesPart)()
+            styles.Stylesheet = New Stylesheet(
+                New Fonts(New Font(New FontSize With {.Val = fontSize}, New FontName With {.Val = "Arial"})),
+                New Fills(New Fill(New PatternFill With {.PatternType = PatternValues.None}), New Fill(New PatternFill With {.PatternType = PatternValues.Gray125})),
+                New Borders(New Border()), New CellStyleFormats(New CellFormat()), New CellFormats(New CellFormat With {.FormatId = 0UI}),
+                New CellStyles(New CellStyle With {.Name = "Normal", .FormatId = 0UI, .BuiltinId = 0UI}))
+            Dim sheet = AddPdfSheet(workbook, 1UI, "Width",
+                New Row(PdfText("A1", "L")) With {.RowIndex = 1UI}, New Row(PdfText("G20", "R")) With {.RowIndex = 20UI})
+            Dim columns As New Columns()
+            For index = 0 To widths.Length - 1
+                columns.Append(New Column With {.Min = CUInt(index + 1), .Max = CUInt(index + 1), .Width = widths(index), .CustomWidth = True})
+            Next
+            sheet.Worksheet.InsertBefore(columns, sheet.Worksheet.GetFirstChild(Of SheetData)())
+            sheet.Worksheet.Append(New PageMargins With {.Left = (paperWidth - rightMargin - printableWidth) / 72,
+                .Right = rightMargin / 72, .Top = 0.75, .Bottom = 0.75, .Header = 0.3, .Footer = 0.3},
+                New PageSetup With {.PaperSize = 9UI, .Orientation = OrientationValues.Portrait, .Scale = CUInt(zoom)})
+            workbook.Workbook.Append(New DefinedNames(New DefinedName("Width!$A$1:$G$20") With {.Name = "_xlnm.Print_Area", .LocalSheetId = 0UI}))
+        End Using
+        output.Position = 0
+    End Sub
 
     Private Shared Function PdfBook(Optional includeMissingFormula As Boolean = False) As MemoryStream
         Dim bytes As New MemoryStream()

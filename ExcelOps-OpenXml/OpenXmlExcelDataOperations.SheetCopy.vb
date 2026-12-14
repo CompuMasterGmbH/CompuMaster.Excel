@@ -277,7 +277,7 @@ Namespace ExcelOps
                                               Optional copyPivotControls As Boolean = False,
                                               Optional tables As ExcelTableTransferPlan = Nothing,
                                               Optional rewriteNamedOperand As Func(Of String, String, String) = Nothing) As Worksheet
-            ValidateCopySourceWorksheet(part, copyConditionalFormatting:=contentLinks IsNot Nothing,
+            ValidateCopySourceWorksheet(part, contentOnly:=contentLinks IsNot Nothing,
                 copyPivotTables:=contentLinks Is Nothing, copyPivotControls:=copyPivotControls, copyTables:=tables IsNot Nothing)
             Dim worksheet = DirectCast(part.Worksheet.CloneNode(True), Worksheet)
             Dim data = worksheet.GetFirstChild(Of SheetData)()
@@ -455,7 +455,7 @@ Namespace ExcelOps
             End If
         End Sub
 
-        Private Sub ValidateCopySourceWorksheet(part As WorksheetPart, Optional copyConditionalFormatting As Boolean = False,
+        Private Sub ValidateCopySourceWorksheet(part As WorksheetPart, contentOnly As Boolean,
                                                Optional copyPivotTables As Boolean = False, Optional copyPivotControls As Boolean = False,
                                                Optional copyTables As Boolean = False)
             If part.Parts.Any(Function(item) Not (TypeOf item.OpenXmlPart Is DrawingsPart OrElse
@@ -466,11 +466,12 @@ Namespace ExcelOps
                part.ExternalRelationships.Any() OrElse part.HyperlinkRelationships.Any() OrElse
                part.Worksheet.ChildElements.Any(Function(item) Not StandardWorksheetElements.Contains(item.LocalName) AndAlso
                    Not (TypeOf item Is AutoFilter OrElse TypeOf item Is SortState) AndAlso
-                   Not (copyConditionalFormatting AndAlso IsConditionalFormattingContainer(item)) AndAlso
+                   Not (contentOnly AndAlso (TypeOf item Is RowBreaks OrElse TypeOf item Is ColumnBreaks OrElse
+                                             IsConditionalFormattingContainer(item))) AndAlso
                    Not (copyPivotControls AndAlso IsPivotControlWorksheetExtensionList(item))) Then
                 Throw UnsupportedOperation("Copying a worksheet with related parts or unsupported worksheet elements")
             End If
-            ValidateWorksheetStructure(part, Nothing, replaceConditionalFormatting:=copyConditionalFormatting,
+            ValidateWorksheetStructure(part, Nothing, replaceConditionalFormatting:=contentOnly,
                 allowPivotTables:=copyPivotTables, allowPivotControls:=copyPivotControls)
             If GetSheetData(part).Descendants(Of CellFormula)().Any(Function(formula)
                 Dim kind = If(formula.FormulaType?.Value, CellFormulaValues.Normal)
@@ -543,6 +544,7 @@ Namespace ExcelOps
             _workbookChanged = False
             _editedStyles = Nothing
             _editedTheme = Nothing
+            _editedCustomProperties = Nothing
             _calculationChainInvalid = False
             MarkUnsaved()
             RecalculationRequired = True

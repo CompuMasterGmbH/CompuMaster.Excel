@@ -26,6 +26,14 @@ Namespace ExcelOpsTests.Engines
             ExcelOps.SpireXlsDataOperations.AllowInstancingForNonLicencedContextForTestingPurposesOnly = True
         End Sub
 
+        <Test>
+        Public Sub PreservesCustomDocumentPropertiesAcrossSaveAndReload()
+            Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {.DisableInitialCalculation = True}
+            Dim openWorkbook As Func(Of String, ExcelDataOperationsBase) =
+                Function(path) CreateInstance(path, ExcelDataOperationsBase.OpenMode.OpenExistingFile, options)
+            WorkbookCustomPropertyCases.VerifyCustomPropertyRoundTrip(openWorkbook, openWorkbook, allowSpireEvaluationSheet:=True)
+        End Sub
+
         Protected Overrides Function _CreateInstance(file As String, mode As ExcelOps.ExcelDataOperationsBase.OpenMode, options As ExcelOps.ExcelDataOperationsOptions) As ExcelOps.SpireXlsDataOperations
             Return New ExcelOps.SpireXlsDataOperations(file, mode, options)
         End Function

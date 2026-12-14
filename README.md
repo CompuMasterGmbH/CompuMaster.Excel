@@ -77,6 +77,18 @@ Formula syntax covers function names, argument separators and numeric literals. 
 
 See the [Open XML PDF guide](ExcelOps-OpenXml/pdf-export.md) for examples, runtime requirements and layout limits.
 
+### Custom workbook document properties
+
+Use the shared `ExcelDataOperationsBase` API to read property values and write strings in XLSX files.
+
+```csharp
+var names = workbook.GetCustomPropertyNames();
+var culture = (string?)workbook.GetCustomPropertyValue("Sample.Culture");
+workbook.SetCustomPropertyValue("Sample.Culture", "");
+```
+
+A missing property returns `null`. A stored empty string returns `""`. Property names are matched without regard to case. Updates preserve unrelated properties and their stored types. The Microsoft Excel adapter accepts strings up to 255 characters per property. Use a package-based engine when longer values are required. [Microsoft Excel custom document properties](https://learn.microsoft.com/en-us/office/vba/api/excel.workbook.customdocumentproperties)
+
 ### Common helper libraries
 
   * **CompuMaster.EPPlus4** 

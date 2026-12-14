@@ -13,6 +13,8 @@ Namespace ExcelOps
 
         Private _workbook As XLWorkbook
         Private _package As MemoryStream
+        ' ClosedXML can normalize custom property types during SaveAs. Keep their original XLSX markup.
+        Private _customProperties As XlsxCustomProperties
         Private _workbookFilePath As String
         Private _hasVbaProject As Boolean
         Private ReadOnly _chartSheetNames As New List(Of String)
@@ -136,6 +138,7 @@ Namespace ExcelOps
             _workbook = Nothing
             _package?.Dispose()
             _package = Nothing
+            _customProperties = Nothing
             _workbookFilePath = Nothing
             _hasVbaProject = False
             _chartSheetNames.Clear()
@@ -203,6 +206,8 @@ Namespace ExcelOps
                     Throw Unsupported("opening encrypted or legacy binary workbooks")
                 End If
                 Using document = SpreadsheetDocument.Open(snapshot, False)
+                    Dim properties = document.CustomFilePropertiesPart?.Properties
+                    _customProperties = If(properties Is Nothing, Nothing, XlsxCustomProperties.Load(properties.OuterXml))
                     Dim mainPart = document.WorkbookPart
                     If mainPart Is Nothing OrElse mainPart.Workbook.Sheets Is Nothing Then
                         Throw New InvalidDataException("The workbook package has no sheet collection.")
@@ -329,6 +334,11 @@ Namespace ExcelOps
                     snapshot.WriteTo(output)
                     output.Position = 0
                     Using document = SpreadsheetDocument.Open(output, True)
+                        If _customProperties IsNot Nothing Then
+                            Dim part = If(document.CustomFilePropertiesPart, document.AddCustomFilePropertiesPart())
+                            part.Properties = New DocumentFormat.OpenXml.CustomProperties.Properties(_customProperties.Xml)
+                            part.Properties.Save()
+                        End If
                         If document.DocumentType <> documentType Then document.ChangeDocumentType(documentType)
                         If cachedCalculationsOption <> SaveOptionsForDisabledCalculationEngines.AlwaysResetCalculatedValuesForForcedCellRecalculation AndAlso
                             Not (RecalculationRequired AndAlso cachedCalculationsOption = SaveOptionsForDisabledCalculationEngines.ResetCalculatedValuesForForcedCellRecalculationIfRecalculationRequired) Then
@@ -368,6 +378,28 @@ Namespace ExcelOps
             End Using
             _hasVbaProject = False
         End Sub
+
+        ''' <inheritdoc/>
+        Protected Overrides Function GetCustomPropertyNamesCore() As IReadOnlyList(Of String)
+            Return If(ReadCustomProperties()?.Names(), Array.Empty(Of String)())
+        End Function
+
+        ''' <inheritdoc/>
+        Protected Overrides Function GetCustomPropertyValueCore(name As String) As Object
+            Return ReadCustomProperties()?.GetValue(name)
+        End Function
+
+        ''' <inheritdoc/>
+        Protected Overrides Sub SetCustomPropertyValueCore(name As String, value As String)
+            Dim properties = If(ReadCustomProperties(), XlsxCustomProperties.Load(Nothing))
+            properties.SetValue(name, value)
+            _customProperties = properties
+        End Sub
+
+        Private Function ReadCustomProperties() As XlsxCustomProperties
+            If _workbook Is Nothing Then Throw New InvalidOperationException("The workbook is closed or uninitialized.")
+            Return _customProperties
+        End Function
 
         Private Shared Function Unsupported(operation As String) As NotSupportedException
             Return New NotSupportedException("ClosedXML does not support " & operation & " through ExcelOps.")

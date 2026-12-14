@@ -93,7 +93,9 @@ Namespace ExcelOps
                 Dim key = (rows.First, rows.AfterLast, columns.First, columns.AfterLast)
                 Dim drawings As List(Of PdfDrawing) = Nothing
                 If Not _drawings.TryGetValue(key, drawings) Then
-                    If _drawingGrid Is Nothing Then _drawingGrid = CreatePrintDrawingGrid(_part, _layout.DigitAdvance)
+                    If _drawingGrid Is Nothing Then
+                        _drawingGrid = CreatePrintDrawingGrid(_part, _layout.DigitAdvance, _layout.QuantizedColumns, _layout.PrintPointsFromPixels)
+                    End If
                     Const pointsPerPixel As Double = 0.75
                     Dim left = _layout.ColumnPositions(columns.First)
                     Dim top = _layout.RowPositions(rows.First)
@@ -133,19 +135,35 @@ Namespace ExcelOps
             End Sub
 
             Private Sub ReadPdfPicture(picture As WorksheetPicture, drawings As List(Of PdfDrawing))
+                Dim image = ReadPdfImage(picture.Part, picture.Name)
+                If image Is Nothing Then Return
+                Dim crop = picture.Crop
+                Dim source = SkRect(crop.Left * image.Width, crop.Top * image.Height, (1 - crop.Right) * image.Width, (1 - crop.Bottom) * image.Height)
+                Dim placement = picture.Anchor
+                Dim destination = SkRect(placement.X * 0.75, placement.Y * 0.75, placement.Right * 0.75, placement.Bottom * 0.75)
+                drawings.Add(New PdfDrawing(picture.Order, image,
+                    Sub(canvas)
+                        canvas.Save()
+                        canvas.RotateDegrees(CSng(picture.Rotation), destination.MidX, destination.MidY)
+                        canvas.Scale(If(picture.FlipX, -1.0F, 1.0F), If(picture.FlipY, -1.0F, 1.0F), destination.MidX, destination.MidY)
+                        canvas.DrawImage(image, source, destination, New SKSamplingOptions(SKFilterMode.Linear))
+                        canvas.Restore()
+                    End Sub))
+            End Sub
+
+            Private Function ReadPdfImage(part As ImagePart, name As String) As SKImage
                 Const maximumImageSize As Long = 32L * 1024 * 1024
-                Dim name = picture.Name
-                Using input = picture.Part.GetStream(FileMode.Open, FileAccess.Read), encoded As New MemoryStream()
+                Using input = part.GetStream(FileMode.Open, FileAccess.Read), encoded As New MemoryStream()
                     If input.CanSeek AndAlso input.Length > maximumImageSize Then
                         _settings.Unsupported($"Picture '{name}' on sheet '{_name}' exceeds the encoded image limit.")
-                        Return
+                        Return Nothing
                     End If
                     Dim buffer(8191) As Byte
                     Dim count = input.Read(buffer, 0, buffer.Length)
                     While count > 0
                         If encoded.Length + count > maximumImageSize Then
                             _settings.Unsupported($"Picture '{name}' on sheet '{_name}' exceeds the encoded image limit.")
-                            Return
+                            Return Nothing
                         End If
                         encoded.Write(buffer, 0, count)
                         count = input.Read(buffer, 0, buffer.Length)
@@ -153,28 +171,16 @@ Namespace ExcelOps
                     Using data = SKData.CreateCopy(encoded.ToArray()), codec = SKCodec.Create(data)
                         If codec Is Nothing OrElse CLng(codec.Info.Width) * codec.Info.Height > maximumImageSize Then
                             _settings.Unsupported($"Picture '{name}' on sheet '{_name}' is unsupported or exceeds the decoded image limit.")
-                            Return
+                            Return Nothing
                         End If
                         Dim image = SKImage.FromEncodedData(data)
                         If image Is Nothing Then
                             _settings.Unsupported($"Skia could not read picture '{name}' on sheet '{_name}'.")
-                            Return
                         End If
-                        Dim crop = picture.Crop
-                        Dim source = SkRect(crop.Left * image.Width, crop.Top * image.Height, (1 - crop.Right) * image.Width, (1 - crop.Bottom) * image.Height)
-                        Dim placement = picture.Anchor
-                        Dim destination = SkRect(placement.X * 0.75, placement.Y * 0.75, placement.Right * 0.75, placement.Bottom * 0.75)
-                        drawings.Add(New PdfDrawing(picture.Order, image,
-                            Sub(canvas)
-                                canvas.Save()
-                                canvas.RotateDegrees(CSng(picture.Rotation), destination.MidX, destination.MidY)
-                                canvas.Scale(If(picture.FlipX, -1.0F, 1.0F), If(picture.FlipY, -1.0F, 1.0F), destination.MidX, destination.MidY)
-                                canvas.DrawImage(image, source, destination, New SKSamplingOptions(SKFilterMode.Linear))
-                                canvas.Restore()
-                            End Sub))
+                        Return image
                     End Using
                 End Using
-            End Sub
+            End Function
 
             Private Sub DisposeDrawings()
                 For Each drawings In _drawings.Values

@@ -22,6 +22,14 @@ Namespace ExcelOpsTests.Engines
 
         Public Overrides ReadOnly Property ExpectedEngineName As String = "FreeSpire.Xls"
 
+        <Test>
+        Public Sub PreservesCustomDocumentPropertiesAcrossSaveAndReload()
+            Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {.DisableInitialCalculation = True}
+            Dim openWorkbook As Func(Of String, ExcelDataOperationsBase) =
+                Function(path) CreateInstance(path, ExcelDataOperationsBase.OpenMode.OpenExistingFile, options)
+            WorkbookCustomPropertyCases.VerifyCustomPropertyRoundTrip(openWorkbook, openWorkbook)
+        End Sub
+
         Protected Overrides Function _CreateInstance(file As String, mode As ExcelOps.ExcelDataOperationsBase.OpenMode, options As ExcelOps.ExcelDataOperationsOptions) As ExcelOps.FreeSpireXlsDataOperations
             Return New ExcelOps.FreeSpireXlsDataOperations(file, mode, options)
         End Function

@@ -96,8 +96,7 @@ Namespace ExcelOps
                     Next
                 Next
                 canvas.Restore()
-                Dim headerFooter = _layout.HeaderFooterForPage(index)
-                DrawHeaderFooter(canvas, headerFooter.Header, headerFooter.Footer, index, sheetPage, total, scale)
+                DrawHeaderFooter(canvas, index, sheetPage, total, scale)
             End Sub
 
             Private Shared Function PageBands(content As OpenXmlPrintPagination.Band, repeated As OpenXmlPrintPagination.Band?, positions As Double()) As PdfPageBand()
@@ -249,6 +248,9 @@ Namespace ExcelOps
 
             Friend Sub Dispose() Implements IDisposable.Dispose
                 DisposeDrawings()
+                For Each picture In _headerPictures.Values
+                    picture?.Image.Dispose()
+                Next
                 For Each typeface In _typefaces.Values
                     typeface.Dispose()
                 Next

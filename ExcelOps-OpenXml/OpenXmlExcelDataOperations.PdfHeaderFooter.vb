@@ -10,7 +10,7 @@ Namespace ExcelOps
 
         Private NotInheritable Partial Class PdfWorksheet
 
-            Private Sub DrawHeaderFooter(canvas As SKCanvas, header As String, footer As String, index As Integer, sheetPage As Integer, total As Integer, scale As Double)
+            Private Sub DrawHeaderFooter(canvas As SKCanvas, index As Integer, sheetPage As Integer, total As Integer, scale As Double)
                 Dim settings = _part.Worksheet.GetFirstChild(Of HeaderFooter)()
                 Dim pageSetup = _part.Worksheet.GetFirstChild(Of PageSetup)()
                 Dim pageNumber = If(If(pageSetup?.UseFirstPageNumber?.Value, False),
@@ -19,12 +19,13 @@ Namespace ExcelOps
                 Dim left = If(If(settings?.AlignWithMargins?.Value, True), margins.Left, 0)
                 Dim right = _layout.PaperWidth - If(If(settings?.AlignWithMargins?.Value, True), margins.Right, 0)
                 Dim textScale = If(If(settings?.ScaleWithDoc?.Value, True), scale, 1)
-                DrawHeaderFooterText(canvas, header, left, right, margins.Header, textScale, pageNumber, total, bottom:=False)
-                DrawHeaderFooterText(canvas, footer, left, right, _layout.PaperHeight - margins.Footer, textScale, pageNumber, total, bottom:=True)
+                Dim fields = _layout.HeaderFooterForPage(index)
+                DrawHeaderFooterContent(canvas, fields.Header, fields.PictureSuffix, left, right, margins.Header, textScale, pageNumber, total, bottom:=False)
+                DrawHeaderFooterContent(canvas, fields.Footer, fields.PictureSuffix, left, right, _layout.PaperHeight - margins.Footer, textScale, pageNumber, total, bottom:=True)
             End Sub
 
-            Private Sub DrawHeaderFooterText(canvas As SKCanvas, value As String, left As Double, right As Double, edge As Double,
-                                             scale As Double, pageNumber As Integer, total As Integer, bottom As Boolean)
+            Private Sub DrawHeaderFooterContent(canvas As SKCanvas, value As String, pictureSuffix As String, left As Double, right As Double,
+                                                edge As Double, scale As Double, pageNumber As Integer, total As Integer, bottom As Boolean)
                 If String.IsNullOrEmpty(value) Then Return
                 Dim sections As List(Of PdfHeaderRun)() = {New List(Of PdfHeaderRun), New List(Of PdfHeaderRun), New List(Of PdfHeaderRun)}
                 Dim section = 1
@@ -115,7 +116,11 @@ Namespace ExcelOps
                                 _settings.Unsupported($"Sheet '{_name}' contains a header or footer theme color.")
                                 index = Math.Min(value.Length, index + 5)
                             End If
-                        Case "G"c, "X"c, "Y"c, "O"c, "H"c
+                        Case "G"c
+                            flush()
+                            Dim picture = GetHeaderPicture("LCR"(section) & If(bottom, "F", "H") & pictureSuffix)
+                            If picture IsNot Nothing Then sections(section).Add(New PdfHeaderRun(picture))
+                        Case "X"c, "Y"c, "O"c, "H"c
                             _settings.Unsupported($"Sheet '{_name}' uses the unsupported header or footer code &{code}.")
                         Case Else
                             copy.Append("&"c).Append(code)
@@ -126,18 +131,27 @@ Namespace ExcelOps
                     For position = 0 To sections.Length - 1
                         Dim lines As New List(Of List(Of PdfHeaderRun)) From {New List(Of PdfHeaderRun)}
                         For Each run In sections(position)
+                            If run.Picture IsNot Nothing Then
+                                lines(lines.Count - 1).Add(run)
+                                Continue For
+                            End If
                             Dim parts = run.Text.Replace(vbCrLf, vbLf).Replace(vbCr, vbLf).Split(ChrW(10))
                             For part = 0 To parts.Length - 1
                                 If part > 0 Then lines.Add(New List(Of PdfHeaderRun))
                                 lines(lines.Count - 1).Add(New PdfHeaderRun(parts(part), run.Style))
                             Next
                         Next
-                        Dim lineHeights = lines.Select(Function(line) CSng(line.Select(Function(run) run.Style.Size).DefaultIfEmpty(11).Max() * 1.2 * scale)).ToArray()
+                        Dim lineHeights = lines.Select(Function(line) CSng(line.Select(
+                            Function(run) If(run.Picture Is Nothing, run.Style.Size * 1.2, run.Picture.Height)).DefaultIfEmpty(13.2).Max() * scale)).ToArray()
                         Dim y = CSng(If(bottom, edge - lineHeights.Sum(), edge))
                         For lineIndex = 0 To lines.Count - 1
                             Dim line = lines(lineIndex)
                             Dim width As Single = 0
                             For Each run In line
+                                If run.Picture IsNot Nothing Then
+                                    width += CSng(run.Picture.Width * scale)
+                                    Continue For
+                                End If
                                 Using font = CreateFont(run.Style.Family, CSng(run.Style.Size * scale), run.Style.Bold, run.Style.Italic)
                                     width += font.MeasureText(run.Text)
                                 End Using
@@ -145,6 +159,15 @@ Namespace ExcelOps
                             Dim x = CSng(If(position = 0, left, If(position = 1, (left + right - width) / 2, right - width)))
                             Dim baseline = y + lineHeights(lineIndex) * 0.8F
                             For Each run In line
+                                Dim picture = run.Picture
+                                If picture IsNot Nothing Then
+                                    Dim imageX = x + picture.Left * scale
+                                    Dim imageY = y + picture.Top * scale
+                                    Dim bounds = SkRect(imageX, imageY, imageX + picture.Width * scale, imageY + picture.Height * scale)
+                                    canvas.DrawImage(picture.Image, bounds, New SKSamplingOptions(SKFilterMode.Linear))
+                                    x += CSng(picture.Width * scale)
+                                    Continue For
+                                End If
                                 Using font = CreateFont(run.Style.Family, CSng(run.Style.Size * scale), run.Style.Bold, run.Style.Italic)
                                     paint.Color = run.Style.Ink
                                     canvas.DrawText(run.Text, x, baseline, SKTextAlign.Left, font, paint)
@@ -164,10 +187,15 @@ Namespace ExcelOps
             Private Structure PdfHeaderRun
                 Friend ReadOnly Text As String
                 Friend ReadOnly Style As PdfCellStyle
+                Friend ReadOnly Picture As PdfHeaderPicture
 
                 Friend Sub New(text As String, style As PdfCellStyle)
                     Me.Text = text
                     Me.Style = style
+                End Sub
+
+                Friend Sub New(picture As PdfHeaderPicture)
+                    Me.Picture = picture
                 End Sub
             End Structure
 
