@@ -41,9 +41,103 @@ Partial Public Class OpenXmlExcelOpsTest
             Assert.That(saved.LookupCellValueAsObject("Report", 9, 0, cached), [Is].Null)
         End Using
         Assert.That(HashFile(input), [Is].EqualTo(sourceHash))
+        AssertPrintHeaderLayout(targetPath, output, "Report")
+    End Sub
+
+    <Test>
+    Public Sub WorksheetTransfer_OpenXmlBindsCopiedContentToRenamedSheetsAfterRemovingTheSource()
+        Dim input = Path.Combine(_directory, "mapped-source.xlsx")
+        Dim template = Path.Combine(_directory, "mapped-template.xlsx")
+        Dim output = Path.Combine(_directory, "mapped-result.xlsx")
+        CreatePrintHeaderWorkbook(input, source:=True,
+            configure:=Sub(package)
+                           Dim report = package.Workbook.Worksheets("Report")
+                           report.Cells("A2").Formula = "Inputs!$B$1*2"
+                           report.Cells("A3").Formula = "YEAR(Inputs!$A$1)"
+                           report.Cells("A4").Formula = "Report!$A$1"
+                           report.Cells("A5").Formula = "A1+N(""Inputs!B1"")"
+                           Dim rates = package.Workbook.Worksheets.Add("Inputs")
+                           rates.Cells("A1").Value = New DateTime(2026, 12, 31)
+                           rates.Cells("B1").Value = 21
+                       End Sub)
+        Using document = SpreadsheetDocument.Open(input, True)
+            Dim report = LegacyPrintWorksheetPart(document.WorkbookPart, "Report").Worksheet
+            report.AddChild(New ConditionalFormatting(New ConditionalFormattingRule(New Formula("Inputs!$B$1>0")) With {
+                .Type = ConditionalFormatValues.Expression, .Priority = 1
+            }) With {.SequenceOfReferences = New DocumentFormat.OpenXml.ListValue(Of DocumentFormat.OpenXml.StringValue) With {.InnerText = "A2"}})
+        End Using
+        CreatePrintHeaderWorkbook(template, source:=False, sheetName:="Copied Report",
+            configure:=Sub(package)
+                           package.Workbook.Worksheets.Add("Inputs").Cells("B1").Value = 999
+                           package.Workbook.Worksheets.Add("Report").Cells("A1").Value = 888
+                       End Sub)
+        Dim map As New Dictionary(Of String, String) From {{"inputs", "Rates (2)"}, {"REPORT", "Copied Report"}}
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {
+            .DisableInitialCalculation = True, .DisableCalculationEngine = False
+        }
+        Const cached As FormulaCalculationMode = FormulaCalculationMode.UseCachedValueOnly
+        Using source As New OpenXmlExcelDataOperations(input, OpenMode.OpenExistingFile, options),
+              target As New OpenXmlExcelDataOperations(template, OpenMode.OpenExistingFile, options)
+            source.CopySheetContent("Report", target, "Copied Report", CopySheetOption.TargetSheetMustExist, map)
+            Assert.That(target.LookupCellFormula("Copied Report", 1, 0), [Is].EqualTo("'Rates (2)'!$B$1*2"))
+            source.CopySheetContent("Inputs", target, "Rates (2)", CopySheetOption.TargetSheetMustNotExist, map)
+            target.RecalculateAll()
+            Assert.That(target.LookupCellValue(Of Integer)("Copied Report", 1, 0, cached), [Is].EqualTo(42))
+            Assert.That(target.LookupCellValue(Of Integer)("Copied Report", 2, 0, cached), [Is].EqualTo(2026))
+            target.SaveCopyAs(output, recalculateWorkbook:=False, SaveOptionsForDisabledCalculationEngines.NoReset)
+        End Using
+        File.Delete(input)
+        Assert.That(File.Exists(input), [Is].False)
+        Using target As New OpenXmlExcelDataOperations(output, OpenMode.OpenExistingFile, options)
+            target.WriteCellValue("Rates (2)", 0, 0, New DateTime(2027, 1, 1))
+            target.WriteCellValue("Rates (2)", 0, 1, 25)
+            target.RecalculateAll()
+            Assert.That(target.LookupCellValue(Of Integer)("Copied Report", 1, 0, cached), [Is].EqualTo(50))
+            Assert.That(target.LookupCellValue(Of Integer)("Copied Report", 2, 0, cached), [Is].EqualTo(2027))
+            Assert.That(target.LookupCellFormula("Copied Report", 3, 0), [Is].EqualTo("'Copied Report'!$A$1"))
+            Assert.That(target.LookupCellValue(Of Integer)("Copied Report", 3, 0, cached), [Is].EqualTo(21))
+            Assert.That(target.LookupCellFormula("Copied Report", 4, 0), [Is].EqualTo("A1+N(""Inputs!B1"")"))
+            Assert.That(target.LookupCellValue(Of Integer)("Inputs", 0, 1, cached), [Is].EqualTo(999))
+            Assert.That(target.LookupCellValue(Of Integer)("Report", 0, 0, cached), [Is].EqualTo(888))
+        End Using
+        Using saved = SpreadsheetDocument.Open(output, False)
+            Dim book = saved.WorkbookPart
+            Assert.That(book.ExternalWorkbookParts, [Is].Empty)
+            Dim worksheet = LegacyPrintWorksheetPart(book, "Copied Report").Worksheet
+            Assert.That(worksheet.Descendants(Of Formula)().Single().Text, [Is].EqualTo("'Rates (2)'!$B$1>0"))
+        End Using
+        AssertPrintHeaderLayout(template, output, "Copied Report")
+    End Sub
+
+    <TestCase("Inputs!A1", "destination mapping")>
+    <TestCase("INDIRECT(""Inputs!A1"")", "INDIRECT")>
+    <TestCase("WorkbookRate+1", "defined-name operand")>
+    <TestCase("SUM(Report:Inputs!A1)", "references supported")>
+    Public Sub WorksheetTransfer_OpenXmlRejectsUnsupportedMappedReferencesBeforeReplacingContent(formula As String, message As String)
+        Dim input = Path.Combine(_directory, "unsupported-mapping-source.xlsx")
+        Dim template = Path.Combine(_directory, "unsupported-mapping-target.xlsx")
+        CreatePrintHeaderWorkbook(input, source:=True,
+            configure:=Sub(package)
+                           package.Workbook.Worksheets.Add("Inputs")
+                           package.Workbook.Worksheets("Report").Cells("A2").Formula = formula
+                       End Sub)
+        CreatePrintHeaderWorkbook(template, source:=False)
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {.DisableInitialCalculation = True}
+        Using source As New OpenXmlExcelDataOperations(input, OpenMode.OpenExistingFile, options),
+              target As New OpenXmlExcelDataOperations(template, OpenMode.OpenExistingFile, options)
+            Dim map As New Dictionary(Of String, String)()
+            Assert.That(Sub() source.CopySheetContent("Report", target, "Report", CopySheetOption.TargetSheetMustExist, map),
+                        Throws.TypeOf(Of NotSupportedException)().With.Message.Contains(message))
+            Assert.That(source.HasUnsavedChanges, [Is].False)
+            Assert.That(target.HasUnsavedChanges, [Is].False)
+            Assert.That(target.LookupCellValue(Of Integer)("Report", 0, 0, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(99))
+        End Using
+    End Sub
+
+    Private Shared Sub AssertPrintHeaderLayout(targetPath As String, output As String, sheetName As String)
         Using template = SpreadsheetDocument.Open(targetPath, False), saved = SpreadsheetDocument.Open(output, False)
-            Dim original = template.WorkbookPart.WorksheetParts.Single()
-            Dim result = saved.WorkbookPart.WorksheetParts.Single()
+            Dim original = LegacyPrintWorksheetPart(template.WorkbookPart, sheetName)
+            Dim result = LegacyPrintWorksheetPart(saved.WorkbookPart, sheetName)
             For Each setting In {"pageMargins", "pageSetup", "headerFooter", "rowBreaks", "colBreaks", "legacyDrawingHF"}
                 Assert.That(result.Worksheet.ChildElements.Single(Function(child) child.LocalName = setting).OuterXml,
                             [Is].EqualTo(original.Worksheet.ChildElements.Single(Function(child) child.LocalName = setting).OuterXml), setting)
@@ -55,6 +149,11 @@ Partial Public Class OpenXmlExcelOpsTest
             Assert.That(ReadBytes(vml.ImageParts.Single().GetStream()), [Is].EqualTo(TargetHeaderImage))
         End Using
     End Sub
+
+    Private Shared Function LegacyPrintWorksheetPart(book As WorkbookPart, sheetName As String) As WorksheetPart
+        Dim sheet = book.Workbook.Sheets.Elements(Of Sheet)().Single(Function(item) item.Name.Value = sheetName)
+        Return DirectCast(book.GetPartById(sheet.Id.Value), WorksheetPart)
+    End Function
 
     <TestCase("Report")>
     <TestCase("New report")>
@@ -80,9 +179,10 @@ Partial Public Class OpenXmlExcelOpsTest
         End Using
     End Sub
 
-    Private Shared Sub CreatePrintHeaderWorkbook(path As String, source As Boolean)
+    Private Shared Sub CreatePrintHeaderWorkbook(path As String, source As Boolean, Optional sheetName As String = "Report",
+                                                 Optional configure As Action(Of CompuMaster.Epplus4.ExcelPackage) = Nothing)
         Using package As New CompuMaster.Epplus4.ExcelPackage(New FileInfo(path))
-            Dim sheet = package.Workbook.Worksheets.Add("Report")
+            Dim sheet = package.Workbook.Worksheets.Add(sheetName)
             sheet.Cells("A1").Value = If(source, 21, 99)
             sheet.Cells("A1").Style.Numberformat.Format = If(source, "0.00 ""source""", "0.0 ""target""")
             If source Then
@@ -91,10 +191,11 @@ Partial Public Class OpenXmlExcelOpsTest
                 sheet.Cells("A10").Value = "Previous content"
             End If
             sheet.PrinterSettings.PrintArea = sheet.Cells(If(source, "A1:D40", "A1:H50"))
+            configure?.Invoke(package)
             package.Save()
         End Using
         Using document = SpreadsheetDocument.Open(path, True)
-            Dim part = document.WorkbookPart.WorksheetParts.Single()
+            Dim part = LegacyPrintWorksheetPart(document.WorkbookPart, sheetName)
             Dim worksheet = part.Worksheet
             worksheet.AddChild(New PageMargins With {
                 .Left = If(source, 1.0, 0.5), .Right = 0.5, .Top = 0.75, .Bottom = 0.75, .Header = 0.3, .Footer = 0.3

@@ -77,9 +77,10 @@ jobs:
           fail-fast: false
           matrix:
             #arch: [x86, x86_64, arm]
-            os: [windows-latest, ubuntu-latest, macos-latest]
+            # Use the same macOS ARM64 image as the desktop package job.
+            os: [windows-latest, ubuntu-latest, macos-15]
             include: 
-              - os: macos-latest
+              - os: macos-15
                 runNetExe: mono
               #  arch: x86_64
               #- os: ubuntu-latest

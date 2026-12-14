@@ -273,16 +273,17 @@ Namespace ExcelOps
         Private Function PrepareWorksheetCopy(part As WorksheetPart, name As String, formulaMode As CopyWorksheetFormulaMode,
                                               resolveQualifier As Func(Of String, String, String), move As Boolean,
                                               observeName As Action(Of String, String),
-                                              Optional contentLinks As SheetTransferLinks = Nothing,
+                                              Optional rewriteContentFormula As Func(Of String, String) = Nothing,
                                               Optional copyPivotControls As Boolean = False,
                                               Optional tables As ExcelTableTransferPlan = Nothing,
                                               Optional rewriteNamedOperand As Func(Of String, String, String) = Nothing) As Worksheet
-            ValidateCopySourceWorksheet(part, contentOnly:=contentLinks IsNot Nothing,
-                copyPivotTables:=contentLinks Is Nothing, copyPivotControls:=copyPivotControls, copyTables:=tables IsNot Nothing)
+            Dim contentOnly = rewriteContentFormula IsNot Nothing
+            ValidateCopySourceWorksheet(part, contentOnly:=contentOnly,
+                copyPivotTables:=Not contentOnly, copyPivotControls:=copyPivotControls, copyTables:=tables IsNot Nothing)
             Dim worksheet = DirectCast(part.Worksheet.CloneNode(True), Worksheet)
             Dim data = worksheet.GetFirstChild(Of SheetData)()
             If data.Descendants(Of CellFormula)().Any() Then
-                If contentLinks Is Nothing Then ValidateCopiedFormulaContext(move)
+                If Not contentOnly Then ValidateCopiedFormulaContext(move)
                 If formulaMode = CopyWorksheetFormulaMode.ExcelCompatible Then
                     Dim expanded = ExpandSharedFormulas(data, name, tables?.KnownNames)
                     If expanded IsNot data Then
@@ -295,16 +296,16 @@ Namespace ExcelOps
                                                       rewriteSheetQualifier:=resolveQualifier, observeName:=observeName,
                                                       rewriteNameOperand:=rewriteNamedOperand)
                     Next
-                ElseIf contentLinks IsNot Nothing Then
+                ElseIf contentOnly Then
                     For Each formula In data.Descendants(Of CellFormula)()
-                        formula.Text = RemapCopiedContentLinks(formula.Text, contentLinks)
+                        formula.Text = rewriteContentFormula(formula.Text)
                     Next
                 End If
                 ClearFormulaResults(data)
             End If
-            If contentLinks IsNot Nothing Then
+            If contentOnly Then
                 For Each formula In WorksheetConditionalFormulas(worksheet)
-                    formula.Text = RemapCopiedContentLinks(formula.Text, contentLinks)
+                    formula.Text = rewriteContentFormula(formula.Text)
                 Next
             End If
             ConvertCopiedSharedStrings(data)
