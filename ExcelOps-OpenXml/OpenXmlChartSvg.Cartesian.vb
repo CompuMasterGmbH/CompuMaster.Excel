@@ -512,6 +512,10 @@ Namespace ExcelOps
                        Not explicitMin.HasValue AndAlso Not explicitMax.HasValue AndAlso Not explicitUnit.HasValue Then
                         Dim automaticSpacing = If(horizontalFit, HorizontalValueTickSpacing, AutomaticVerticalTickSpacing)
                         Dim automaticTarget = Math.Max(2, Math.Min(10, Math.Floor(dimension / automaticSpacing)))
+                        If automaticFit = AutoValueAxisFit.Category AndAlso Not horizontalFit Then
+                            ' Compact vertical charts can fit four intervals at nearly one label height per interval.
+                            automaticTarget = Math.Max(automaticTarget, Math.Min(4, Math.Floor(dimension / (AxisFontSize + 2))))
+                        End If
                         Dim fit = FitLinearAxis(minimum, maximum, automaticTarget, automaticFit, horizontalFit)
                         minimum = fit.Minimum
                         maximum = fit.Maximum

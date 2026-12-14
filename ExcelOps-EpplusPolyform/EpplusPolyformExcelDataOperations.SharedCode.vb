@@ -19,6 +19,22 @@ Namespace ExcelOps
     Partial Public Class EpplusPolyformExcelDataOperations
         Inherits ExcelDataOperationsBase
 
+        ''' <inheritdoc/>
+        Protected Overrides Function GetCustomPropertyNamesCore() As IReadOnlyList(Of String)
+            Return New XlsxCustomProperties(Workbook.Properties.CustomPropertiesXml).Names()
+        End Function
+
+        ''' <inheritdoc/>
+        Protected Overrides Function GetCustomPropertyValueCore(name As String) As Object
+            Return New XlsxCustomProperties(Workbook.Properties.CustomPropertiesXml).GetValue(name)
+        End Function
+
+        ''' <inheritdoc/>
+        Protected Overrides Sub SetCustomPropertyValueCore(name As String, value As String)
+            Dim properties As New XlsxCustomProperties(Workbook.Properties.CustomPropertiesXml)
+            properties.SetValue(name, value)
+        End Sub
+
         Private _discardSavedChartCaches As Boolean
 
         ''' <inheritdoc/>

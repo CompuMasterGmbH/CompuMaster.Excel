@@ -10,6 +10,115 @@ Imports Excel2010 = DocumentFormat.OpenXml.Office2010.Excel
 
 Partial Public Class OpenXmlExcelOpsTest
 
+    Private Shared ReadOnly TargetHeaderImage As Byte() =
+        Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNg+M8AAAICAQCLrNl+AAAAAElFTkSuQmCC")
+
+    <Test>
+    Public Sub WorksheetTransfer_OpenXmlCopiesContentWithPrintHeaderAndManualPageBreaks()
+        Dim input = Path.Combine(_directory, "print-source.xlsx")
+        Dim targetPath = Path.Combine(_directory, "print-target.xlsx")
+        Dim output = Path.Combine(_directory, "print-copy.xlsx")
+        CreatePrintHeaderWorkbook(input, source:=True)
+        CreatePrintHeaderWorkbook(targetPath, source:=False)
+        Dim sourceHash = HashFile(input)
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {
+            .DisableInitialCalculation = True, .DisableCalculationEngine = False
+        }
+        Using source As New OpenXmlExcelDataOperations(input, OpenMode.OpenExistingFile, options),
+              target As New OpenXmlExcelDataOperations(targetPath, OpenMode.OpenExistingFile, options)
+            source.CopySheetContent("Report", target, "Report", CopySheetOption.TargetSheetMightExist)
+            Assert.That(source.HasUnsavedChanges, [Is].False)
+            target.RecalculateAll()
+            target.SaveCopyAs(output, recalculateWorkbook:=False, SaveOptionsForDisabledCalculationEngines.NoReset)
+        End Using
+
+        Using saved As New OpenXmlExcelDataOperations(output, OpenMode.OpenExistingFile, options)
+            Const cached As FormulaCalculationMode = FormulaCalculationMode.UseCachedValueOnly
+            Assert.That(saved.LookupCellValue(Of Integer)("Report", 0, 0, cached), [Is].EqualTo(21))
+            Assert.That(saved.LookupCellFormula("Report", 1, 0), [Is].EqualTo("$A1+A$1"))
+            Assert.That(saved.LookupCellValue(Of Integer)("Report", 1, 0, cached), [Is].EqualTo(42))
+            Assert.That(saved.LookupCellFormat("Report", 0, 0), [Is].EqualTo("0.00 ""source"""))
+            Assert.That(saved.LookupCellValueAsObject("Report", 9, 0, cached), [Is].Null)
+        End Using
+        Assert.That(HashFile(input), [Is].EqualTo(sourceHash))
+        Using template = SpreadsheetDocument.Open(targetPath, False), saved = SpreadsheetDocument.Open(output, False)
+            Dim original = template.WorkbookPart.WorksheetParts.Single()
+            Dim result = saved.WorkbookPart.WorksheetParts.Single()
+            For Each setting In {"pageMargins", "pageSetup", "headerFooter", "rowBreaks", "colBreaks", "legacyDrawingHF"}
+                Assert.That(result.Worksheet.ChildElements.Single(Function(child) child.LocalName = setting).OuterXml,
+                            [Is].EqualTo(original.Worksheet.ChildElements.Single(Function(child) child.LocalName = setting).OuterXml), setting)
+            Next
+            Assert.That(saved.WorkbookPart.Workbook.DefinedNames.OuterXml,
+                        [Is].EqualTo(template.WorkbookPart.Workbook.DefinedNames.OuterXml))
+            Dim vml = result.VmlDrawingParts.Single()
+            Assert.That(ReadBytes(vml.GetStream()), [Is].EqualTo(ReadBytes(original.VmlDrawingParts.Single().GetStream())))
+            Assert.That(ReadBytes(vml.ImageParts.Single().GetStream()), [Is].EqualTo(TargetHeaderImage))
+        End Using
+    End Sub
+
+    <TestCase("Report")>
+    <TestCase("New report")>
+    Public Sub WorksheetTransfer_OpenXmlRejectsArrayFormulaWithPrintHeaderWithoutChangingEitherWorkbook(targetName As String)
+        Dim input = Path.Combine(_directory, "print-array-source.xlsx")
+        Dim targetPath = Path.Combine(_directory, "print-array-target.xlsx")
+        CreatePrintHeaderWorkbook(input, source:=True)
+        CreatePrintHeaderWorkbook(targetPath, source:=False)
+        Using document = SpreadsheetDocument.Open(input, True)
+            Dim formula = document.WorkbookPart.WorksheetParts.Single().Worksheet.Descendants(Of CellFormula)().Single()
+            formula.FormulaType = CellFormulaValues.Array
+            formula.Reference = "A2"
+        End Using
+        Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {.DisableInitialCalculation = True}
+        Using source As New OpenXmlExcelDataOperations(input, OpenMode.OpenExistingFile, options),
+              target As New OpenXmlExcelDataOperations(targetPath, OpenMode.OpenExistingFile, options)
+            Assert.That(Sub() source.CopySheetContent("Report", target, targetName, CopySheetOption.TargetSheetMightExist),
+                        Throws.TypeOf(Of NotSupportedException)().With.Message.Contains("array"))
+            Assert.That(source.HasUnsavedChanges, [Is].False)
+            Assert.That(target.HasUnsavedChanges, [Is].False)
+            Assert.That(target.SheetNames(), [Is].EqualTo({"Report"}))
+            Assert.That(target.LookupCellValue(Of Integer)("Report", 0, 0, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(99))
+        End Using
+    End Sub
+
+    Private Shared Sub CreatePrintHeaderWorkbook(path As String, source As Boolean)
+        Using package As New CompuMaster.Epplus4.ExcelPackage(New FileInfo(path))
+            Dim sheet = package.Workbook.Worksheets.Add("Report")
+            sheet.Cells("A1").Value = If(source, 21, 99)
+            sheet.Cells("A1").Style.Numberformat.Format = If(source, "0.00 ""source""", "0.0 ""target""")
+            If source Then
+                sheet.Cells("A2").Formula = "$A1+A$1"
+            Else
+                sheet.Cells("A10").Value = "Previous content"
+            End If
+            sheet.PrinterSettings.PrintArea = sheet.Cells(If(source, "A1:D40", "A1:H50"))
+            package.Save()
+        End Using
+        Using document = SpreadsheetDocument.Open(path, True)
+            Dim part = document.WorkbookPart.WorksheetParts.Single()
+            Dim worksheet = part.Worksheet
+            worksheet.AddChild(New PageMargins With {
+                .Left = If(source, 1.0, 0.5), .Right = 0.5, .Top = 0.75, .Bottom = 0.75, .Header = 0.3, .Footer = 0.3
+            })
+            worksheet.AddChild(New PageSetup With {.Orientation = If(source, OrientationValues.Portrait, OrientationValues.Landscape)})
+            worksheet.AddChild(New HeaderFooter(New OddHeader(If(source, "&CSource &G", "&CTarget &G"))))
+            worksheet.AddChild(New RowBreaks(
+                New Break With {.Id = If(source, 5UI, 7UI), .Min = 0UI, .Max = 16383UI, .ManualPageBreak = True}
+            ) With {.Count = 1UI, .ManualBreakCount = 1UI})
+            worksheet.AddChild(New ColumnBreaks(
+                New Break With {.Id = If(source, 2UI, 3UI), .Min = 0UI, .Max = 1048575UI, .ManualPageBreak = True}
+            ) With {.Count = 1UI, .ManualBreakCount = 1UI})
+            Dim drawing = part.AddNewPart(Of VmlDrawingPart)(If(source, "rIdSourceHeader", "rIdTargetHeader"))
+            Dim vml = "<xml xmlns:v=""urn:schemas-microsoft-com:vml"" xmlns:o=""urn:schemas-microsoft-com:office:office"">" &
+                "<v:shape id=""CH"" style=""width:12pt;height:12pt""><v:imagedata o:relid=""rId1""/></v:shape></xml>"
+            Using drawingData As New MemoryStream(Encoding.UTF8.GetBytes(vml)),
+                  imageData As New MemoryStream(If(source, ImageBytes, TargetHeaderImage))
+                drawing.FeedData(drawingData)
+                drawing.AddImagePart(ImagePartType.Png, "rId1").FeedData(imageData)
+            End Using
+            worksheet.AddChild(New LegacyDrawingHeaderFooter With {.Id = part.GetIdOfPart(drawing)})
+        End Using
+    End Sub
+
     <TestCase(False)>
     <TestCase(True)>
     Public Sub AllowsRemovingAnotherSheetAndCopiesWorksheetWithLegacyNotesAndHeaderImage(contentOnly As Boolean)

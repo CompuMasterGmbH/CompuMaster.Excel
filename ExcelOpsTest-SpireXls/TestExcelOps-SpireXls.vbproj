@@ -16,6 +16,8 @@
 
   <ItemGroup>
     <Compile Include="..\ExcelOpsTest\HtmlVisualReview.vb" Link="HtmlVisualReview.vb" />
+    <Compile Include="..\ExcelOpsTest\Data\WorkbookCustomPropertyCases.vb" Link="WorkbookCustomPropertyCases.vb" />
+    <None Update="test_data\CustomWorkbookPropertiesOnly.xlsx" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="..\ExcelOpsTest-FreeSpireXls\SpirePdfPrintingCases.vb" Link="SpirePdfPrintingCases.vb" />
   </ItemGroup>
 

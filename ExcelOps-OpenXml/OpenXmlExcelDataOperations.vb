@@ -369,6 +369,7 @@ Namespace ExcelOps
                 _authoredDynamicMetadata = Nothing
                 _editedStyles = Nothing
                 _editedTheme = Nothing
+                _editedCustomProperties = Nothing
                 _workbookChanged = False
                 _calculationChainInvalid = False
                 _recalculateOnOpen = False
@@ -594,7 +595,8 @@ Namespace ExcelOps
             Dim sourceWorkbook = WorkbookPart
             Dim linkedPaths = ResolvedSessionLinks(sourceWorkbook)
             _source.WriteTo(output)
-            If Not (_workbookChanged OrElse _editedStyles IsNot Nothing OrElse _editedTheme IsNot Nothing OrElse _changedTables.Count > 0 OrElse _changedSheets.Count > 0 OrElse _changedChartSheets.Count > 0 OrElse _calculationChainInvalid OrElse
+            If Not (_workbookChanged OrElse _editedStyles IsNot Nothing OrElse _editedTheme IsNot Nothing OrElse _editedCustomProperties IsNot Nothing OrElse
+                    _changedTables.Count > 0 OrElse _changedSheets.Count > 0 OrElse _changedChartSheets.Count > 0 OrElse _calculationChainInvalid OrElse
                     _automaticCalculation.HasValue OrElse _recalculateOnOpen OrElse clearCache OrElse _discardSavedChartCaches OrElse
                     linkedPaths.Count > 0 OrElse
                     (removeVba AndAlso sourceWorkbook.VbaProjectPart IsNot Nothing) OrElse
@@ -624,6 +626,7 @@ Namespace ExcelOps
         End Function
 
         Private Sub SaveChangedParts(source As WorkbookPart, target As WorkbookPart, clearCache As Boolean)
+            SaveEditedCustomProperties(DirectCast(target.OpenXmlPackage, SpreadsheetDocument))
             If _workbookChanged Then
                 Using output = target.GetStream(FileMode.Create, FileAccess.Write)
                     source.Workbook.Save(output)

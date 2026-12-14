@@ -21,6 +21,34 @@ Namespace ExcelOps
     Partial Public Class SpireXlsDataOperations
         Inherits ExcelDataOperationsBase
 
+        ''' <inheritdoc/>
+        Protected Overrides Function GetCustomPropertyNamesCore() As IReadOnlyList(Of String)
+            Dim properties = Workbook.CustomDocumentProperties
+            Return Enumerable.Range(0, properties.Count).Select(Function(index) properties(index).Name).ToArray()
+        End Function
+
+        ''' <inheritdoc/>
+        Protected Overrides Function GetCustomPropertyValueCore(name As String) As Object
+            Return FindCustomDocumentProperty(name)?.Value
+        End Function
+
+        ''' <inheritdoc/>
+        Protected Overrides Sub SetCustomPropertyValueCore(name As String, value As String)
+            Dim item = FindCustomDocumentProperty(name)
+            If item Is Nothing Then
+                Workbook.CustomDocumentProperties.Add(name, value)
+            Else
+                If item.LinkToContent Then Throw New NotSupportedException(EngineName & " does not support replacing a linked custom document property.")
+                item.Text = value
+            End If
+        End Sub
+
+        Private Function FindCustomDocumentProperty(name As String) As Spire.Xls.Core.[Interface].IDocumentProperty
+            Dim properties = Workbook.CustomDocumentProperties
+            Return Enumerable.Range(0, properties.Count).Select(Function(index) properties(index)).
+                FirstOrDefault(Function(item) String.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase))
+        End Function
+
         Private _Workbook As Spire.Xls.Workbook
         ''' <summary>
         ''' Gets the underlying Spire workbook instance.

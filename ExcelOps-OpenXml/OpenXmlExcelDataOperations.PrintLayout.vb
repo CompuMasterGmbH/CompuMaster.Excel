@@ -9,6 +9,7 @@ Namespace ExcelOps
     Partial Public Class OpenXmlExcelDataOperations
         Private Const PrintedRowHeadingWidth As Double = 26.0
         Private Const PrintedColumnHeadingHeight As Double = 15.0
+        Private Const ReferencePdfPointsPerDot As Double = 72.0 / 600.0
 
         Friend NotInheritable Class WorksheetPrintLayout
             Friend ReadOnly PaperWidth As Double
@@ -16,32 +17,37 @@ Namespace ExcelOps
             Friend ReadOnly Margins As (Left As Double, Top As Double, Right As Double, Bottom As Double, Header As Double, Footer As Double)
             Friend ReadOnly Sections As IReadOnlyList(Of OpenXmlPrintPagination)
             Friend ReadOnly DigitAdvance As Double?
+            Friend ReadOnly QuantizedColumns As Boolean
+            Friend ReadOnly PrintPointsFromPixels As Func(Of Long, Double)
             Friend ReadOnly RowPositions As Double()
             Friend ReadOnly ColumnPositions As Double()
             Private ReadOnly _headerFooter As HeaderFooter
 
             Friend Sub New(paper As (Width As Double, Height As Double),
                            margins As (Left As Double, Top As Double, Right As Double, Bottom As Double, Header As Double, Footer As Double),
-                           sections As IReadOnlyList(Of OpenXmlPrintPagination), headerFooter As HeaderFooter, rows As Double(), columns As Double(), digitAdvance As Double?)
+                           sections As IReadOnlyList(Of OpenXmlPrintPagination), headerFooter As HeaderFooter, rows As Double(),
+                           columns As Double(), digitAdvance As Double?, quantizedColumns As Boolean, printPointsFromPixels As Func(Of Long, Double))
                 PaperWidth = paper.Width
                 PaperHeight = paper.Height
                 Me.Margins = margins
                 Me.Sections = sections
                 _headerFooter = headerFooter
                 Me.DigitAdvance = digitAdvance
+                Me.QuantizedColumns = quantizedColumns
+                Me.PrintPointsFromPixels = printPointsFromPixels
                 RowPositions = PrintPositions(rows)
                 ColumnPositions = PrintPositions(columns)
             End Sub
 
-            Friend Function HeaderFooterForPage(pageIndex As Integer) As (Header As String, Footer As String)
-                If _headerFooter Is Nothing Then Return (String.Empty, String.Empty)
+            Friend Function HeaderFooterForPage(pageIndex As Integer) As (Header As String, Footer As String, PictureSuffix As String)
+                If _headerFooter Is Nothing Then Return (String.Empty, String.Empty, String.Empty)
                 If pageIndex = 0 AndAlso If(_headerFooter.DifferentFirst?.Value, False) Then
-                    Return (If(_headerFooter.FirstHeader?.Text, String.Empty), If(_headerFooter.FirstFooter?.Text, String.Empty))
+                    Return (If(_headerFooter.FirstHeader?.Text, String.Empty), If(_headerFooter.FirstFooter?.Text, String.Empty), "FIRST")
                 End If
                 If pageIndex Mod 2 = 1 AndAlso If(_headerFooter.DifferentOddEven?.Value, False) Then
-                    Return (If(_headerFooter.EvenHeader?.Text, String.Empty), If(_headerFooter.EvenFooter?.Text, String.Empty))
+                    Return (If(_headerFooter.EvenHeader?.Text, String.Empty), If(_headerFooter.EvenFooter?.Text, String.Empty), "EVEN")
                 End If
-                Return (If(_headerFooter.OddHeader?.Text, String.Empty), If(_headerFooter.OddFooter?.Text, String.Empty))
+                Return (If(_headerFooter.OddHeader?.Text, String.Empty), If(_headerFooter.OddFooter?.Text, String.Empty), String.Empty)
             End Function
         End Class
 
@@ -52,7 +58,8 @@ Namespace ExcelOps
                 Dim sheet = worksheet.Worksheet
                 Dim sheetIndex = WorkbookSheets().FindIndex(Function(entry) String.Equals(entry.Name?.Value, sheetName, StringComparison.OrdinalIgnoreCase))
                 Dim areaName = If(ignorePrintAreas, Nothing, LookupPrintName(sheetIndex, "_xlnm.Print_Area"))
-                Dim digitAdvance = ReadPrintDigitAdvance(sheetName, reportDiagnostic)
+                Dim metric = ReadPrintColumnMetric(sheetName, reportDiagnostic)
+                Dim digitAdvance = metric.Advance
                 Dim areas As ExcelRange()
                 If String.IsNullOrWhiteSpace(areaName) Then
                     Dim last = ReadPrintLastCell(sheetName, worksheet, digitAdvance)
@@ -62,7 +69,9 @@ Namespace ExcelOps
                 End If
                 Dim titles = ReadPrintTitles(LookupPrintName(sheetIndex, "_xlnm.Print_Titles"), sheetName)
                 Dim rows = ReadPrintRowSizes(sheet, areas.Max(Function(area) area.AddressEnd.RowIndex) + 1, titles.Rows)
-                Dim columns = ReadPrintColumnSizes(sheet, areas.Max(Function(area) area.AddressEnd.ColumnIndex) + 1, titles.Columns, digitAdvance)
+                Dim columnCount = areas.Max(Function(area) area.AddressEnd.ColumnIndex) + 1
+                Dim pixelColumns = ReadPrintColumnSizes(sheet, columnCount, titles.Columns, digitAdvance, quantized:=True)
+                Dim printedColumns = ReadPrintColumnSizes(sheet, columnCount, titles.Columns, digitAdvance)
                 Dim rowBreaks = sheet.GetFirstChild(Of RowBreaks)()?.Elements(Of Break)().
                     Where(Function(item) If(item.ManualPageBreak?.Value, False)).Select(Function(item) CInt(item.Id.Value)).ToArray()
                 Dim columnBreaks = sheet.GetFirstChild(Of ColumnBreaks)()?.Elements(Of Break)().
@@ -79,19 +88,71 @@ Namespace ExcelOps
                 Dim fit = If(sheet.GetFirstChild(Of SheetProperties)()?.GetFirstChild(Of PageSetupProperties)()?.FitToPage?.Value, False)
                 Dim fitWidth As Integer? = If(fit, CInt(If(setup?.FitToWidth?.Value, 1UI)), CType(Nothing, Integer?))
                 Dim fitHeight As Integer? = If(fit, CInt(If(setup?.FitToHeight?.Value, 1UI)), CType(Nothing, Integer?))
+                Dim scalePercent = CInt(If(setup?.Scale?.Value, 100UI))
+                Dim printPointsFromPixels As Func(Of Long, Double) = Nothing
+                If Not fit AndAlso Not metric.UsesThemeFont AndAlso digitAdvance.HasValue AndAlso scalePercent >= 10 AndAlso scalePercent <= 400 Then
+                    printPointsFromPixels = ReferencePdfColumnConversion(digitAdvance.Value, metric.FontSize, scalePercent)
+                End If
+                ' Theme font substitution can change the reference print metric, so retain the XLSX pixel estimate for those fonts.
+                Dim paginationColumns = If(metric.UsesThemeFont, pixelColumns, printedColumns)
+                If printPointsFromPixels IsNot Nothing Then
+                    paginationColumns = ReadPrintColumnSizes(sheet, columnCount, titles.Columns, digitAdvance, quantized:=True,
+                                                            pointsFromPixels:=printPointsFromPixels)
+                End If
                 Dim headings = If(sheet.GetFirstChild(Of PrintOptions)()?.Headings?.Value, False)
+                Dim headingWidth = If(headings, PrintedRowHeadingWidth, 0.0)
+                Dim printableWidth = paper.Width - margins.Left - margins.Right
+                Dim printedPositions = PrintPositions(printedColumns)
+                Dim pixelPositions = PrintPositions(pixelColumns)
+                Dim paginationPositions = PrintPositions(paginationColumns)
                 Dim plans As New List(Of OpenXmlPrintPagination)
+                Dim quantized = False
                 For Each area In areas
                     Dim rowAxis As New OpenXmlPrintPagination.Axis(rows, New OpenXmlPrintPagination.Band(area.AddressStart.RowIndex, area.AddressEnd.RowIndex + 1),
                                                                   titles.Rows, If(rowBreaks, Array.Empty(Of Integer)()), If(headings, PrintedColumnHeadingHeight, 0.0))
-                    Dim columnAxis As New OpenXmlPrintPagination.Axis(columns, New OpenXmlPrintPagination.Band(area.AddressStart.ColumnIndex, area.AddressEnd.ColumnIndex + 1),
-                                                                     titles.Columns, If(columnBreaks, Array.Empty(Of Integer)()), If(headings, PrintedRowHeadingWidth, 0.0))
-                    plans.Add(OpenXmlPrintPagination.Plan(rowAxis, columnAxis, paper.Width - margins.Left - margins.Right,
-                                                         paper.Height - margins.Top - margins.Bottom, CInt(If(setup?.Scale?.Value, 100UI)),
-                                                         fitWidth, fitHeight, If(setup?.PageOrder?.Value, PageOrderValues.DownThenOver) = PageOrderValues.OverThenDown))
+                    Dim columnAxis As New OpenXmlPrintPagination.Axis(paginationColumns, New OpenXmlPrintPagination.Band(area.AddressStart.ColumnIndex, area.AddressEnd.ColumnIndex + 1),
+                                                                     titles.Columns, If(columnBreaks, Array.Empty(Of Integer)()), headingWidth)
+                    Dim plan = OpenXmlPrintPagination.Plan(rowAxis, columnAxis, printableWidth,
+                                                         paper.Height - margins.Top - margins.Bottom, scalePercent,
+                                                         fitWidth, fitHeight, If(setup?.PageOrder?.Value, PageOrderValues.DownThenOver) = PageOrderValues.OverThenDown)
+                    plans.Add(plan)
+                    Dim horizontalBands = plan.Pages.Select(Function(page) page.Columns.First).Distinct().Count()
+                    If horizontalBands > 1 AndAlso If(columnBreaks?.Length, 0) = 0 Then
+                        Dim band = columnAxis.Content
+                        Dim scale = plan.ScalePercent / 100.0
+                        reportDiagnostic?.Invoke(String.Format(CultureInfo.InvariantCulture,
+                            "Sheet '{0}' splits columns {1} through {2} into {3} horizontal bands at {4}% zoom. " &
+                            "The printable width is {5:F2} pt. The full range including headings is {6:F2} pt with the XLSX pixel metric " &
+                            "and {7:F2} pt with the unrounded Normal-font metric. The page plan uses {8:F2} pt.",
+                            sheetName, band.First + 1, band.AfterLast, horizontalBands, plan.ScalePercent, printableWidth,
+                            (headingWidth + PrintBandWidth(pixelPositions, band)) * scale, (headingWidth + PrintBandWidth(printedPositions, band)) * scale,
+                            (headingWidth + PrintBandWidth(paginationPositions, band)) * scale))
+                    End If
+                    ' Keep subpixel geometry when it fits. At the boundary, render on the grid that fits the planned band.
+                    If paginationColumns Is printedColumns OrElse Not digitAdvance.HasValue Then Continue For
+                    For Each page In plan.Pages
+                        Dim pointWidth = (headingWidth + PrintBandWidth(printedPositions, page.Columns) +
+                            PrintBandWidth(printedPositions, page.RepeatedColumns)) * plan.ScalePercent / 100.0
+                        Dim plannedWidth = (headingWidth + PrintBandWidth(paginationPositions, page.Columns) +
+                            PrintBandWidth(paginationPositions, page.RepeatedColumns)) * plan.ScalePercent / 100.0
+                        If pointWidth <= printableWidth + 0.001 OrElse plannedWidth > printableWidth + 0.001 Then Continue For
+                        quantized = True
+                        reportDiagnostic?.Invoke(String.Format(CultureInfo.InvariantCulture,
+                            "Sheet '{0}' uses the pagination geometry for columns {1} through {2}. " &
+                            "At {3}% zoom the band uses {4:F2} pt of {5:F2} pt printable width. The unrounded Normal-font metric gives {6:F2} pt.",
+                            sheetName, page.Columns.First + 1, page.Columns.AfterLast, plan.ScalePercent, plannedWidth, printableWidth, pointWidth))
+                        Exit For
+                    Next
                 Next
-                Return New WorksheetPrintLayout(paper, margins, plans, TryCast(sheet.GetFirstChild(Of HeaderFooter)()?.CloneNode(True), HeaderFooter), rows, columns, digitAdvance)
+                Return New WorksheetPrintLayout(paper, margins, plans, TryCast(sheet.GetFirstChild(Of HeaderFooter)()?.CloneNode(True), HeaderFooter),
+                                                rows, If(quantized, paginationColumns, printedColumns), digitAdvance, quantized,
+                                                If(quantized, printPointsFromPixels, Nothing))
             End SyncLock
+        End Function
+
+        Private Shared Function PrintBandWidth(positions As Double(), band As OpenXmlPrintPagination.Band?) As Double
+            If Not band.HasValue Then Return 0
+            Return positions(band.Value.AfterLast) - positions(band.Value.First)
         End Function
 
         Private Function ReadPrintLastCell(sheetName As String, worksheet As WorksheetPart, digitAdvance As Double?) As ExcelCell
@@ -110,10 +171,12 @@ Namespace ExcelOps
             Return New ExcelCell(sheetName, row, column, ExcelCell.ValueTypes.All)
         End Function
 
-        Private Shared Function CreatePrintDrawingGrid(worksheet As WorksheetPart, digitAdvance As Double?) As ChartGrid
+        Private Shared Function CreatePrintDrawingGrid(worksheet As WorksheetPart, digitAdvance As Double?,
+                                                       Optional quantized As Boolean = False,
+                                                       Optional pointsFromPixels As Func(Of Long, Double) = Nothing) As ChartGrid
             Return New ChartGrid(worksheet, useExactRowPoints:=True,
                 readColumnPositions:=Function()
-                                         Dim sizes = ReadPrintColumnSizes(worksheet.Worksheet, ColumnCount, Nothing, digitAdvance)
+                                         Dim sizes = ReadPrintColumnSizes(worksheet.Worksheet, ColumnCount, Nothing, digitAdvance, quantized, pointsFromPixels)
                                          Return PrintPositions(sizes).Select(Function(point) CLng(Math.Round(point * 12700))).ToArray()
                                      End Function)
         End Function
@@ -200,18 +263,23 @@ Namespace ExcelOps
             Return sizes
         End Function
 
-        Private Shared Function ReadPrintColumnSizes(sheet As Worksheet, count As Integer, titles As OpenXmlPrintPagination.Band?, digitAdvance As Double?) As Double()
+        Private Shared Function ReadPrintColumnSizes(sheet As Worksheet, count As Integer, titles As OpenXmlPrintPagination.Band?,
+                                                     digitAdvance As Double?, Optional quantized As Boolean = False,
+                                                     Optional pointsFromPixels As Func(Of Long, Double) = Nothing) As Double()
             count = Math.Max(count, If(titles?.AfterLast, 0))
             Dim format = sheet.GetFirstChild(Of SheetFormatProperties)()
-            Dim digitWidthInPixels = If(digitAdvance.HasValue, Math.Max(1, CInt(Math.Round(digitAdvance.GetValueOrDefault() / 0.75))), 7)
+            Dim digitWidthInPixels = If(digitAdvance.HasValue, ScreenDigitWidth(digitAdvance.GetValueOrDefault()), 7)
+            Dim pixelWidthInPoints = If(pointsFromPixels, Function(pixels As Long) pixels * 0.75)
+            Dim widthInPoints As Func(Of Double, Double) =
+                Function(width) If(quantized OrElse Not digitAdvance.HasValue, pixelWidthInPoints(ColumnWidthInPixels(width, digitWidthInPixels)), width * digitAdvance.Value)
             Dim defaultWidth = If(format?.DefaultColumnWidth Is Nothing,
-                DefaultChartColumnWidth(format, digitWidthInPixels) * 0.75, PrintColumnWidth(format.DefaultColumnWidth.Value, digitAdvance))
+                pixelWidthInPoints(DefaultChartColumnWidth(format, digitWidthInPixels)), widthInPoints(format.DefaultColumnWidth.Value))
             Dim sizes = Enumerable.Repeat(defaultWidth, count).ToArray()
             Dim columnSettings = sheet.GetFirstChild(Of Columns)()
             If columnSettings IsNot Nothing Then
                 For Each column In columnSettings.Elements(Of Column)()
                     Dim width = If(If(column.Hidden?.Value, False), 0.0,
-                                   If(column.Width Is Nothing, defaultWidth, PrintColumnWidth(column.Width.Value, digitAdvance)))
+                                   If(column.Width Is Nothing, defaultWidth, widthInPoints(column.Width.Value)))
                     For index = CInt(column.Min.Value) - 1 To Math.Min(count, CInt(column.Max.Value)) - 1
                         sizes(index) = width
                     Next
@@ -220,27 +288,41 @@ Namespace ExcelOps
             Return sizes
         End Function
 
-        Private Shared Function PrintColumnWidth(width As Double, digitAdvance As Double?) As Double
-            ' Use the font's precision in print units. Screen rounding accumulates across worksheet columns.
-            Return If(digitAdvance.HasValue, width * digitAdvance.Value, ColumnWidthInPixels(width, 7) * 0.75)
+        Private Shared Function ScreenDigitWidth(digitAdvance As Double) As Integer
+            Return Math.Max(1, CInt(Math.Round(digitAdvance / 0.75, MidpointRounding.AwayFromZero)))
         End Function
 
-        Private Function ReadPrintDigitAdvance(sheetName As String, reportDiagnostic As Action(Of String)) As Double?
+        Private Shared Function ReferencePdfColumnConversion(digitAdvance As Double, fontSize As Double, scalePercent As Integer) As Func(Of Long, Double)
+            Dim screenDigitPixels = ScreenDigitWidth(digitAdvance)
+            Dim fontSizeInDots = Math.Round(fontSize / ReferencePdfPointsPerDot, MidpointRounding.AwayFromZero)
+            Dim digitDots = Math.Round(fontSizeInDots * digitAdvance / fontSize, MidpointRounding.AwayFromZero)
+            If digitDots < 1 Then Return Nothing
+            Dim scale = scalePercent / 100.0
+            ' Match the reference PDF's 600 DPI grid. The measured column widths include one dot beyond the rounded character width.
+            ' Round at the requested zoom, then return unscaled points so pagination and rendering share the same scale.
+            Return Function(pixels) If(pixels <= 0, 0.0,
+                (Math.Round(pixels * digitDots / screenDigitPixels * scale, MidpointRounding.AwayFromZero) + 1.0) * ReferencePdfPointsPerDot / scale)
+        End Function
+
+        Private Function ReadPrintColumnMetric(sheetName As String, reportDiagnostic As Action(Of String)) As (Advance As Double?, UsesThemeFont As Boolean, FontSize As Double)
             Dim styles = CurrentStyles
             Dim normal = styles?.CellStyles?.Elements(Of CellStyle)().FirstOrDefault(Function(style) If(style.BuiltinId?.Value, UInteger.MaxValue) = 0UI)
             Dim normalFormat = styles?.CellStyleFormats?.Elements(Of CellFormat)().ElementAtOrDefault(CInt(If(normal?.FormatId?.Value, 0UI)))
             Dim font = styles?.Fonts?.Elements(Of Font)().ElementAtOrDefault(CInt(If(normalFormat?.FontId?.Value, 0UI)))
+            Dim scheme = font?.FontScheme?.Val?.Value
+            Dim usesTheme = scheme.HasValue AndAlso (scheme.Value = FontSchemeValues.Major OrElse scheme.Value = FontSchemeValues.Minor)
+            Dim fontSize = Math.Max(1, Math.Min(409, If(font?.FontSize?.Val?.Value, 11.0)))
             Dim family = font?.FontName?.Val?.Value
-            If String.IsNullOrEmpty(family) Then Return Nothing
+            If String.IsNullOrEmpty(family) Then Return (Nothing, usesTheme, fontSize)
             Using face = SKFontManager.Default.MatchFamily(family, SKFontStyle.Normal)
                 If face Is Nothing OrElse Not String.Equals(face.FamilyName, family, StringComparison.OrdinalIgnoreCase) Then
                     reportDiagnostic?.Invoke($"Sheet '{sheetName}' uses the fallback column-width metric because Normal font '{family}' is unavailable.")
-                    Return Nothing
+                    Return (Nothing, usesTheme, fontSize)
                 End If
-                Using digitFont As New SKFont(face, CSng(Math.Max(1, Math.Min(409, If(font?.FontSize?.Val?.Value, 11.0))))) With {
+                Using digitFont As New SKFont(face, CSng(fontSize)) With {
                     .LinearMetrics = True, .Subpixel = True, .Hinting = SKFontHinting.None}
                     Dim advance = "0123456789".Max(Function(digit) digitFont.MeasureText(digit.ToString()))
-                    Return If(advance > 0, CType(advance, Double?), Nothing)
+                    Return (If(advance > 0, CType(advance, Double?), Nothing), usesTheme, fontSize)
                 End Using
             End Using
         End Function
