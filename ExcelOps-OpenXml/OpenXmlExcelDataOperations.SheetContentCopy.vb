@@ -10,7 +10,7 @@ Namespace ExcelOps
         Private Shared ReadOnly ExternalContentName As New Regex("\G(?:'\[[1-9][0-9]*\]'|\[[1-9][0-9]*\])!", RegexOptions.CultureInvariant)
 
         ''' <inheritdoc/>
-        ''' <remarks>Copies formatted cell content and conditional formatting. Preserves local formula text and maps explicit external references to the destination's links.</remarks>
+        ''' <remarks>Copies formatted cell content and conditional formatting using Excel-compatible formula binding.</remarks>
         Public Overrides Sub CopySheetContentInternal(sheetName As String, targetWorkbook As ExcelDataOperationsBase, targetSheetName As String)
             TryCopySheetContentCore(sheetName, targetWorkbook, targetSheetName, CopySheetOption.TargetSheetMustExist)
         End Sub
@@ -18,19 +18,27 @@ Namespace ExcelOps
         ''' <inheritdoc/>
         Protected Overrides Function TryCopySheetContentCore(sheetName As String, targetWorkbook As ExcelDataOperationsBase,
                                                             targetSheetName As String, copyOption As CopySheetOption) As Boolean
-            CopySheetContentWithLocks(sheetName, targetWorkbook, targetSheetName, copyOption, Nothing)
+            CopySheetContentWithLocks(sheetName, targetWorkbook, targetSheetName, copyOption, CopySheetContentFormulaMode.EngineDefault, Nothing)
             Return True
         End Function
+
+        ''' <inheritdoc/>
+        Protected Overrides Sub CopySheetContentWithFormulaModeCore(sheetName As String, targetWorkbook As ExcelDataOperationsBase,
+                                                                   targetSheetName As String, copyOption As CopySheetOption,
+                                                                   formulaMode As CopySheetContentFormulaMode)
+            CopySheetContentWithLocks(sheetName, targetWorkbook, targetSheetName, copyOption, formulaMode, Nothing)
+        End Sub
 
         ''' <inheritdoc/>
         Protected Overrides Sub CopySheetContentWithMappingCore(sheetName As String, targetWorkbook As ExcelDataOperationsBase,
                                                                targetSheetName As String, copyOption As CopySheetOption,
                                                                sheetNameMap As IReadOnlyDictionary(Of String, String))
-            CopySheetContentWithLocks(sheetName, targetWorkbook, targetSheetName, copyOption, sheetNameMap)
+            CopySheetContentWithLocks(sheetName, targetWorkbook, targetSheetName, copyOption, CopySheetContentFormulaMode.EngineDefault, sheetNameMap)
         End Sub
 
         Private Sub CopySheetContentWithLocks(sheetName As String, targetWorkbook As ExcelDataOperationsBase, targetSheetName As String,
-                                            copyOption As CopySheetOption, sheetNameMap As IReadOnlyDictionary(Of String, String))
+                                            copyOption As CopySheetOption, formulaMode As CopySheetContentFormulaMode,
+                                            sheetNameMap As IReadOnlyDictionary(Of String, String))
             Dim destination = TryCast(targetWorkbook, OpenXmlExcelDataOperations)
             If destination Is Nothing Then Throw UnsupportedOperation("Copying worksheet content between different engines")
             If destination Is Me Then Throw New ArgumentException("The destination must be a different workbook.", NameOf(targetWorkbook))
@@ -39,14 +47,14 @@ Namespace ExcelOps
             SyncLock WorkbookSessionLock
                 WithLockedWorkbooks({Me, destination},
                     Function()
-                        CopyOpenXmlSheetContent(sheetName, destination, targetSheetName, copyOption, sheetNameMap)
+                        CopyOpenXmlSheetContent(sheetName, destination, targetSheetName, copyOption, formulaMode, sheetNameMap)
                         Return True
                     End Function)
             End SyncLock
         End Sub
 
         Private Sub CopyOpenXmlSheetContent(sheetName As String, destination As OpenXmlExcelDataOperations,
-                                            targetSheetName As String, copyOption As CopySheetOption,
+                                            targetSheetName As String, copyOption As CopySheetOption, formulaMode As CopySheetContentFormulaMode,
                                             sheetNameMap As IReadOnlyDictionary(Of String, String))
             Dim source = GetWorksheetPart(sheetName)
 
@@ -70,13 +78,19 @@ Namespace ExcelOps
             ValidateCopyWorkbookStyles(destination)
             Dim links As New SheetTransferLinks(destination)
             Dim rewriteContentFormula As Func(Of String, String)
-            If sheetNameMap Is Nothing Then
+            Dim importNames As Func(Of List(Of DefinedName)) = Nothing
+            If sheetNameMap IsNot Nothing Then
+                rewriteContentFormula = PrepareContentFormulaRebinding(sheetName, destination, targetSheetName, sheetNameMap, links)
+            ElseIf formulaMode = CopySheetContentFormulaMode.PreserveFormulas Then
                 rewriteContentFormula = Function(formula) RemapCopiedContentLinks(formula, links)
             Else
-                rewriteContentFormula = PrepareContentFormulaRebinding(sheetName, destination, targetSheetName, sheetNameMap, links)
+                Dim plan = PrepareExcelCompatibleContentCopy(sheetName, destination, targetSheetName, existing, links)
+                rewriteContentFormula = plan.Rewrite
+                importNames = plan.ImportNames
             End If
             Dim worksheet = PrepareWorksheetCopy(source, sheetName, CopyWorksheetFormulaMode.PreserveFormulas, Nothing, move:=False,
                                                 observeName:=Nothing, rewriteContentFormula:=rewriteContentFormula)
+            Dim copiedNames = importNames?.Invoke()
 
             Using changes As New StagedWorkbookChanges()
                 changes.Add(destination,
@@ -110,6 +124,7 @@ Namespace ExcelOps
                             target.AddChild(formatting.CloneNode(True))
                         Next
                         CopyWorksheetNotes(source, part)
+                        If copiedNames IsNot Nothing Then InstallTransferredNames(book.Workbook, copiedNames, CopyWorksheetFormulaMode.PreserveFormulas)
                         links.ApplyTo(book)
                         SaveWorksheet(target, part)
                     End Sub)

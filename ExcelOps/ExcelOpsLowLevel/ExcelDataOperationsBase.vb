@@ -930,7 +930,7 @@ Namespace ExcelOps
         ''' <param name="sheetName">Name of the worksheet.</param>
         ''' <param name="rowIndex">zero-based row number</param>
         ''' <param name="columnIndex">zero-based column number</param>
-        ''' <returns>The cell formula, or <see langword="Nothing"/> when the cell has no formula.</returns>
+        ''' <returns>The effective formula for the cell address, or <see langword="Nothing"/> when the cell has no formula.</returns>
         ''' <remarks>Use the cell-value lookup APIs to read the calculated result. In Open XML the worksheet function <c>FORMULATEXT</c> can produce localized formula text as its calculated result.</remarks>
         Public MustOverride Function LookupCellFormula(sheetName As String, rowIndex As Integer, columnIndex As Integer) As String
 
@@ -2170,6 +2170,20 @@ Namespace ExcelOps
             TargetSheetMightExist = 2
         End Enum
 
+        ''' <summary>Specifies the formula handling for a worksheet content copy.</summary>
+        ''' <remarks>Each engine rejects an explicitly requested mode it cannot use.</remarks>
+        Public Enum CopySheetContentFormulaMode
+            ''' <summary>Uses the standard behavior of the source engine.</summary>
+            ''' <remarks>Implicit when the caller omits the mode. Microsoft Excel uses its native cell copy. Open XML uses <see cref="ExcelCompatible"/>. Other engines use their own content-copy implementations and support rules.</remarks>
+            EngineDefault = 0
+            ''' <summary>Uses Excel-compatible reference binding for cell-content copies.</summary>
+            ''' <remarks>Microsoft Excel uses its native cell copy. Open XML links supported sheet-qualified references to the source workbook and keeps unqualified references local to the destination worksheet.</remarks>
+            ExcelCompatible = 1
+            ''' <summary>Keeps workbook-local worksheet qualifiers and defined-name operands as written.</summary>
+            ''' <remarks>Supported by Open XML. References can resolve to worksheets and names in the destination workbook. Supported explicit external sheets retain their workbook links.</remarks>
+            PreserveFormulas = 2
+        End Enum
+
         ''' <inheritdoc cref="CopySheetContent(String, ExcelDataOperationsBase, String, CopySheetOption)"/>
         ''' <summary>Copies worksheet content to a worksheet of the same name in another workbook.</summary>
         Public Sub CopySheetContent(sheetName As String, targetWorkbook As ExcelDataOperationsBase, copyOption As CopySheetOption)
@@ -2182,23 +2196,43 @@ Namespace ExcelOps
         ''' <param name="targetSheetName">Name of the target worksheet.</param>
         ''' <param name="copyOption">Option defining how the target worksheet is handled.</param>
         ''' <remarks>
-        ''' <para>The Microsoft Excel engine uses <c>Cells.Copy</c> with both workbooks open in the same Excel application instance.
-        ''' The Open XML engine copies supported cell content and retains a reused destination sheet's print layout and header and footer pictures.</para>
+        ''' <para>This overload selects <see cref="CopySheetContentFormulaMode.EngineDefault"/>.
+        ''' Microsoft Excel uses <c>Cells.Copy</c> with both workbooks open in the same Excel application instance.
+        ''' Open XML follows Excel's formula binding for supported references and retains a reused destination sheet's print layout and header and footer pictures.
+        ''' ClosedXML uses its range copy. The EPPlus engines do not support this content-copy operation.</para>
         ''' <list type="table">
         ''' <listheader><term>Reference in the source</term><description>Formula behavior after copying</description></listheader>
         ''' <item><term>Unqualified cell reference, such as <c>=$A$1</c></term><description>Excel and Open XML address the cell in the destination worksheet. The <c>$</c> marks an absolute coordinate.</description></item>
-        ''' <item><term>Direct sheet reference, such as <c>=Inputs!A1</c> or <c>=Rates!$A$1</c></term><description>Excel can create a link to the source workbook, including for a qualified self-reference and when the destination has a sheet of the same name. Open XML keeps the qualifier, which resolves by name in the destination workbook. A missing sheet can yield <c>#REF!</c>.</description></item>
-        ''' <item><term>Sheet span or reference text</term><description>Excel can link a direct reference such as <c>=SUM(Jan:Mar!A1)</c> to the source workbook. Open XML keeps a local sheet span as written. Both engines preserve reference text inside a string, such as <c>=INDIRECT("Rates!A1")</c>, for evaluation in the destination.</description></item>
-        ''' <item><term>Defined name, such as <c>=TaxRate</c></term><description>Excel can reuse a destination definition or import a required source name, depending on scope and name collisions. An imported definition can refer back to the source workbook. Open XML resolves the formula against the destination's names. A missing name can yield <c>#NAME?</c>.</description></item>
-        ''' <item><term>Explicit external workbook reference</term><description>Excel can make a link to the destination workbook local. Open XML maps supported external sheet references to the destination's workbook links. Open XML rejects references to external workbook defined names.</description></item>
+        ''' <item><term>Direct sheet reference, such as <c>=Inputs!A1</c> or <c>=Rates!$A$1</c></term><description>Excel and Open XML create a link to the source workbook, including for a qualified self-reference and when the destination has a sheet of the same name.</description></item>
+        ''' <item><term>Direct three-dimensional reference, such as <c>=SUM(Jan:Mar!A1)</c></term><description>Excel and Open XML link the sheet span to the source workbook.</description></item>
+        ''' <item><term>Reference text, such as <c>=INDIRECT("Rates!A1")</c></term><description>Excel and Open XML preserve reference text inside a string for evaluation in the destination.</description></item>
+        ''' <item><term>Unqualified defined name, such as <c>=TaxRate</c></term><description>Excel and Open XML can reuse a destination definition or import a supported source definition, depending on scope and name collisions. An imported definition can refer back to the source workbook.</description></item>
+        ''' <item><term>Explicit external workbook reference</term><description>Excel and Open XML can make a link to the destination workbook local. Supported links to other workbooks retain their original binding.</description></item>
         ''' </list>
         ''' <para>When Excel creates a link to an unsaved source, it can initially use the source's temporary workbook name.
-        ''' Save the source and then save the destination again to persist the resolved link.</para>
-        ''' <para>For explicit binding to renamed destination worksheets in Open XML, use
+        ''' Save the source and then save the destination again to persist the resolved link.
+        ''' Open XML requires a saved source or a shared workbook session when the copy adds a link to the source.</para>
+        ''' <para>Open XML rejects structured references, sheet-qualified defined names and external workbook defined names in this mode.
+        ''' Use <see cref="CopySheetContentFormulaMode.PreserveFormulas"/> to retain workbook-local qualifiers as written.
+        ''' For explicit binding to renamed destination worksheets in Open XML, use
         ''' <see cref="CopySheetContent(String, ExcelDataOperationsBase, String, CopySheetOption, IReadOnlyDictionary(Of String, String))"/>.</para>
         ''' </remarks>
         Public Sub CopySheetContent(sheetName As String, targetWorkbook As ExcelDataOperationsBase, targetSheetName As String, copyOption As CopySheetOption)
+            CopySheetContent(sheetName, targetWorkbook, targetSheetName, copyOption, CopySheetContentFormulaMode.EngineDefault)
+        End Sub
+
+        ''' <inheritdoc cref="CopySheetContent(String, ExcelDataOperationsBase, String, CopySheetOption)"/>
+        ''' <param name="formulaMode">The formula handling mode. <see cref="CopySheetContentFormulaMode.EngineDefault"/> is equivalent to omitting the mode.</param>
+        ''' <exception cref="ArgumentOutOfRangeException"><paramref name="formulaMode"/> is not a defined mode.</exception>
+        ''' <exception cref="NotSupportedException">The engine does not support the explicit mode or the copied content.</exception>
+        Public Sub CopySheetContent(sheetName As String, targetWorkbook As ExcelDataOperationsBase, targetSheetName As String,
+                                    copyOption As CopySheetOption, formulaMode As CopySheetContentFormulaMode)
             ValidateSheetContentCopyArguments(sheetName, targetWorkbook)
+            If Not [Enum].IsDefined(GetType(CopySheetContentFormulaMode), formulaMode) Then Throw New ArgumentOutOfRangeException(NameOf(formulaMode))
+            If formulaMode <> CopySheetContentFormulaMode.EngineDefault Then
+                CopySheetContentWithFormulaModeCore(sheetName, targetWorkbook, targetSheetName, copyOption, formulaMode)
+                Return
+            End If
             If TryCopySheetContentCore(sheetName, targetWorkbook, targetSheetName, copyOption) Then Return
             Select Case copyOption
                 Case CopySheetOption.TargetSheetMustNotExist
@@ -2214,8 +2248,16 @@ Namespace ExcelOps
                     Throw New ArgumentException("Invalid copyOption " & copyOption.ToString, NameOf(copyOption))
             End Select
             If Me.GetType IsNot targetWorkbook.GetType Then Throw New NotSupportedException("Excel engines must be the same for source and target workbook for copying worksheets")
-            targetWorkbook.ClearSheet(sheetName)
+            targetWorkbook.ClearSheet(targetSheetName)
             Me.CopySheetContentInternal(sheetName, targetWorkbook, targetSheetName)
+        End Sub
+
+        ''' <inheritdoc cref="CopySheetContent(String, ExcelDataOperationsBase, String, CopySheetOption, CopySheetContentFormulaMode)"/>
+        ''' <remarks>Handles a mode explicitly requested by the caller. The base implementation rejects the request before changing either workbook.</remarks>
+        Protected Overridable Sub CopySheetContentWithFormulaModeCore(sheetName As String, targetWorkbook As ExcelDataOperationsBase,
+                                                                      targetSheetName As String, copyOption As CopySheetOption,
+                                                                      formulaMode As CopySheetContentFormulaMode)
+            Throw New NotSupportedException(EngineName & " does not support the requested formula mode when copying worksheet content.")
         End Sub
 
         ''' <summary>Copies worksheet content and binds its mapped references to worksheets in the destination workbook.</summary>

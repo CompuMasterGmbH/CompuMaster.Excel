@@ -135,6 +135,11 @@ Public Class ClosedXmlExcelOpsTest
             workbook.WriteCellValue("Data", 2, 3, "copied")
             workbook.CopySheetContent("Data", destination, "Copy", CopySheetOption.TargetSheetMustNotExist)
             Assert.That(destination.LookupCellValue(Of String)("Copy", 2, 3, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo("copied"))
+            workbook.CopySheetContent("Data", destination, "Explicit default", CopySheetOption.TargetSheetMustNotExist, CopySheetContentFormulaMode.EngineDefault)
+            Assert.That(destination.LookupCellValue(Of String)("Explicit default", 2, 3, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo("copied"))
+            Assert.Throws(Of NotSupportedException)(
+                Sub() workbook.CopySheetContent("Data", destination, "Unsupported", CopySheetOption.TargetSheetMustNotExist, CopySheetContentFormulaMode.ExcelCompatible))
+            Assert.That(destination.SheetNames(), Does.Not.Contain("Unsupported"))
             workbook.RemoveSheet("Data")
             Assert.That(workbook.SheetNames(), [Is].EqualTo({"Sheet1"}))
         End Using

@@ -1474,6 +1474,17 @@ Namespace Global.CompuMaster.Excel.ExcelOps
         End Function
 
         ''' <inheritdoc/>
+        Protected Overrides Sub CopySheetContentWithFormulaModeCore(sheetName As String, targetWorkbook As ExcelDataOperationsBase,
+                                                                   targetSheetName As String, copyOption As CopySheetOption,
+                                                                   formulaMode As CopySheetContentFormulaMode)
+            If formulaMode <> CopySheetContentFormulaMode.ExcelCompatible Then
+                MyBase.CopySheetContentWithFormulaModeCore(sheetName, targetWorkbook, targetSheetName, copyOption, formulaMode)
+                Return
+            End If
+            CopySheetContent(sheetName, targetWorkbook, targetSheetName, copyOption)
+        End Sub
+
+        ''' <inheritdoc/>
         Public Overrides Sub CopySheetContentInternal(sheetName As String, targetWorkbook As ExcelDataOperationsBase, targetSheetName As String)
             If sheetName = Nothing Then Throw New ArgumentNullException(NameOf(sheetName))
             If targetWorkbook.GetType IsNot GetType(MsExcelDataOperations) Then Throw New NotSupportedException("Excel engines must be the same for source and target workbook for copying worksheets")

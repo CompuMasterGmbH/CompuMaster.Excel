@@ -158,6 +158,8 @@ Namespace ExcelOps
         Private Sub InvalidateGroupedFormulaRanges(part As WorksheetPart)
             _formulaRanges.Remove((part, True))
             _formulaRanges.Remove((part, False))
+            Dim data = part.Worksheet.GetFirstChild(Of SheetData)()
+            If data IsNot Nothing Then _sharedFormulaIndexes.Remove(data)
         End Sub
 
         Private Shared Sub UpdateDimension(worksheet As Worksheet, sheetName As String, rowIndex As Integer, columnIndex As Integer)
@@ -318,8 +320,28 @@ Namespace ExcelOps
         End Function
 
         ''' <inheritdoc/>
-        ''' <remarks>Returns the stored formula text. A shared-formula follower may have an empty formula element.</remarks>
+        ''' <remarks>Shared-formula followers return the anchor formula translated to the requested cell. Use <see cref="LookupStoredCellFormula"/> to read the stored XLSX text.</remarks>
         Public Overrides Function LookupCellFormula(sheetName As String, rowIndex As Integer, columnIndex As Integer) As String
+            Using LockWorkbookOperation()
+                Dim cell = GetCell(sheetName, rowIndex, columnIndex)
+                Dim formula = cell?.CellFormula
+                If If(formula?.FormulaType?.Value, CellFormulaValues.Normal) <> CellFormulaValues.Shared OrElse
+                    Not String.IsNullOrEmpty(formula.Text) Then Return formula?.Text
+
+                If formula.SharedIndex Is Nothing Then Throw New IO.InvalidDataException("A shared formula has no group index.")
+                Dim data = DirectCast(cell.Parent.Parent, SheetData)
+                Dim group = LookupSharedFormulaGroup(data, formula.SharedIndex.Value)
+                Return ResolveSharedFormulaText(group, sheetName, rowIndex, columnIndex, Nothing, allowSpillReferences:=True)
+            End Using
+        End Function
+
+        ''' <summary>Reads the formula text stored in the worksheet's XLSX cell element.</summary>
+        ''' <param name="sheetName">The name of the worksheet.</param>
+        ''' <param name="rowIndex">The zero-based row index.</param>
+        ''' <param name="columnIndex">The zero-based column index.</param>
+        ''' <returns>The stored text, which can be empty for a shared-formula follower, or <see langword="Nothing"/> if the cell has no formula element.</returns>
+        ''' <remarks>Use <see cref="LookupCellFormula(String, Integer, Integer)"/> to read the effective formula for copying or analysis.</remarks>
+        Public Function LookupStoredCellFormula(sheetName As String, rowIndex As Integer, columnIndex As Integer) As String
             Using LockWorkbookOperation()
                 Return GetCell(sheetName, rowIndex, columnIndex)?.CellFormula?.Text
             End Using

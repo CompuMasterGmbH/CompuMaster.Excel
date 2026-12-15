@@ -1,10 +1,33 @@
 ﻿Imports System.IO
+Imports System.Runtime.CompilerServices
 Imports DocumentFormat.OpenXml.Packaging
 Imports DocumentFormat.OpenXml.Spreadsheet
 
 Namespace ExcelOps
 
     Partial Public Class OpenXmlExcelDataOperations
+        ' Replaced sheet data and retired workbook snapshots never reuse their lookup indexes.
+        Private ReadOnly _sharedFormulaIndexes As New ConditionalWeakTable(Of SheetData, Dictionary(Of UInteger, Lazy(Of SharedFormulaGroup)))
+
+        Private Function LookupSharedFormulaGroup(data As SheetData, index As UInteger) As SharedFormulaGroup
+            Dim group As Lazy(Of SharedFormulaGroup) = Nothing
+            Dim groups = _sharedFormulaIndexes.GetValue(data, AddressOf IndexSharedFormulaAnchors)
+            Return If(groups.TryGetValue(index, group), group.Value, Nothing)
+        End Function
+
+        Private Shared Function IndexSharedFormulaAnchors(data As SheetData) As Dictionary(Of UInteger, Lazy(Of SharedFormulaGroup))
+            ' Validate a group when first used so an unrelated malformed group cannot prevent lookup.
+            Return data.Descendants(Of Cell)().
+                Where(Function(cell)
+                          Dim formula = cell.CellFormula
+                          Return formula?.SharedIndex IsNot Nothing AndAlso
+                              If(formula.FormulaType?.Value, CellFormulaValues.Normal) = CellFormulaValues.Shared AndAlso
+                              Not String.IsNullOrEmpty(formula.Text)
+                      End Function).
+                GroupBy(Function(cell) cell.CellFormula.SharedIndex.Value).
+                ToDictionary(Function(group) group.Key,
+                             Function(group) New Lazy(Of SharedFormulaGroup)(Function() ReadSharedFormulaGroups(group)(group.Key)))
+        End Function
 
         Private Function ExpandSharedFormulas(source As SheetData, sheetName As String, tableNames As HashSet(Of String),
                                               Optional allowSpillReferences As Boolean = False) As SheetData
@@ -25,10 +48,7 @@ Namespace ExcelOps
             If If(formula?.FormulaType?.Value, CellFormulaValues.Normal) <> CellFormulaValues.Shared Then Return
             If formula.SharedIndex Is Nothing Then Throw New InvalidDataException("A shared formula has no group index.")
 
-            Dim groupIndex = formula.SharedIndex.Value
-            Dim cells = GetSheetData(part).Descendants(Of Cell)().Where(
-                Function(cell) cell.CellFormula?.SharedIndex IsNot Nothing AndAlso cell.CellFormula.SharedIndex.Value = groupIndex AndAlso
-                    If(cell.CellFormula.FormulaType?.Value, CellFormulaValues.Normal) = CellFormulaValues.Shared).ToArray()
+            Dim cells = SharedFormulaCells(GetSheetData(part), formula.SharedIndex.Value).ToArray()
             Dim group = ReadSharedFormulaGroups(cells)
             Dim individual = cells.Select(
                 Function(cell)
@@ -41,6 +61,12 @@ Namespace ExcelOps
             Next
             InvalidateGroupedFormulaRanges(part)
         End Sub
+
+        Private Shared Function SharedFormulaCells(data As SheetData, groupIndex As UInteger) As IEnumerable(Of Cell)
+            Return data.Descendants(Of Cell)().Where(
+                Function(cell) cell.CellFormula?.SharedIndex IsNot Nothing AndAlso cell.CellFormula.SharedIndex.Value = groupIndex AndAlso
+                    If(cell.CellFormula.FormulaType?.Value, CellFormulaValues.Normal) = CellFormulaValues.Shared)
+        End Function
 
         Private NotInheritable Class SharedFormulaGroup
             Friend ReadOnly First As ReferenceEndpoint
@@ -81,7 +107,13 @@ Namespace ExcelOps
                                                   sheetName As String, row As Integer, column As Integer, tableNames As HashSet(Of String),
                                                   allowSpillReferences As Boolean) As String
             Dim group As SharedFormulaGroup = Nothing
-            If formula.SharedIndex Is Nothing OrElse Not groups.TryGetValue(formula.SharedIndex.Value, group) OrElse
+            If formula.SharedIndex IsNot Nothing Then groups.TryGetValue(formula.SharedIndex.Value, group)
+            Return ResolveSharedFormulaText(group, sheetName, row, column, tableNames, allowSpillReferences)
+        End Function
+
+        Private Function ResolveSharedFormulaText(group As SharedFormulaGroup, sheetName As String, row As Integer, column As Integer,
+                                                  tableNames As HashSet(Of String), allowSpillReferences As Boolean) As String
+            If group Is Nothing OrElse
                 row < group.First.Row OrElse row > group.Last.Row OrElse column < group.First.Column OrElse column > group.Last.Column Then
                 Throw New InvalidDataException("A shared formula cell lies outside its group.")
             End If
