@@ -360,7 +360,7 @@ Namespace ExcelOps
         Public Overrides Function IsEmptyCell(sheetName As String, rowIndex As Integer, columnIndex As Integer) As Boolean
             Using LockWorkbookOperation()
                 Dim cell = GetCell(sheetName, rowIndex, columnIndex)
-                Return cell Is Nothing OrElse (cell.CellFormula Is Nothing AndAlso cell.CellValue Is Nothing AndAlso cell.InlineString Is Nothing)
+                Return Not HasCellContent(cell)
             End Using
         End Function
 

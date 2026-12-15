@@ -9,6 +9,12 @@ Imports NUnit.Framework
 <TestFixture>
 Public Class ClosedXmlExcelOpsTest
 
+    <Test>
+    Public Sub LookupLastCellIncludesFormattingOutsideTheContentBounds()
+        ExcelOpsTests.Engines.ExcelOpsTestBase(Of ClosedXmlExcelDataOperations).VerifyLastCellIncludesFormatting(
+            Function(path, options) New ClosedXmlExcelDataOperations(path, OpenMode.OpenExistingFile, options))
+    End Sub
+
     <TestCaseSource(GetType(WorkbookFormatCases), NameOf(WorkbookFormatCases.RoundTrips))>
     Public Sub WorkbookFormatsRoundTrip(sourceExtension As String, targetExtension As String, operation As String, hasVba As Boolean)
         WorkbookFormatCases.RoundTrip(Function(path, options) New ClosedXmlExcelDataOperations(path, ExcelDataOperationsBase.OpenMode.OpenExistingFile, options),

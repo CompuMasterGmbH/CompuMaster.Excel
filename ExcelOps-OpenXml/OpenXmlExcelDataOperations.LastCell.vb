@@ -23,14 +23,38 @@ Namespace ExcelOps
             End Using
         End Function
 
+        ''' <inheritdoc/>
+        Protected Overrides Function LookupLastContentRowIndex(sheetName As String, lastMergedCellNotEmpty As ExcelCell) As Integer
+            Return Math.Max(FindLastContentCoordinates(GetWorksheetPart(sheetName)).RowIndex, If(lastMergedCellNotEmpty?.RowIndex, 0))
+        End Function
+
+        ''' <inheritdoc/>
+        Protected Overrides Function LookupLastContentColumnIndex(sheetName As String, lastMergedCellNotEmpty As ExcelCell) As Integer
+            Return Math.Max(FindLastContentCoordinates(GetWorksheetPart(sheetName)).ColumnIndex, If(lastMergedCellNotEmpty?.ColumnIndex, 0))
+        End Function
+
+        Private Shared Function FindLastContentCoordinates(part As WorksheetPart) As (RowIndex As Integer, ColumnIndex As Integer)
+            Dim lastRow = 0
+            Dim lastColumn = 0
+            For Each item In EnumerateWorksheetCells(GetSheetData(part))
+                If Not HasCellContent(item.Value) Then Continue For
+                lastRow = Math.Max(lastRow, item.RowIndex)
+                lastColumn = Math.Max(lastColumn, item.ColumnIndex)
+            Next
+            Return (lastRow, lastColumn)
+        End Function
+
+        Private Shared Function HasCellContent(cell As Cell) As Boolean
+            Return cell IsNot Nothing AndAlso (cell.CellFormula IsNot Nothing OrElse cell.CellValue IsNot Nothing OrElse cell.InlineString IsNot Nothing)
+        End Function
+
         Private Shared Function FindLastUsedCoordinates(part As WorksheetPart) As (RowIndex As Integer, ColumnIndex As Integer)
             Dim lastRow = 0
             Dim lastColumn = 0
             Dim data = GetSheetData(part)
             For Each item In EnumerateWorksheetCells(data)
                 Dim cell = item.Value
-                If cell.CellFormula Is Nothing AndAlso cell.CellValue Is Nothing AndAlso cell.InlineString Is Nothing AndAlso
-                   If(cell.StyleIndex?.Value, 0UI) = 0UI Then Continue For
+                If Not HasCellContent(cell) AndAlso If(cell.StyleIndex?.Value, 0UI) = 0UI Then Continue For
                 lastRow = Math.Max(lastRow, item.RowIndex)
                 lastColumn = Math.Max(lastColumn, item.ColumnIndex)
             Next
