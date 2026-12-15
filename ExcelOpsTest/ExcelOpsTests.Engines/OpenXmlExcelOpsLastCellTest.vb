@@ -8,6 +8,12 @@ Imports NUnit.Framework
 
 Partial Public Class OpenXmlExcelOpsTest
 
+    <Test>
+    Public Sub LookupLastCellIncludesFormattingOutsideTheContentBounds()
+        ExcelOpsTests.Engines.ExcelOpsTestBase(Of OpenXmlExcelDataOperations).VerifyLastCellIncludesFormatting(
+            Function(path, options) New OpenXmlExcelDataOperations(path, OpenMode.OpenExistingFile, options))
+    End Sub
+
     <TestCase("ClearContents")>
     <TestCase("RemoveCells")>
     <TestCase("RemoveRows")>
@@ -34,6 +40,7 @@ Partial Public Class OpenXmlExcelOpsTest
             End Select
 
             Assert.That(workbook.LookupLastCell(sheetName).Address, [Is].EqualTo("B2"))
+            Assert.That(workbook.LookupLastContentCell(sheetName).Address, [Is].EqualTo("B2"))
             Assert.That(workbook.LookupLastRowIndex(sheetName), [Is].EqualTo(1))
             Assert.That(workbook.LookupLastColumnIndex(sheetName), [Is].EqualTo(1))
             workbook.SaveAs(path, SaveOptionsForDisabledCalculationEngines.NoReset)
@@ -66,11 +73,32 @@ Partial Public Class OpenXmlExcelOpsTest
 
         Using workbook As New OpenXmlExcelDataOperations(path, OpenMode.OpenExistingFile, New ExcelDataOperationsOptions(WriteProtectionMode.ReadOnly))
             Assert.That(workbook.LookupLastCell("Notes").Address, [Is].EqualTo("K8"))
+            Assert.That(workbook.LookupLastContentCell("Notes").Address, [Is].EqualTo("A8"))
             workbook.WriteCellValue(Of String)("Notes", 7, 0, Nothing)
+            Assert.That(workbook.LookupLastContentCell("Notes").Address, [Is].EqualTo("A1"))
             Assert.That(workbook.LookupLastCell("Notes").Address, [Is].EqualTo("K2"))
             workbook.WriteCellValue("Notes", 1, 10, "temporary contents")
             workbook.WriteCellValue(Of String)("Notes", 1, 10, Nothing)
             Assert.That(workbook.LookupLastCell("Notes").Address, [Is].EqualTo("K2"))
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub LookupLastContentCell_IncludesValuesAndOnlyOccupiedMergedAreas()
+        Dim path = IO.Path.Combine(_directory, "content-bounds.xlsx")
+        Using workbook As New OpenXmlExcelDataOperations(path, OpenMode.CreateFile, New ExcelDataOperationsOptions(WriteProtectionMode.DefaultBehaviourOnCreateFile))
+            Dim sheet = workbook.WorkSheetNames().Single()
+            workbook.WriteCellValue(sheet, 1, 0, False)
+            workbook.WriteCellValue(sheet, 0, 5, 0)
+            Assert.That(workbook.LookupLastContentCell(sheet).Address, [Is].EqualTo("F2"))
+
+            workbook.WriteCellValue(sheet, 3, 1, "merged content")
+            workbook.MergeCells(sheet, 3, 1, 6, 8)
+            workbook.MergeCells(sheet, 12, 12, 14, 14)
+            Assert.That(workbook.LookupLastCell(sheet).Address, [Is].EqualTo("O15"))
+            Assert.That(workbook.LookupLastContentCell(sheet).Address, [Is].EqualTo("I7"))
+            Assert.That(workbook.LookupLastContentRowIndex(sheet), [Is].EqualTo(6))
+            Assert.That(workbook.LookupLastContentColumnIndex(sheet), [Is].EqualTo(8))
         End Using
     End Sub
 

@@ -1604,6 +1604,42 @@ Namespace ExcelOpsTests.Engines
             ClassicAssert.AreEqual(185, eppeo.LookupLastContentColumnIndex(TestSheet))
         End Sub
 
+        <Test>
+        Public Sub LookupLastCellIncludesFormattingOutsideTheContentBounds()
+            VerifyLastCellIncludesFormatting(Function(path, options) CreateInstance(path, ExcelDataOperationsBase.OpenMode.OpenExistingFile, options))
+        End Sub
+
+        Friend Shared Sub VerifyLastCellIncludesFormatting(open As Func(Of String, ExcelDataOperationsOptions, ExcelDataOperationsBase))
+            Dim path = IO.Path.Combine(IO.Path.GetTempPath(), "excel-format-bounds-" & Guid.NewGuid().ToString("N") & ".xlsx")
+            Try
+                Using fixture As New OpenXmlExcelDataOperations(path, ExcelDataOperationsBase.OpenMode.CreateFile,
+                        New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.DefaultBehaviourOnCreateFile))
+                    Dim sheet = fixture.WorkSheetNames().Single()
+                    fixture.WriteCellValue(sheet, 3, 0, "value")
+                    fixture.WriteCellFormula(sheet, 1, 4, "2+3", False)
+                    fixture.ApplyCellFormatting(New ExcelRange(sheet, "T40"), New ExcelCellFormatting With {.Bold = True})
+                    fixture.Save(ExcelDataOperationsBase.SaveOptionsForDisabledCalculationEngines.NoReset)
+                End Using
+
+                Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {.DisableInitialCalculation = True}
+                Dim workbook = open(path, options)
+                Try
+                    Dim sheet = workbook.WorkSheetNames().Single()
+                    Assert.That(workbook.IsEmptyCell(sheet, 39, 19), [Is].True)
+                    Assert.That(workbook.LookupLastCell(sheet).Address, [Is].EqualTo("T40"))
+                    Assert.That(workbook.LookupLastRowIndex(sheet), [Is].EqualTo(39))
+                    Assert.That(workbook.LookupLastColumnIndex(sheet), [Is].EqualTo(19))
+                    Assert.That(workbook.LookupLastContentCell(sheet).Address, [Is].EqualTo("E4"))
+                    Assert.That(workbook.LookupLastContentRowIndex(sheet), [Is].EqualTo(3))
+                    Assert.That(workbook.LookupLastContentColumnIndex(sheet), [Is].EqualTo(4))
+                Finally
+                    workbook.Close()
+                End Try
+            Finally
+                IO.File.Delete(path)
+            End Try
+        End Sub
+
         Protected Delegate Sub TestInCultureContextAction()
 
         Protected Sub TestInCultureContext(cultureName As String, testMethod As TestInCultureContextAction)
