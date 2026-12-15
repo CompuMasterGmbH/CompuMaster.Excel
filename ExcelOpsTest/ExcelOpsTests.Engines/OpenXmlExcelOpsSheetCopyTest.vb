@@ -273,6 +273,113 @@ Partial Public Class OpenXmlExcelOpsTest
     End Sub
 
 
+    ' An explicit default and an omitted mode both retain qualified source references.
+    <TestCase(False)>
+    <TestCase(True)>
+    Public Sub WorksheetTransfer_OpenXmlUsesExcelBindingForDefaultContentCopies(explicitDefault As Boolean)
+        Dim sourcePath = Path.Combine(_directory, "content-source.xlsx")
+        Dim targetPath = Path.Combine(_directory, "content-target.xlsx")
+        Dim output = Path.Combine(_directory, "content-result.xlsx")
+        CreateStructuralWorkbook(sourcePath, {ValueCell("A1", 10)},
+            {ValueCell("A1", 2), FormulaCell("A2", "A1+$A$1"), FormulaCell("A3", "Check!$A$1"),
+             FormulaCell("A4", DataQualifier & "$A$1"), FormulaCell("A5", "SUM('O''Brien Data:Unrelated'!A1)"),
+             FormulaCell("A6", "INDIRECT(""Check!A1"")"), FormulaCell("A7", "CombinedInput+LocalInput+SharedInput")},
+            New DefinedName("Check!$A$1") With {.Name = "OwnInput"},
+            New DefinedName(DataQualifier & "$A$1") With {.Name = "OtherInput"},
+            New DefinedName("OwnInput+OtherInput") With {.Name = "CombinedInput"},
+            New DefinedName("Check!$A$1") With {.Name = "LocalInput", .LocalSheetId = 1UI},
+            New DefinedName("Check!$A$1") With {.Name = "SharedInput"})
+        CreateStructuralWorkbook(targetPath, {ValueCell("A1", 70)}, {ValueCell("A1", 100)},
+            New DefinedName("Check!$A$1") With {.Name = "SharedInput"})
+        Dim options As New ExcelDataOperationsOptions(WriteProtectionMode.ReadOnly) With {.DisableInitialCalculation = True}
+        Using source As New OpenXmlExcelDataOperations(sourcePath, OpenMode.OpenExistingFile, options),
+              target As New OpenXmlExcelDataOperations(targetPath, OpenMode.OpenExistingFile, options)
+            If explicitDefault Then
+                source.CopySheetContent("Check", target, "Result", CopySheetOption.TargetSheetMustNotExist, CopySheetContentFormulaMode.EngineDefault)
+            Else
+                source.CopySheetContent("Check", target, "Result", CopySheetOption.TargetSheetMustNotExist)
+            End If
+            Assert.That(target.LookupCellFormula("Result", 1, 0), [Is].EqualTo("A1+$A$1"))
+            Assert.That(target.LookupCellFormula("Result", 2, 0), [Is].EqualTo("[1]Check!$A$1"))
+            Assert.That(target.LookupCellFormula("Result", 3, 0), [Is].EqualTo("'[1]O''Brien Data'!$A$1"))
+            Assert.That(target.LookupCellFormula("Result", 4, 0), [Is].EqualTo("SUM('[1]O''Brien Data:Unrelated'!A1)"))
+            Assert.That(target.LookupCellFormula("Result", 5, 0), [Is].EqualTo("INDIRECT(""Check!A1"")"))
+            Assert.That(target.LookupCellFormula("Result", 6, 0), [Is].EqualTo("CombinedInput+LocalInput+SharedInput"))
+            target.SaveCopyAs(output, recalculateWorkbook:=False, SaveOptionsForDisabledCalculationEngines.NoReset)
+        End Using
+        Using saved = SpreadsheetDocument.Open(output, False)
+            Dim book = saved.WorkbookPart
+            Assert.That(book.ExternalWorkbookParts.Single().ExternalRelationships.Single().Uri.LocalPath, [Is].EqualTo(sourcePath))
+            Dim names = book.Workbook.DefinedNames.Elements(Of DefinedName)().ToDictionary(Function(name) name.Name.Value)
+            Assert.That(names("OwnInput").Text, [Is].EqualTo("Result!$A$1"))
+            Assert.That(names("OtherInput").Text, [Is].EqualTo("'[1]O''Brien Data'!$A$1"))
+            Assert.That(names("CombinedInput").Text, [Is].EqualTo("OwnInput+OtherInput"))
+            Assert.That(names("LocalInput").Text, [Is].EqualTo("Result!$A$1"))
+            Assert.That(names("LocalInput").LocalSheetId.Value, [Is].EqualTo(3UI))
+            Assert.That(names("SharedInput").Text, [Is].EqualTo("Check!$A$1"))
+            Assert.That(New OpenXmlValidator().Validate(saved).Select(Function(issue) issue.Description), [Is].Empty)
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub WorksheetTransfer_OpenXmlPreservesContentFormulasWhenExplicitlyRequested()
+        Dim options As New ExcelDataOperationsOptions(WriteProtectionMode.ReadOnly) With {.DisableInitialCalculation = True}
+        Using source As New OpenXmlExcelDataOperations(Nothing, OpenMode.CreateFile, options),
+              target As New OpenXmlExcelDataOperations(Nothing, OpenMode.CreateFile, options)
+            source.WriteCellFormula("Sheet1", 0, 0, "Sheet1!A2", immediatelyCalculateCellValue:=False)
+            Assert.Throws(Of NotSupportedException)(Sub() source.CopySheetContent("Sheet1", target, "Result", CopySheetOption.TargetSheetMustNotExist))
+            Assert.That(target.SheetNames(), [Is].EqualTo({"Sheet1"}))
+            source.CopySheetContent("Sheet1", target, "Result", CopySheetOption.TargetSheetMustNotExist, CopySheetContentFormulaMode.PreserveFormulas)
+            Assert.That(target.LookupCellFormula("Result", 0, 0), [Is].EqualTo("Sheet1!A2"))
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub WorksheetTransfer_OpenXmlExcelContentModeLocalizesDestinationBacklinks()
+        Dim sourcePath = Path.Combine(_directory, "backlink-source.xlsx")
+        Dim targetPath = Path.Combine(_directory, "backlink-target.xlsx")
+        Dim output = Path.Combine(_directory, "backlink-result.xlsx")
+        CreateStructuralWorkbook(sourcePath, {ValueCell("A1", 2)}, {FormulaCell("A1", "[1]Check!$A$1")})
+        CreateStructuralWorkbook(targetPath, {ValueCell("A1", 3)}, {ValueCell("A1", 9)})
+        Using document = SpreadsheetDocument.Open(sourcePath, True)
+            Dim book = document.WorkbookPart
+            book.Workbook.ExternalReferences = New ExternalReferences()
+            AddMoveTestLink(book, targetPath, "Check")
+        End Using
+        Dim options As New ExcelDataOperationsOptions(WriteProtectionMode.ReadOnly) With {.DisableInitialCalculation = True}
+        Using source As New OpenXmlExcelDataOperations(sourcePath, OpenMode.OpenExistingFile, options),
+              target As New OpenXmlExcelDataOperations(targetPath, OpenMode.OpenExistingFile, options)
+            source.CopySheetContent("Check", target, "Result", CopySheetOption.TargetSheetMustNotExist, CopySheetContentFormulaMode.ExcelCompatible)
+            Assert.That(target.LookupCellFormula("Result", 0, 0), [Is].EqualTo("Check!$A$1"))
+            target.SaveCopyAs(output, recalculateWorkbook:=False, SaveOptionsForDisabledCalculationEngines.NoReset)
+        End Using
+        Using saved = SpreadsheetDocument.Open(output, False)
+            Assert.That(saved.WorkbookPart.ExternalWorkbookParts, [Is].Empty)
+        End Using
+    End Sub
+
+    <Test>
+    Public Sub WorksheetTransfer_OpenXmlUnsupportedDefaultContentFormulaLeavesTheTargetIntact()
+        Dim sourcePath = Path.Combine(_directory, "unsupported-content-source.xlsx")
+        Dim targetPath = Path.Combine(_directory, "unsupported-content-target.xlsx")
+        Dim output = Path.Combine(_directory, "unsupported-content-result.xlsx")
+        CreateStructuralWorkbook(sourcePath, {ValueCell("A1", 2)},
+            {FormulaCell("A1", DataQualifier & "A1"), FormulaCell("A2", "Check!LocalInput")},
+            New DefinedName("Check!$A$1") With {.Name = "LocalInput", .LocalSheetId = 1UI})
+        CreateStructuralWorkbook(targetPath, {ValueCell("A1", 3)}, {ValueCell("A1", 9)})
+        Dim options As New ExcelDataOperationsOptions(WriteProtectionMode.ReadOnly) With {.DisableInitialCalculation = True}
+        Using source As New OpenXmlExcelDataOperations(sourcePath, OpenMode.OpenExistingFile, options),
+              target As New OpenXmlExcelDataOperations(targetPath, OpenMode.OpenExistingFile, options)
+            Assert.Throws(Of NotSupportedException)(Sub() source.CopySheetContent("Check", target, "Check", CopySheetOption.TargetSheetMustExist))
+            Assert.That(target.LookupCellValue(Of Integer)("Check", 0, 0, FormulaCalculationMode.UseCachedValueOnly), [Is].EqualTo(9))
+            target.SaveCopyAs(output, recalculateWorkbook:=False, SaveOptionsForDisabledCalculationEngines.NoReset)
+        End Using
+        Using saved = SpreadsheetDocument.Open(output, False)
+            Assert.That(saved.WorkbookPart.ExternalWorkbookParts, [Is].Empty)
+            Assert.That(saved.WorkbookPart.Workbook.DefinedNames, [Is].Null)
+        End Using
+    End Sub
+
     <TestCase(False)>
     <TestCase(True)>
     Public Sub WorksheetTransfer_OpenXmlCopiesContentWithOnlyTheRequiredExternalLinks(includeExternalFormula As Boolean)

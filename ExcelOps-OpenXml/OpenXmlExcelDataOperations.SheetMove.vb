@@ -373,6 +373,22 @@ Namespace ExcelOps
 
             Friend Function ReferenceTo(path As Uri, sheetNames As IEnumerable(Of String), sheet As String,
                                         Optional template As ExternalBook = Nothing) As String
+                Dim link = GetOrCreateLink(path, sheetNames, template)
+                If Not link.Sheets.Contains(sheet, StringComparer.OrdinalIgnoreCase) Then link.Sheets.Add(sheet)
+                Return WithWorkbookIndex(FormatSheetName(sheet), link.Index)
+            End Function
+
+            Friend Function ReferenceToSpan(path As Uri, sheetNames As IEnumerable(Of String), first As String, last As String,
+                                            Optional template As ExternalBook = Nothing) As String
+                Dim link = GetOrCreateLink(path, sheetNames, template)
+                For Each sheet In sheetNames
+                    If Not link.Sheets.Contains(sheet, StringComparer.OrdinalIgnoreCase) Then link.Sheets.Add(sheet)
+                Next
+                Return WithWorkbookIndex(FormatSheetSpan(first, last), link.Index)
+            End Function
+
+            Private Function GetOrCreateLink(path As Uri, sheetNames As IEnumerable(Of String),
+                                             template As ExternalBook) As (Path As Uri, Index As Integer, Sheets As List(Of String), Template As ExternalBook)
                 Dim link = _links.Find(Function(item) SameTransferPath(item.Path, path))
                 If link.Path Is Nothing Then
                     Dim index = FindIndex(path)
@@ -383,9 +399,11 @@ Namespace ExcelOps
                     link = (path, index, New List(Of String)(sheetNames), template)
                     _links.Add(link)
                 End If
-                If Not link.Sheets.Contains(sheet, StringComparer.OrdinalIgnoreCase) Then link.Sheets.Add(sheet)
-                Dim qualifier = FormatSheetName(sheet)
-                Dim prefix = "[" & link.Index.ToString(CultureInfo.InvariantCulture) & "]"
+                Return link
+            End Function
+
+            Private Shared Function WithWorkbookIndex(qualifier As String, index As Integer) As String
+                Dim prefix = "[" & index.ToString(CultureInfo.InvariantCulture) & "]"
                 Return If(qualifier.StartsWith("'", StringComparison.Ordinal), qualifier.Insert(1, prefix), prefix & qualifier)
             End Function
 

@@ -647,7 +647,7 @@ Namespace ExcelOpsTests.Engines
             Dim chartBeforeData = Not placement.Contains("After")
             Dim existingChartSheet = If(collision, dataName, "Existing Data")
             Try
-                If group Then ResetChartTransferExcelProcess()
+                If group Then ResetTransferExcelProcess()
                 source = CreateTransferSource()
                 target = CreateTransferTarget(collision)
                 If Not collision Then target.AddSheet(existingChartSheet, Nothing)
@@ -723,7 +723,7 @@ Namespace ExcelOpsTests.Engines
                                     [Is].Not.True)
                     End Using
                 End If
-                If group Then ResetChartTransferExcelProcess()
+                If group Then ResetTransferExcelProcess()
                 source = Me.CreateInstance(sourcePath, ExcelDataOperationsBase.OpenMode.OpenExistingFile, options)
                 target = Me.CreateInstance(targetPath, ExcelDataOperationsBase.OpenMode.OpenExistingFile, options)
                 Dim reopened = If(host = ChartViewSheet, DirectCast(target.Workbook.Charts.Item(nativeHost), NativeExcel.Chart),
@@ -736,8 +736,8 @@ Namespace ExcelOpsTests.Engines
             End Try
         End Sub
 
-        Private Sub ResetChartTransferExcelProcess()
-            ' Open each chart group in a fresh process so prior chart operations cannot affect the comparison.
+        Private Sub ResetTransferExcelProcess()
+            ' Starts the next workbook transfer in a fresh Excel process.
             Dim application = MsExcelInstance
             MsExcelInstance = Nothing
             application?.Dispose()

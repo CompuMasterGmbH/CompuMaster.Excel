@@ -183,6 +183,10 @@ Namespace ExcelOps
             Else
                 Return span.Value
             End If
+            Return FormatSheetSpan(first, last)
+        End Function
+
+        Private Shared Function FormatSheetSpan(first As String, last As String) As String
             If FormatSheetName(first).StartsWith("'", StringComparison.Ordinal) OrElse
                FormatSheetName(last).StartsWith("'", StringComparison.Ordinal) Then
                 Return "'" & first.Replace("'", "''") & ":" & last.Replace("'", "''") & "'!"

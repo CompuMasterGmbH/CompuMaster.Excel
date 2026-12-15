@@ -12,6 +12,88 @@ Namespace ExcelOpsTests.Engines
         Private Const TransferSourceFile As String = "Source model.xlsx"
         Private Const TransferTargetFile As String = "Target model.xlsx"
 
+        ' Both named modes and the original overload use Excel's native cell-copy binding.
+        <TestCase(Nothing)>
+        <TestCase(ExcelDataOperationsBase.CopySheetContentFormulaMode.EngineDefault)>
+        <TestCase(ExcelDataOperationsBase.CopySheetContentFormulaMode.ExcelCompatible)>
+        Public Sub WorksheetTransfer_ExcelContentModesUseNativeReferenceBinding(mode As ExcelDataOperationsBase.CopySheetContentFormulaMode?)
+            Dim source As MsExcelDataOperations = Nothing
+            Dim target As MsExcelDataOperations = Nothing
+            Try
+                source = CreateTransferSource()
+                target = CreateTransferTarget(True)
+                Const optionForExistingSheet As ExcelDataOperationsBase.CopySheetOption = ExcelDataOperationsBase.CopySheetOption.TargetSheetMustExist
+                target.AddSheet("Result", Nothing)
+                TransferSheet(target.Workbook, "Result").Range("F20").Value2 = "Previous content"
+                Assert.Throws(Of NotSupportedException)(
+                    Sub() source.CopySheetContent("Transfer", target, "Result", optionForExistingSheet,
+                                                    ExcelDataOperationsBase.CopySheetContentFormulaMode.PreserveFormulas))
+                Assert.That(CStr(TransferSheet(target.Workbook, "Result").Range("F20").Value2), [Is].EqualTo("Previous content"))
+                If mode.HasValue Then
+                    source.CopySheetContent("Transfer", target, "Result", optionForExistingSheet, mode.Value)
+                Else
+                    source.CopySheetContent("Transfer", target, "Result", optionForExistingSheet)
+                End If
+                Dim result = TransferSheet(target.Workbook, "Result")
+                TransferSheet(source.Workbook, "Transfer").Range("A1").Value2 = 11
+                result.Range("A1").Value2 = 12
+                target.Workbook.Application.Calculate()
+                AssertTransferFormula(result, "A2", "=A1+" & OpenWorkbookQualifier(source.Workbook, "Transfer") & "$A$1", 23)
+                AssertTransferFormula(result, "A3", "=" & OpenWorkbookQualifier(source.Workbook, "Data Set") & "$A$1", 20)
+                Assert.That(CDbl(TransferSheet(target.Workbook, "Transfer").Range("A1").Value2), [Is].EqualTo(900))
+                Assert.That(result.Range("F20").Value2, [Is].Null)
+            Finally
+                If target IsNot Nothing AndAlso Not target.IsClosed Then target.Close()
+                If source IsNot Nothing AndAlso Not source.IsClosed Then source.Close()
+                ResetTransferExcelProcess()
+            End Try
+        End Sub
+
+        ' Verifies persisted Open XML bindings by calculating them in Microsoft Excel.
+        <Test>
+        Public Sub WorksheetTransfer_ExcelCalculatesOpenXmlContentLinksToTheSource()
+            Dim caseDirectory = CreateTransferTestDirectory()
+            Dim sourcePath = Path.Combine(caseDirectory, TransferSourceFile)
+            Dim targetPath = Path.Combine(caseDirectory, TransferTargetFile)
+            Dim nativeSource As MsExcelDataOperations = Nothing
+            Dim nativeTarget As NativeExcel.Workbook = Nothing
+            Try
+                nativeSource = CreateTransferSource()
+                TransferSheet(nativeSource.Workbook, "Transfer").Range("A5").Formula = "=SUM('Data Set:Remain'!A1)"
+                nativeSource.SaveAs(sourcePath, ExcelDataOperationsBase.SaveOptionsForDisabledCalculationEngines.NoReset)
+                nativeSource.Close()
+
+                Dim options As New ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly) With {
+                    .DisableInitialCalculation = True
+                }
+                Using source As New OpenXmlExcelDataOperations(sourcePath, ExcelDataOperationsBase.OpenMode.OpenExistingFile, options),
+                      target As New OpenXmlExcelDataOperations(Nothing, ExcelDataOperationsBase.OpenMode.CreateFile, options)
+                    target.AddSheet("Transfer")
+                    target.AddSheet("Data Set")
+                    target.WriteCellValue("Transfer", 0, 0, 900)
+                    target.WriteCellValue("Data Set", 0, 0, 700)
+                    source.CopySheetContent("Transfer", target, "Result", ExcelDataOperationsBase.CopySheetOption.TargetSheetMustNotExist)
+                    target.SaveCopyAs(targetPath, recalculateWorkbook:=False, ExcelDataOperationsBase.SaveOptionsForDisabledCalculationEngines.NoReset)
+                End Using
+
+                nativeSource = Me.CreateInstance(sourcePath, ExcelDataOperationsBase.OpenMode.OpenExistingFile, options)
+                Dim application = nativeSource.Workbook.Application
+                nativeTarget = application.Workbooks.Open(targetPath, UpdateLinks:=3, [ReadOnly]:=True)
+                Dim result = TransferSheet(nativeTarget, "Result")
+                TransferSheet(nativeSource.Workbook, "Transfer").Range("A1").Value2 = 11
+                result.Range("A1").Value2 = 12
+                application.CalculateFull()
+                AssertTransferFormula(result, "A2", "=A1+" & OpenWorkbookQualifier(nativeSource.Workbook, "Transfer") & "$A$1", 23)
+                AssertTransferFormula(result, "A3", "=" & OpenWorkbookQualifier(nativeSource.Workbook, "Data Set") & "$A$1", 20)
+                AssertTransferFormula(result, "A5", "=SUM(" & OpenWorkbookQualifier(nativeSource.Workbook, "Data Set:Remain") & "A1)", 31)
+            Finally
+                If nativeTarget IsNot Nothing Then nativeTarget.Close(SaveChanges:=False)
+                If nativeSource IsNot Nothing AndAlso Not nativeSource.IsClosed Then nativeSource.Close()
+                ResetTransferExcelProcess()
+                Directory.Delete(caseDirectory, True)
+            End Try
+        End Sub
+
         ' A source-only dependency remains external even when the destination has a sheet with that name.
         <TestCase(False, False)>
         <TestCase(False, True)>
