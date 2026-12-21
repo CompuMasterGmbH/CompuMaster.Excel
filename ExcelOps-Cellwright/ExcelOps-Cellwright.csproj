@@ -1,0 +1,26 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>CompuMaster.Excel.Cellwright</AssemblyName>
+    <Authors>CompuMaster GmbH</Authors>
+    <Description>Convert legacy XLS workbooks in memory with Cellwright.Xls and edit them in CompuMaster.Excel.OpenXml. Includes conversion diagnostics.</Description>
+    <PackageTags>Excel XLS XLSX Spreadsheet OpenXML Import</PackageTags>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageIcon>logo_64x64.png</PackageIcon>
+    <PackageProjectUrl>https://github.com/CompuMasterGmbH/CompuMaster.Excel/</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/CompuMasterGmbH/CompuMaster.Excel.git</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="/" />
+    <None Include="../logo_64x64.png" Pack="true" PackagePath="/" />
+    <ProjectReference Include="../ExcelOps-OpenXml-Import/ExcelOps-OpenXml-Import.csproj" />
+    <PackageReference Include="Cellwright.Xls" Version="0.2.0" />
+  </ItemGroup>
+</Project>

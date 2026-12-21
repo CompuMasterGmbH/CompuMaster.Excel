@@ -11,6 +11,7 @@ Namespace ExcelOps
     ''' <remarks>
     ''' <para>The engine edits a private package snapshot. It preserves untouched package parts and supports opt-in formula evaluation and structural reference updates on compatible workbooks.</para>
     ''' <para>Write formulas using invariant syntax, for example <c>SUM(1.5,2)</c>. Choose the culture for locale-sensitive calculation when opening the workbook. See <see cref="ExcelDataOperationsOptions.FormulaEvaluationCulture"/> for the default and precedence.</para>
+    ''' <para>Convert binary XLS and XLSB files before opening them. A converter can retain a cached value while losing the formula or changing its meaning. See the <see href="https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/XLS-IMPORT.md">XLS import comparison</see>.</para>
     ''' </remarks>
     Public NotInheritable Partial Class OpenXmlExcelDataOperations
         Inherits ExcelDataOperationsBase

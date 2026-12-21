@@ -37,6 +37,10 @@ env:
   BUILD_PROJECT_12: ExcelOps-OpenXml/ExcelOps-OpenXml.vbproj
   BUILD_PROJECT_13: ExcelOps-OpenXml-Raster/ExcelOps-OpenXml-Raster.csproj
   BUILD_PROJECT_14: ExcelOps-ClosedXml/ExcelOps-ClosedXml.vbproj
+  BUILD_PROJECT_15: ExcelOps-OpenXml-Import/ExcelOps-OpenXml-Import.csproj
+  BUILD_PROJECT_16: ExcelOps-NpoiApacheEdition/ExcelOps-NpoiApacheEdition.csproj
+  BUILD_PROJECT_17: ExcelOps-ExcelDataReader/ExcelOps-ExcelDataReader.csproj
+  BUILD_PROJECT_18: ExcelOps-Cellwright/ExcelOps-Cellwright.csproj
   # Name of directory (e.g. "bin") containing the subdirectory (e.g. "CI_CD") with all output files (*.dll)
   BUILD_OUTPUT_BASEDIR_01: MsExcelComInterop/bin
   BUILD_OUTPUT_BASEDIR_02: Epplus-FixCalcsEdition/Epplus/bin
@@ -64,6 +68,10 @@ env:
   PROJECT_NAME_12: ExcelOps-OpenXml
   PROJECT_NAME_13: ExcelOps-OpenXml-Raster
   PROJECT_NAME_14: ExcelOps-ClosedXml
+  PROJECT_NAME_15: ExcelOps-OpenXml-Import
+  PROJECT_NAME_16: ExcelOps-NpoiApacheEdition
+  PROJECT_NAME_17: ExcelOps-ExcelDataReader
+  PROJECT_NAME_18: ExcelOps-Cellwright
   # BinariesZipName of project artifacts
   ARTIFACTS_BIN_ZIP_01: bin-CM.MsExcelComInterop.zip
   ARTIFACTS_BIN_ZIP_02: bin-CM.Epplus4.zip
@@ -120,7 +128,9 @@ jobs:
             - name: Setup .NET Core
               uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
               with:
-                dotnet-version: 8.0.x
+                dotnet-version: |
+                  8.0.x
+                  10.0.x
 
             - name: Install dependencies
               run: dotnet restore /p:Configuration=${{env.BUILD_CONFIGURATION}}
@@ -285,6 +295,18 @@ jobs:
 
             - name: Pack ${{env.PROJECT_NAME_14}}
               run: dotnet pack --no-build --configuration=${{env.PACK_CONFIGURATION}} ${{env.BUILD_PROJECT_14}} --output .
+
+            - name: Pack ${{env.PROJECT_NAME_15}}
+              run: dotnet pack --no-build --configuration=${{env.PACK_CONFIGURATION}} ${{env.BUILD_PROJECT_15}} --output .
+
+            - name: Pack ${{env.PROJECT_NAME_16}}
+              run: dotnet pack --no-build --configuration=${{env.PACK_CONFIGURATION}} ${{env.BUILD_PROJECT_16}} --output .
+
+            - name: Pack ${{env.PROJECT_NAME_17}}
+              run: dotnet pack --no-build --configuration=${{env.PACK_CONFIGURATION}} ${{env.BUILD_PROJECT_17}} --output .
+
+            - name: Pack ${{env.PROJECT_NAME_18}}
+              run: dotnet pack --no-build --configuration=${{env.PACK_CONFIGURATION}} ${{env.BUILD_PROJECT_18}} --output .
 
             - name: Sign in to NuGet with Trusted Publishing
               id: nuget-login

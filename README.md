@@ -31,19 +31,24 @@ Embed a read-only XLSX worksheet view in an Avalonia app with the [worksheet pre
   * **CompuMaster.Excel.OpenXml**
     * Automate Excel workbooks on Windows, Linux and macOS without installing Microsoft Excel. Edit templates, recalculate formulas, update references and export worksheets and charts. See the [engine guide](ExcelOps-OpenXml/README.md) and the [Excel compatibility guide](ExcelOps-OpenXml/COMPATIBILITY.md) for supported operations, differences and examples.
 
-### Quick & dirty engine comparison / why you shouldn't use MS Excel for all situations
+### Choosing an Excel engine
 
-In following a simplified comparison without any warranties. Subjects might change over time, too. Please contact the responsible manufacturerer especially for licensing issues.
+For binary workbooks, start with the [file format table](#file-format-support-by-engine). The [XLS import comparison](XLS-IMPORT.md) covers 137 Excel round trips and 489 additional XLS files tested on 21 December 2026. It shows where a correct stored value can hide a broken formula.
+
+Use `CompuMaster.Excel.NpoiApacheEdition` for XLS formulas with optional German and Italian name translation or `CompuMaster.Excel.ExcelDataReader` for stored values on .NET 8 or later. On .NET 10, `CompuMaster.Excel.Cellwright` provides a separate XLS conversion path. All three expose an editable Open XML workbook and an import report.
+
+The table below gives an overview of the available engines. Check the terms of the specific version you plan to distribute.
 
 | Engine | Pros | Cons | Note on licensing or support | Manufacturer website |
 |--------|------|------|------------------------------|----------------------|
-| Microsoft Excel | + 100% compatibility to Micrsoft Excel ;-) | - Speed<br/>- Dependency to windows platform only (and maybe MacOS) | * licensing per user (!)<br/>* NOT recommended/supported for software deployment, for servers or for similar automation <sup>1)</sup> | www.microsoft.com |
+| Microsoft Excel | Native Excel calculation and file conversion | Requires desktop Excel on Windows for this adapter. [Converting through XLS can change formulas and workbook features.](XLS-IMPORT.md#what-the-round-trip-preserved) | * licensing per user (!)<br/>* NOT recommended/supported for software deployment, for servers or for similar automation <sup>1)</sup> | www.microsoft.com |
 | Epplus 5 or higher | + Speed | - no export of chart images<br/>- calculation issue when re-opening in MS Excel <sup>2)</sup><br/>- limited VBA/macro support  | * Polyform license<br/>* limited community licensing<br/>* commercial licensing available | www.epplussoftware.com |
 | EPPlus 4 (upstream) | + Speed | - no export of chart images<br/>- some (seldom-used) calculation functions not implemented<br/>- calculation issue when re-opening in MS Excel <sup>2)</sup><br/>- limited VBA/macro support<br/>- missing support for parallelization<br/>- limited Linux/MacOS support (because of references to System.Drawing/libgdiplus) | * LGPL; end of life, without manufacturer support<br/>* Suitable for generating files in a trusted environment; avoid parsing untrusted XLSX files because legacy ZIP/XML handling may permit resource-exhaustion (DoS). | www.github.com/JanKallman/EPPlus |
 | CompuMaster.EPPlus4 / Free FixCalcs | + Speed<br/>+ calculation-cache workaround <sup>2)</sup> | - inherits many EPPlus 4 feature and platform limitations | * LGPL; maintained fork of an end-of-life codebase<br/>* Configurable ZIP, XML, and encrypted-input limits mitigate resource-exhaustion but do not make arbitrary hostile XLSX files safe to parse. Prefer a supported reader or isolate processing of externally supplied files; see the [FixCalcs security guidance](CM.Data.EpplusFixCalcsEdition/README.md#security-and-untrusted-workbooks). | www.github.com/CompuMasterGmbH/CompuMaster.Excel |
 | Spire.Xls | + Speed<br/>+ Charts export (windows platform only) | - calculation issue when re-opening in MS Excel <sup>2)</sup><br/>- limited VBA/macro support | * commercial licensing available | www.e-iceblue.com |
 | FreeSpire.Xls | + Speed<br/>+ Charts export (windows platform only) | - Limitations by manufacturer due to free edition<br/>- calculation issue when re-opening in MS Excel <sup>2)</sup><br/>- limited VBA/macro support | * "free license"<br/>* no official support by manufacturer | www.e-iceblue.com |
-| CompuMaster.Excel.OpenXml | + Headless Excel workbook automation on Windows, Linux and macOS<br/>+ Broad Excel formula and workbook compatibility<br/>+ Preserves embedded images and updates supported references<br/>+ Opens and saves password-encrypted Office Agile workbooks | - Formula calculation is opt-in<br/>- Some integrations require Windows | MIT license | [Excel compatibility guide](ExcelOps-OpenXml/COMPATIBILITY.md) |
+| CompuMaster.Excel.ClosedXml | Edit XML workbooks, preserve stored results and export HTML | Binary XLS and XLSB require conversion. Encrypted workbooks are unsupported. | MIT license | [Engine guide](ExcelOps-ClosedXml/README.md) |
+| CompuMaster.Excel.OpenXml | + Headless Excel workbook automation on Windows, Linux and macOS<br/>+ Broad Excel formula and workbook compatibility<br/>+ Preserves embedded images and updates supported references<br/>+ Opens and saves password-encrypted Office Agile workbooks | Formula calculation is opt-in. Some integrations require Windows. Binary XLS and XLSB require conversion. | MIT license | [Excel compatibility guide](ExcelOps-OpenXml/COMPATIBILITY.md) |
 
 PLEASE NOTE:
 
@@ -362,6 +367,8 @@ leads to following output
 
 ## File format support by engine
 
+Opening a file and preserving its contents during conversion are separate requirements. See the [XLS import comparison](XLS-IMPORT.md) for measured differences in values, formulas, merged ranges and sheet types. The optional import packages convert workbooks before editing and are listed separately in the comparison.
+
 The following table summarizes the expected behavior when opening static test workbooks with or without a password. Password-protected test workbooks use `test` as the valid password.
 
 | Engine | `.xlsx` without password | `.xlsx` with missing/wrong password | `.xlsx` with correct password | `.xls` without password | `.xls` with missing/wrong password | `.xls` with correct password | `.xlsb` without password | `.xlsb` with missing/wrong password | `.xlsb` with correct password |
@@ -371,4 +378,5 @@ The following table summarizes the expected behavior when opening static test wo
 | EPPlus Polyform | Supported | `FilePasswordProtectedMismatchException` | Supported | `BinaryXlsFileNotSupportedException` | `BinaryXlsFileNotSupportedException` | `BinaryXlsFileNotSupportedException` | `BinaryXlsbFileNotSupportedException` | `FilePasswordProtectedMismatchException` | `BinaryXlsbFileNotSupportedException` |
 | Spire.Xls | Supported | `FilePasswordProtectedMismatchException` | Supported | Supported | `FilePasswordProtectedMismatchException` | Supported | Supported | `FilePasswordProtectedMismatchException` | Supported |
 | FreeSpire.Xls | Supported | `FilePasswordProtectedMismatchException` | Supported | Supported | `FilePasswordProtectedMismatchException` | Supported | Supported | `FilePasswordProtectedMismatchException` | Supported |
-| Open XML SDK | Supported | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported |
+| CompuMaster.Excel.OpenXml | Supported | `FilePasswordProtectedMismatchException` | [Supported encryption formats](ExcelOps-OpenXml/COMPATIBILITY.md#password-encrypted-workbooks) | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported |
+| CompuMaster.Excel.ClosedXml | Supported | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported |

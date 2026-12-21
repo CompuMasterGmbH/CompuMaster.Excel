@@ -1,0 +1,28 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>CompuMaster.Excel.NpoiApacheEdition</AssemblyName>
+    <Authors>CompuMaster GmbH</Authors>
+    <Description>Import Excel 97-2003 XLS workbooks into CompuMaster.Excel.OpenXml with a conversion report. Uses NPOI 2.7.7 (Apache-2.0).</Description>
+    <PackageTags>Excel XLS XLSX Spreadsheet OpenXML Import</PackageTags>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageIcon>logo_64x64.png</PackageIcon>
+    <PackageProjectUrl>https://github.com/CompuMasterGmbH/CompuMaster.Excel/</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/CompuMasterGmbH/CompuMaster.Excel.git</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="/" />
+    <None Include="../logo_64x64.png" Pack="true" PackagePath="/" />
+    <ProjectReference Include="../ExcelOps-OpenXml-Import/ExcelOps-OpenXml-Import.csproj" />
+    <PackageReference Include="NPOI" Version="[2.7.7]" />
+    <Compile Include="../ExcelOps-NpoiShared/*.cs" Link="%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../ExcelOps-OpenXml/GermanFormulaNames.tsv" LogicalName="GermanFormulaNames.tsv" />
+  </ItemGroup>
+</Project>

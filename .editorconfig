@@ -13,3 +13,6 @@ dotnet_diagnostic.CS1591.severity = none
 
 # CA1416: Plattformkompatibilität überprüfen
 dotnet_diagnostic.CA1416.severity = none
+
+[{ExcelOps-NpoiShared,ExcelOps-OpenXml-Import,ExcelOps-Cellwright,ExcelOps-ExcelDataReader}/*.cs]
+dotnet_diagnostic.CS1591.severity = error

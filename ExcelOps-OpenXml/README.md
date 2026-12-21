@@ -2,6 +2,8 @@
 
 **Automate Excel workbooks on Windows, Linux, and macOS without installing Microsoft Excel.** Use the ExcelOps API to fill templates, recalculate worksheet formulas, update cell and chart references during supported structural edits, and export worksheets as HTML or charts as SVG. The engine preserves embedded images and workbook formatting while editing files with the [Open XML SDK](https://github.com/dotnet/Open-XML-SDK).
 
+**Opening a binary `.xls` or `.xlsb` file requires prior conversion.** Optional NPOI, ExcelDataReader and Cellwright import packages provide in-memory conversion. The [XLS import comparison](https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/XLS-IMPORT.md) shows which data, formulas and workbook features survived the tested XLS conversion paths.
+
 The core engine runs on modern .NET on all three platforms. A .NET Framework 4.8 build is available for Windows. Native COM RTD and the legacy chart methods that return `System.Drawing.Image` require Windows. The [chart export guide](https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/ExcelOps-OpenXml/chart-export.md) describes SVG and encoded image options.
 
 See the [Excel compatibility guide](https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/ExcelOps-OpenXml/COMPATIBILITY.md) for official formula references, documented differences, and Open XML extensions with examples.
