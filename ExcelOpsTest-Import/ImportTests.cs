@@ -141,6 +141,30 @@ public class ImportTests
     }
 
     [Test]
+    public void ExcelDataReaderPreservesNegativeTimeSerialsAndCalendarDates()
+    {
+        double[] serials = { -2.25, -1, -0.125, -0.75, 0, 0.125, 1, 59, 61, 0.456789012345, 45234.123456789 };
+        using var sample = CreateXls(book =>
+        {
+            var date = book.CreateCellStyle();
+            date.DataFormat = book.CreateDataFormat().GetFormat("yyyy-mm-dd hh:mm:ss");
+            var row = book.CreateSheet("Dates").CreateRow(0);
+            for (int i = 0; i < serials.Length; i++)
+            {
+                var cell = row.CreateCell(i);
+                cell.CellStyle = date;
+                cell.SetCellValue(serials[i]);
+            }
+        });
+        using var result = ExcelDataReaderWorkbookImporter.ImportValues(sample);
+        using var doc = Save(result);
+        var values = doc.WorkbookPart!.WorksheetParts.Single().Worksheet!.Descendants<Cell>()
+            .Select(c => double.Parse(c.CellValue!.Text, CultureInfo.InvariantCulture)).ToArray();
+        // The reader rounds fractions to milliseconds before returning DateTime values.
+        Assert.That(values, Is.EqualTo(serials).Within(1d / TimeSpan.FromDays(1).TotalMilliseconds));
+    }
+
+    [Test]
     public void ReadsBinaryXlsbValuesFromFile()
     {
         using var result = ExcelDataReaderWorkbookImporter.ImportValues(Path.Combine(TestContext.CurrentContext.TestDirectory, "WorkbookNoPassword.xlsb"));

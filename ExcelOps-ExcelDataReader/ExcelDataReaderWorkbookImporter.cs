@@ -52,7 +52,7 @@ public static class ExcelDataReaderWorkbookImporter
                     if (value == null && !error.HasValue) continue;
                     value = value switch
                     {
-                        DateTime date => date.ToOADate() - (date < new DateTime(1900, 3, 1) ? 1 : 0),
+                        DateTime date => ExcelSerial(date),
                         TimeSpan time => time.TotalDays,
                         _ => value
                     };
@@ -64,5 +64,17 @@ public static class ExcelDataReaderWorkbookImporter
                 target.Merge(range.FromRow, range.FromColumn, range.ToRow, range.ToColumn);
         } while (reader.NextResult());
         return target.Finish();
+    }
+
+    private static double ExcelSerial(DateTime value)
+    {
+        // ExcelDataReader maps 1900 serials in [0, 60) one day ahead of the OLE epoch.
+        // Earlier dates represent negative OLE serials, whose fractional part is unsigned
+        // time of day. DateTime.ToOADate also truncates submillisecond precision.
+        int days = (value.Date - new DateTime(1899, 12, 30)).Days;
+        double fraction = value.TimeOfDay.TotalDays;
+        if (days <= 0) return days - fraction;
+        // The nonexistent 1900-02-29 and 1900-02-28 are indistinguishable as DateTime.
+        return (days <= 60 ? days - 1 : days) + fraction;
     }
 }

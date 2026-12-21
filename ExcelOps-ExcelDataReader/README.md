@@ -14,7 +14,7 @@ foreach (var issue in result.Report.Issues)
 result.Workbook.SaveAs("converted.xlsx", false, SaveOptionsForDisabledCalculationEngines.NoReset);
 ```
 
-Every report includes `ValuesOnly`. Formula text does not survive conversion. An absent cached result can appear as an empty cell. Calendar dates pass through .NET dates, so Excel's fictitious 29 February 1900 cannot be represented faithfully. Only selected layout features such as merged ranges and number formats are copied.
+Every report includes `ValuesOnly`. Formula text does not survive conversion. An absent cached result can appear as an empty cell. The adapter preserves negative time serials in the 1900 system. Calendar dates pass through .NET dates and can lose submillisecond precision. Excel's fictitious 29 February 1900 cannot be represented faithfully. Only selected layout features such as merged ranges and number formats are copied.
 
 Inspect `Report.Issues` before editing or saving. Automatic calculation is disabled during import. Stored results can be stale. With untrusted inputs, isolate the process, limit memory and execution time, and review formulas and links before opening the output in a spreadsheet application. Do not log sensitive formula text.
 

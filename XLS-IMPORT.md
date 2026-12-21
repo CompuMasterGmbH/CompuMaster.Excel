@@ -70,6 +70,16 @@ For this targeted test, Excel recalculated one cell per observed German add-in a
 
 The additional files came from the [FUSE spreadsheet corpus](https://static.barik.net/fuse/index.html). They contained 279,491 formula cells. Selection required BIFF8 formulas and non-English, non-German text with supporting country or domain signals. The 39 estimated content language codes do not indicate 39 formula languages. One Italian workbook accounted for 198 translated calls. NPOI reported 1,146 unresolved name references and four cached fallbacks. These are review counts, not a count of broken formulas. The external files are excluded from this repository and from CI. No automated test covers complete visual fidelity.
 
+A separate .NET 10 run compared 2,040,915 stored values per importer with an independent xlrd 2.0.2 read of these 489 XLS inputs. It matched cells by worksheet order and address, compared text, errors and booleans by type and used absolute and relative tolerances of 10⁻¹² for numbers. The comparison distinguishes empty strings from missing cells. It does not evaluate formulas or compare formatting.
+
+| Additional files compared with xlrd | NPOI | ExcelDataReader | Cellwright |
+| --- | ---: | ---: | ---: |
+| Workbooks with all stored values matching | 489/489 | 486/489 | 486/489 |
+| Text differences | 0 | 2 | 208 |
+| Numeric differences | 0 | 5 | 0 |
+
+All five remaining ExcelDataReader numeric differences were date or time fractions below one millisecond. The adapter converts negative OLE time fractions back to signed serials. For example, a value of `-0.125` should remain `-0.125`. Excel serial 60 still shares a .NET date with serial 59. Cellwright differences included line breaks and whitespace.
+
 The following historical comparison describes the initial mappings **before** the packaged adapters added translation, explicit fallback, sheet name repair and chart-sheet handling.
 
 ## Choose by what must survive
