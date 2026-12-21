@@ -35,24 +35,38 @@ All importers accept a file or a stream, read from the current stream position, 
 
 ### NPOI conversion policy
 
-- By default a formula that cannot be rendered stops the import with the address and original exception. Enable `AllowCachedValueFallback` only if a stored result is acceptable. Look for `MissingFormula` in the report. A successfully rendered formula can still contain an unresolved name.
+- By default a formula that cannot be rendered or requires a missing external workbook link stops the import with the address and original exception. Enable `AllowCachedValueFallback` only if a stored result is acceptable. Look for `MissingFormula` in the report. A successfully rendered formula can still contain an unresolved name.
 - `TranslateKnownFunctionNames` defaults to false. When enabled, it examines BIFF add-in name tokens. Both country fields must indicate Germany or Austria, or both must indicate Italy. An explicit `SourceFormulaCulture` overrides the fields. Other languages leave the expression untouched. The current allowlist covers 74 German aliases and three [Italian date functions](https://support.microsoft.com/it-it/excel/date-and-time-functions-reference), `DATA.MESE`, `FINE.MESE` and `GIORNI.LAVORATIVI.TOT`. A third-party add-in could reuse a name. Inspect `TranslatedFunction` and `UnresolvedReference` before relying on recalculation.
 - NPOI and ExcelDataReader copy selected number formats, merges and visibility. They cannot reproduce full formatting, drawing objects, tables, VBA, protection, defined names or link parts through this mapping. An invalid title such as `Data]1` becomes a unique name such as `Imported1` and produces a warning. Verify references after renaming, especially references constructed from strings.
 
+### Cellwright conversion policy
+
+Cellwright 0.2.0 can emit an empty array literal such as `SUM({})` instead of `SUM({1,2})`. An XML schema check accepts the text. Excel can reject the workbook and discard all formulas on the affected sheet during repair. The adapter checks for these expressions and recognizable external workbook qualifiers before returning a result. It also reports and normalizes zero font sizes and invalid zero underlines.
+
+The default stops on detected unsupported expressions. If preserving stored results is sufficient, pass `new CellwrightImportOptions { AllowCachedValueFallback = true }` as the second argument. This permits dropping affected defined names and replacing unsafe expressions with stored values. Review `OmittedReferences` and `MissingFormula`. An unsupported shared expression or a missing result can still stop the import. The adapter cannot verify every reference or detect all formula losses in the reader.
+
 ## Results with the packaged adapters
 
-Windows, Open XML SDK 3.5.1, NPOI 2.7.7 and ExcelDataReader 3.9.0 on .NET 8, Cellwright.Xls 0.2.0 on .NET 10. The NPOI runs enabled translation and cached-value fallback. The numbers below refer to output after saving through the Open XML engine. They measure stored cells and expressions, with no full recalculation. Formula counts describe output formula elements. They cannot establish semantic equivalence or count losses reliably across different array and shared-formula encodings.
+Windows, Open XML SDK 3.5.1, NPOI 2.7.7 and ExcelDataReader 3.9.0 on .NET 8, Cellwright.Xls 0.2.0 on .NET 10. The NPOI runs enabled name translation. Both formula importers explicitly allowed cached-value fallback. The defaults would stop on unsupported formulas. The numbers below refer to output after saving through the Open XML engine. They measure stored cells and expressions, with no full recalculation. Formula counts describe output formula elements. They cannot establish semantic equivalence or count losses reliably across different array and shared-formula encodings.
 
 | Test | NPOI | ExcelDataReader | Cellwright |
 | --- | ---: | ---: | ---: |
 | Excel-generated XLS files converted | 137/137 | 136/137 | 137/137 |
-| Formula elements in these outputs | 179,513 | 0 | 179,509 |
+| Formula elements in these outputs | 179,500 | 0 | 173,359 |
 | Outputs passing schema validation | 137/137 | 136/136 | 137/137 |
 | Additional public XLS files converted | 489/489 | 489/489 | 489/489 |
 | Formula elements in additional outputs | 279,487 | 0 | 278,944 |
-| Additional outputs passing schema validation | 489/489 | 489/489 | 487/489 |
+| Additional outputs passing schema validation | 489/489 | 489/489 | 489/489 |
 
-Against the **Excel-generated control XLSX**, NPOI matched all 297,245 stored values. It translated 32,102 expressions, used one cached fallback, skipped three chart sheets and differed at 7,696 formula positions, including the missing expression. Cellwright differed at 15 value positions and 42,404 formula positions. Both retained the tested merge and array ranges. Cellwright retained `AUFGELZINS` in the example below. ExcelDataReader failed on the same BIFF string case as the initial study.
+Excel reopened **137/137** output files for both NPOI and Cellwright with link updates disabled. For NPOI, all 297,245 stored values matched the Excel-generated control XLSX. NPOI translated 32,102 expressions, used 14 cached fallbacks in eight workbooks, skipped three chart sheets and differed at 7,689 formula positions, including missing expressions. Cellwright differed at 15 value positions and 42,404 formula positions. It required 6,150 cached fallbacks in 71 workbooks. Array ranges differed in 62 workbooks with Cellwright and none with NPOI. Both retained the tested merge ranges. ExcelDataReader failed on the same BIFF string case as the initial study.
+
+| Excel recalculation sample | NPOI | Cellwright |
+| --- | ---: | ---: |
+| Retained formula with unchanged result | 74 | 0 |
+| Returned `#NAME?` | 0 | 70 |
+| Stored value without formula | 0 | 4 |
+
+For this targeted test, Excel recalculated one cell per observed German add-in alias across 25 workbooks. The sample deliberately focuses on localization failures. It does not estimate the success rate of unrelated formulas. All 74 NPOI cells agreed with their stored results. For Cellwright the four constants had already lost their formulas, so only 70 cells could be recalculated. ExcelDataReader intentionally returns values only.
 
 The additional files came from the [FUSE spreadsheet corpus](https://static.barik.net/fuse/index.html). They contained 279,491 formula cells. Selection required BIFF8 formulas and non-English, non-German text with supporting country or domain signals. The 39 estimated content language codes do not indicate 39 formula languages. One Italian workbook accounted for 198 translated calls. NPOI reported 1,146 unresolved name references and four cached fallbacks. These are review counts, not a count of broken formulas. The external files are excluded from this repository and from CI. No automated test covers complete visual fidelity.
 
@@ -108,7 +122,7 @@ In [FormulaReferenceAccrual1900.xlsx](ExcelOpsTest/test_data/FormulaConformance/
 
 The scan found 74 distinct German add-in names in 37 Excel-generated XLS files. A scan of the original XLSX worksheet formulas found no German-only function names from the [project dictionary](ExcelOps-OpenXml/GermanFormulaNames.tsv). This finding is specific to the tested files and dictionary.
 
-Of 39,684 formula text differences against the Excel control, 32,102 involved a German name. An experimental comparison restricted replacements to function calls matching both the workbook's add-in name records and the dictionary. It reproduced the control text exactly in 31,989 cases. The other 113 still differed. This was a text comparison. Only the example above underwent a targeted Excel recalculation test.
+Of 39,684 formula text differences against the Excel control, 32,102 involved a German name. An experimental comparison restricted replacements to function calls matching both the workbook's add-in name records and the dictionary. It reproduced the control text exactly in 31,989 cases. The other 113 still differed. This was a text comparison. At this prototype stage only the example above underwent a targeted Excel recalculation test.
 
 ### Deciding when to translate a function name
 

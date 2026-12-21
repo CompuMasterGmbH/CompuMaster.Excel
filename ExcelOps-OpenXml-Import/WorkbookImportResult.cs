@@ -11,7 +11,7 @@ public enum WorkbookImportIssueKind
     TranslatedFunction,
     /// <summary>A named function or reference could not be resolved safely.</summary>
     UnresolvedReference,
-    /// <summary>A formula could not be rendered and only its stored value was available.</summary>
+    /// <summary>A formula could not be imported safely and only its stored result was retained.</summary>
     MissingFormula,
     /// <summary>A non-worksheet sheet was skipped.</summary>
     SkippedSheet,
@@ -24,7 +24,9 @@ public enum WorkbookImportIssueKind
     /// <summary>The conversion may have changed formulas or kept localized names.</summary>
     UnverifiedFormulas,
     /// <summary>The generated package failed schema validation.</summary>
-    InvalidOutput
+    InvalidOutput,
+    /// <summary>The importer corrected invalid formatting in the generated workbook.</summary>
+    RepairedFormatting
 }
 
 /// <summary>Describes a workbook, worksheet or cell affected by an import decision.</summary>
@@ -72,7 +74,7 @@ public sealed class WorkbookImportReport
     internal void Add(WorkbookImportIssue issue)
     {
         if (issue.Kind == WorkbookImportIssueKind.TranslatedFunction) TranslatedFormulaCount++;
-        else if (issue.Kind != WorkbookImportIssueKind.LimitedLayout) HasFormulaWarnings = true;
+        else if (issue.Kind is not (WorkbookImportIssueKind.LimitedLayout or WorkbookImportIssueKind.RepairedFormatting)) HasFormulaWarnings = true;
         issues.Add(issue);
     }
 }

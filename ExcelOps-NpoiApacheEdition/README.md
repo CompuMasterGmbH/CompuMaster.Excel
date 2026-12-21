@@ -16,7 +16,7 @@ result.Workbook.SaveAs("converted.xlsx", false, SaveOptionsForDisabledCalculatio
 
 The importer copies typed cells, cached results, formula expressions, array ranges, worksheet visibility, number formats and merged ranges. It skips chart sheets. Full styling, names, link parts, images, tables, pivots, protection and VBA are outside the mapping.
 
-Both translation and fallback are off by default. Pass `NpoiImportOptions` to enable `TranslateKnownFunctionNames` for selected German or Italian add-in names, or `AllowCachedValueFallback` to keep a stored result when an expression cannot be rendered. The report identifies affected cells. Supply `SourceFormulaCulture` when you know the original language.
+Both translation and fallback are off by default. Pass `NpoiImportOptions` to enable `TranslateKnownFunctionNames` for selected German or Italian add-in names, or `AllowCachedValueFallback` to keep a stored result when an expression cannot be rendered or depends on an external workbook link that cannot be transferred. The report identifies affected cells. Supply `SourceFormulaCulture` when you know the original language.
 
 This MIT wrapper pins [NPOI 2.7.7](https://www.nuget.org/packages/NPOI/2.7.7) (Apache-2.0). Treat this as a legacy dependency. Wrapper updates do not imply upstream maintenance. Review transitive dependencies separately. The official 2.8 binaries have additional terms and are excluded.
 

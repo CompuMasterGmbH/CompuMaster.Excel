@@ -23,6 +23,7 @@ internal sealed class FormulaImport : IFormulaRenderingWorkbook
     private readonly Dictionary<string, string>? aliases;
     private readonly bool allowFallback;
     private bool unresolved;
+    private bool translated;
 
     internal FormulaImport(HSSFWorkbook source, NpoiImportOptions options, WorkbookImportReport report)
     {
@@ -90,14 +91,40 @@ internal sealed class FormulaImport : IFormulaRenderingWorkbook
         {
             original = cell.CellFormula;
             var tokens = renderer.GetFormulaTokens(new HSSFEvaluationCell(cell));
-            if (!tokens.Any(t => t is NameXPtg)) return original;
-            unresolved = false;
-            var converted = FormulaRenderer.ToFormulaString(this, tokens);
+            // Work on a private copy. Shared formulas may reuse the same token objects.
+            var renderTokens = tokens.ToArray();
+            bool needsRendering = false;
+            for (int i = 0; i < renderTokens.Length; i++)
+            {
+                switch (renderTokens[i])
+                {
+                    case Ref3DPtg reference:
+                        CheckWorkbook(reference.ExternSheetIndex);
+                        break;
+                    case Area3DPtg area:
+                        CheckWorkbook(area.ExternSheetIndex);
+                        break;
+                    case NameXPtg:
+                        needsRendering = true;
+                        break;
+                    case ArrayPtg array:
+                        // HSSF 2.7.7 surrounds array strings with quotes but leaves embedded quotes single.
+                        var values = array.GetTokenArrayValues();
+                        if (!values.Any(row => row.OfType<string>().Any(text => text.Contains('"')))) break;
+                        renderTokens[i] = new ArrayPtg(values.Select(row => row.Select(value =>
+                            value is string text ? text.Replace("\"", "\"\"") : value).ToArray()).ToArray());
+                        needsRendering = true;
+                        break;
+                }
+            }
+            if (!needsRendering) return original;
+            unresolved = translated = false;
+            var converted = FormulaRenderer.ToFormulaString(this, renderTokens);
             if (unresolved)
                 report.Add(new(WorkbookImportIssueKind.UnresolvedReference,
                     "Check the external or add-in name before recalculation.", cell.Sheet.SheetName,
                     WorkbookWriter.Address(cell.RowIndex, cell.ColumnIndex), original, converted));
-            if (converted != original)
+            if (translated)
                 report.Add(new(WorkbookImportIssueKind.TranslatedFunction,
                     "Translated a known add-in name.", cell.Sheet.SheetName,
                     WorkbookWriter.Address(cell.RowIndex, cell.ColumnIndex), original, converted));
@@ -116,11 +143,20 @@ internal sealed class FormulaImport : IFormulaRenderingWorkbook
         }
     }
 
+    private void CheckWorkbook(int index)
+    {
+        if (!string.IsNullOrEmpty(renderer.GetExternalSheet(index)?.WorkbookName))
+            throw new NotSupportedException("An external workbook reference requires a link part that is not imported.");
+    }
+
     string IFormulaRenderingWorkbook.ResolveNameXText(NameXPtg name)
     {
         var text = renderer.ResolveNameXText(name);
         if (aliases != null && addInSheets.Contains(name.SheetRefIndex) && aliases.TryGetValue(text, out var function))
+        {
+            translated = true;
             return function;
+        }
         unresolved = true;
         return text;
     }

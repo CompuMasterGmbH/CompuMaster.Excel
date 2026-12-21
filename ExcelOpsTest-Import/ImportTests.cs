@@ -284,7 +284,96 @@ public class ImportTests
             Is.EqualTo(8.475e-298).Within(1e-301));
     }
 
+    [Test]
+    public void EmbeddedQuotesInArrayValuesAreEscapedOnlyOnce()
+    {
+        const string expression = "INDEX({\"a,b\",\"c;d\";\"e\",\"He said \"\"yes\"\"\"},2,2)";
+        using var sample = CreateXls(book =>
+            book.CreateSheet("Data").CreateRow(0).CreateCell(0).SetCellFormula(expression));
+        using var result = NpoiWorkbookImporter.ImportWorkbook(sample);
+        using var doc = Save(result);
+        var formula = doc.WorkbookPart!.WorksheetParts.Single().Worksheet!.Descendants<CellFormula>().Single();
+        Assert.That(formula.Text, Is.EqualTo(expression));
+        Assert.That(result.Report.TranslatedFormulaCount, Is.Zero);
+    }
+
 #if NET10_0_OR_GREATER
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task ExternalWorkbookFormulasRequireExplicitFallback(bool npoi)
+    {
+        using var sample = CreateXls(book =>
+        {
+            using var linked = new HSSFWorkbook();
+            linked.CreateSheet("Remote").CreateRow(0).CreateCell(0).SetCellValue(10d);
+            book.LinkExternalWorkbook("Remote.xls", linked);
+            var row = book.CreateSheet("Local").CreateRow(0);
+            row.CreateCell(0).SetCellFormula("'[Remote.xls]Remote'!A1");
+            row.GetCell(0).SetCellValue(10d);
+            row.CreateCell(1).SetCellFormula("LEN(\"[Remote.xls]Remote!A1\")");
+        });
+        if (npoi)
+            Assert.Throws<NotSupportedException>(() => NpoiWorkbookImporter.ImportWorkbook(sample));
+        else
+            Assert.ThrowsAsync<NotSupportedException>(async () => await CellwrightWorkbookImporter.ImportWorkbookAsync(sample));
+        sample.Position = 0;
+        using var result = npoi
+            ? NpoiWorkbookImporter.ImportWorkbook(sample, new NpoiImportOptions { AllowCachedValueFallback = true })
+            : await CellwrightWorkbookImporter.ImportWorkbookAsync(sample, new CellwrightImportOptions { AllowCachedValueFallback = true });
+        Assert.That(result.Report.FormulaCount, Is.EqualTo(1));
+        Assert.That(result.Report.Issues.Single(i => i.Kind == WorkbookImportIssueKind.MissingFormula).Address, Is.EqualTo("A1"));
+        using var doc = Save(result);
+        var cells = doc.WorkbookPart!.WorksheetParts.Single().Worksheet!.Descendants<Cell>().ToList();
+        Assert.That(cells[0].CellValue!.Text, Is.EqualTo("10"));
+        Assert.That(cells[1].CellFormula!.Text, Is.EqualTo("LEN(\"[Remote.xls]Remote!A1\")"));
+    }
+
+    [Test]
+    public async Task CellwrightRejectsEmptyArrayConstantsUnlessCachedFallbackIsEnabled()
+    {
+        using var sample = CreateXls(book =>
+        {
+            var row = book.CreateSheet("Arrays").CreateRow(0);
+            row.CreateCell(0).SetCellFormula("SUM({1,2})");
+            row.GetCell(0).SetCellValue(3d);
+            row.CreateCell(1).SetCellFormula("LEN(\"{}\")");
+            row.GetCell(1).SetCellValue(2d);
+        });
+        var error = Assert.ThrowsAsync<NotSupportedException>(async () =>
+            await CellwrightWorkbookImporter.ImportWorkbookAsync(sample));
+        Assert.That(error!.Message, Does.Contain("Arrays!A1"));
+        sample.Position = 0;
+        using var result = await CellwrightWorkbookImporter.ImportWorkbookAsync(sample,
+            new CellwrightImportOptions { AllowCachedValueFallback = true });
+        Assert.That(result.Report.FormulaCount, Is.EqualTo(1));
+        Assert.That(result.Report.Issues.Single(i => i.Kind == WorkbookImportIssueKind.MissingFormula).Address, Is.EqualTo("A1"));
+        using var doc = Save(result);
+        var cells = doc.WorkbookPart!.WorksheetParts.Single().Worksheet!.Descendants<Cell>().ToList();
+        Assert.That(cells[0].CellFormula, Is.Null);
+        Assert.That(cells[0].CellValue!.Text, Is.EqualTo("3"));
+        Assert.That(cells[1].CellFormula!.Text, Is.EqualTo("LEN(\"{}\")"));
+    }
+
+    [Test]
+    public async Task CellwrightReportsAndRemovesInvalidZeroFontSizes()
+    {
+        using var sample = CreateXls(book =>
+        {
+            var cell = book.CreateSheet("Data").CreateRow(0).CreateCell(0);
+            cell.SetCellValue("Example");
+            var font = book.CreateFont();
+            font.FontHeightInPoints = 0;
+            cell.CellStyle = book.CreateCellStyle();
+            cell.CellStyle.SetFont(font);
+        });
+        using var result = await CellwrightWorkbookImporter.ImportWorkbookAsync(sample);
+        Assert.That(result.Report.Issues.Any(i => i.Kind == WorkbookImportIssueKind.RepairedFormatting), Is.True);
+        Assert.That(result.Report.Issues.Any(i => i.Kind == WorkbookImportIssueKind.InvalidOutput), Is.False);
+        using var doc = Save(result);
+        var sizes = doc.WorkbookPart!.WorkbookStylesPart!.Stylesheet!.Descendants<FontSize>();
+        Assert.That(sizes.Any(size => size.Val!.Value == 0), Is.False);
+    }
+
     [Test]
     public async Task CellwrightReturnsAnIndependentEditableWorkbook()
     {
