@@ -2,6 +2,43 @@
 
 Use the [worksheet function catalog](../tools/excel-function-catalog.csv) to find the official Microsoft documentation, evaluator coverage, and Excel reference cases for each function. The [engine guide](README.md) describes supported workbook operations. This page gives examples for behavior that differs from Excel and for extensions supplied by the Open XML engine.
 
+## Asynchronous operations
+
+| Operation | What the caller can await | Limits |
+| --- | --- | --- |
+| Open, reload, save, save a copy, recalculate or export PDF | These Open XML operations are synchronous. | Calling them inside an `async` method still occupies the calling thread. |
+| [HTML file export](../ExcelOps/README.md#html-ranges-and-asynchronous-exports) | `ExportSheetToHtmlFileAsync` and `ExportWorkbookToHtmlFileAsync` return a task that completes after writing and closing the file. | Rendering runs synchronously before the file write. Set `CancellationToken` on the export options for cooperative cancellation. Avoid the obsolete `Async Sub` wrappers. |
+| [Reverse formula dependency index](#prepare-automatic-calculation-for-interactive-editing) | `PrepareReverseDependencyIndexAsync(token)` builds the index on a background task. | Requires recorded dependencies. It can return `false` if the graph is incomplete or changes. It does not recalculate formulas. |
+
+### Keeping a desktop UI responsive
+
+For a standalone export, run the synchronous work on a worker thread. This example opens a private workbook from disk, so it excludes unsaved edits in another instance. Let the worker own the workbook through disposal and await the task to observe failures.
+
+```csharp
+using System.Threading;
+using System.Threading.Tasks;
+using CompuMaster.Excel.ExcelOps;
+using static CompuMaster.Excel.ExcelOps.ExcelDataOperationsBase;
+
+static Task ExportReportAsync(string input, string output, CancellationToken token)
+{
+    return Task.Run(() =>
+    {
+        using var workbook = new OpenXmlExcelDataOperations(
+            input, OpenMode.OpenExistingFile,
+            new ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly));
+        token.ThrowIfCancellationRequested();
+        workbook.ExportWorkbookToPdf(output);
+    }, token);
+}
+
+await ExportReportAsync("report.xlsx", "report.pdf", CancellationToken.None);
+```
+
+The token can cancel the task before it starts or stop the example between opening and exporting. It cannot interrupt an open or PDF export already in progress. `Task.Run` occupies a worker thread during the operation. Limit concurrent jobs on a server to bound CPU and memory use.
+
+[Concurrent workbook access](#concurrent-workbook-access) is a separate concern. In particular, `Task.WhenAll` does not make multiple calls on the same workbook atomic. Independent workbooks in different formula sessions can perform ordinary operations concurrently.
+
 ## Concurrent workbook access
 
 A single Open XML workbook instance supports concurrent calls to its public operations.
