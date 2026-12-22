@@ -1,0 +1,15 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../ExcelOps-NpoiApacheEdition/ExcelOps-NpoiApacheEdition.csproj" />
+    <None Include="../excel-function-catalog.csv;../excel-function-variants.csv" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="AddInCases.tsv" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Import Project="../../ExcelOps-NpoiApacheEdition/CompuMaster.Excel.NpoiApacheEdition.targets" />
+</Project>

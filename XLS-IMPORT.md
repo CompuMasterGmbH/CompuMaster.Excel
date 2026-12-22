@@ -136,6 +136,8 @@ Of 39,684 formula text differences against the Excel control, 32,102 involved a 
 
 ### Deciding when to translate a function name
 
+The [Excel language probe](tools/ExcelFunctionNames/README.md) compares displayed names, BIFF add-in references and recalculated results. The [import table](ExcelOps-NpoiShared/BiffAddInNames.tsv) is maintained separately from Open XML display names. For example, Hebrew Excel on a German Windows region saved the country pair 972/49 and kept all 93 tested add-in names in English.
+
 All 137 XLS files had the same [BIFF Country record](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-xls/440b4cc6-215f-439a-af5b-f1b666c1af78), with `iCountryDef = 49` and `iCountryWinIni = 49`. These fields describe the locale and system region at save time. Neither identifies the language of a particular function. A workbook saved in Switzerland, for example, could contain names from several languages.
 
 For a converter that supports optional translation, apply these checks per call.
