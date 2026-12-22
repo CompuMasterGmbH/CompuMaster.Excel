@@ -27,18 +27,23 @@ A common API for several libraries to access and edit Excel files
   * **CompuMaster.Excel.OpenXml**
     * Use the Open XML SDK to edit and save copies of XLSX templates on Windows and Linux. See the [engine guide](https://github.com/CompuMasterGmbH/CompuMaster.Excel/tree/main/ExcelOps-OpenXml) for supported operations and a sample.
 
-### Quick & dirty engine comparison / why you shouldn't use MS Excel for all situations
+### Choosing an Excel engine
 
-In following a simplified comparison without any warranties. Subjects might change over time, too. Please contact the responsible manufacturerer especially for licensing issues.
+For binary workbooks, start with the [file format table](https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/README.md#file-format-support-by-engine). The [XLS import comparison](https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/XLS-IMPORT.md) covers 137 Excel round trips and 489 additional XLS files tested on 21 December 2026. It shows where a correct stored value can hide a broken formula.
+
+Use `CompuMaster.Excel.NpoiApacheEdition` for XLS formulas with optional German and Italian name translation or `CompuMaster.Excel.ExcelDataReader` for stored values on .NET 8 or later. On .NET 10, `CompuMaster.Excel.Cellwright` provides a separate XLS conversion path. All three expose an editable Open XML workbook and an import report.
+
+The table below gives an overview of the available engines. Check the terms of the specific version you plan to distribute.
 
 | Engine | Pros | Cons | Note on licensing or support | Manufacturer website |
 |--------|------|------|------------------------------|----------------------|
-| Microsoft Excel | + 100% compatibility to Micrsoft Excel ;-) | - Speed<br/>- Dependency to windows platform only (and maybe MacOS) | * licensing per user (!)<br/>* NOT recommended/supported for software deployment, for servers or for similar automation <sup>1)</sup> | www.microsoft.com |
+| Microsoft Excel | Native Excel calculation and file conversion | Requires desktop Excel on Windows for this adapter. [Converting through XLS can change formulas and workbook features.](https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/XLS-IMPORT.md#what-the-round-trip-preserved) | * licensing per user (!)<br/>* NOT recommended/supported for software deployment, for servers or for similar automation <sup>1)</sup> | www.microsoft.com |
 | Epplus 5 or higher | + Speed | - no export of chart images<br/>- calculation issue when re-opening in MS Excel <sup>2)</sup><br/>- limited VBA/macro support  | * Polyform license<br/>* limited community licensing<br/>* commercial licensing available | www.epplussoftware.com |
 | Epplus 4 | + Speed | - no export of chart images<br/>- some (seldom-used) calculation functions not implemented<br/>- calculation issue when re-opening in MS Excel <sup>2)</sup>, but workaround AVAILABLE (in this project's fork)<br/>- limited VBA/macro support | * LGPL<br/>* "free license"<br/>* no manufacturer support (end of life) | www.github.com/JanKallman/EPPlus |
 | Spire.Xls | + Speed<br/>+ Charts export (windows platform only) | - calculation issue when re-opening in MS Excel <sup>2)</sup><br/>- limited VBA/macro support | * commercial licensing available | www.e-iceblue.com |
 | FreeSpire.Xls | + Speed<br/>+ Charts export (windows platform only) | - Limitations by manufacturer due to free edition<br/>- calculation issue when re-opening in MS Excel <sup>2)</sup><br/>- limited VBA/macro support | * "free license"<br/>* no official support by manufacturer | www.e-iceblue.com |
-| Open XML SDK | + Headless XLSX editing on Windows and Linux<br/>+ Preserves embedded images and untouched package parts<br/>+ Structural edits with reference updates | - Limited, opt-in formula evaluation<br/>- Password encryption limited to Office Agile AES-CBC | MIT license | [Open XML SDK](https://github.com/dotnet/Open-XML-SDK) |
+| CompuMaster.Excel.ClosedXml | Edit XML workbooks, preserve stored results and export HTML | Binary XLS and XLSB require conversion. Encrypted workbooks are unsupported. | MIT license | [Engine guide](https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/ExcelOps-ClosedXml/README.md) |
+| CompuMaster.Excel.OpenXml | Headless XML workbook editing and structural edits with reference updates | Formula calculation is opt-in. Binary XLS and XLSB require conversion. | MIT license | [Excel compatibility guide](https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/ExcelOps-OpenXml/COMPATIBILITY.md) |
 
 PLEASE NOTE:
 

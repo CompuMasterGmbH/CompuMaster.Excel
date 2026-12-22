@@ -2,8 +2,11 @@
 #Disable Warning CA2237 ' Mark ISerializable types with serializable
 #Disable Warning CA1032 ' Implement standard exception constructors
     ''' <summary>
-    ''' An exception which is thrown when a binary Excel workbook cannot be opened by the selected engine.
+    ''' The exception that is thrown when the selected engine cannot open a binary XLS workbook.
     ''' </summary>
+    ''' <remarks>Choose an engine that reads binary XLS files or convert the workbook before opening it.
+    ''' See the <see href="https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/XLS-IMPORT.md">XLS import comparison</see>
+    ''' for examples of changes to values, formulas and formatting during conversion.</remarks>
     Public Class BinaryXlsFileNotSupportedException
 #Enable Warning CA1032 ' Implement standard exception constructors
 #Enable Warning CA2237 ' Mark ISerializable types with serializable

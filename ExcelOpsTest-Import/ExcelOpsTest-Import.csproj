@@ -1,0 +1,20 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../ExcelOps-Cellwright/ExcelOps-Cellwright.csproj" Condition="'$(TargetFramework)' == 'net10.0'" />
+    <ProjectReference Include="../ExcelOps-NpoiApacheEdition/ExcelOps-NpoiApacheEdition.csproj" />
+    <ProjectReference Include="../ExcelOps-ExcelDataReader/ExcelOps-ExcelDataReader.csproj" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.4.0" />
+    <PackageReference Include="NUnit" Version="4.5.1" />
+    <PackageReference Include="NUnit3TestAdapter" Version="6.2.0" />
+    <None Include="../ExcelOpsTest/test_data/WorkbookNoPassword.xlsb" Link="WorkbookNoPassword.xlsb" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <!-- Project references do not import NuGet buildTransitive assets. -->
+  <Import Project="../ExcelOps-NpoiApacheEdition/CompuMaster.Excel.NpoiApacheEdition.targets" />
+</Project>
