@@ -422,9 +422,11 @@ These entry points accept unencrypted files or streams. They have no password pa
 
 ### Open directly with an editing engine
 
-The following table summarizes the expected behavior when opening static test workbooks with or without a password. Password-protected test workbooks use `test` as the valid password.
+**Supported** means the engine opens the file directly. **Import only** means the [importer](#import-into-open-xml) converts the file into a separate, editable Open XML workbook. The three importers share [CompuMaster.Excel.OpenXml.Import](ExcelOps-OpenXml-Import/README.md) and accept only unencrypted input. None of their import methods takes a password.
 
-| Engine | `.xlsx` without password | `.xlsx` with missing/wrong password | `.xlsx` with correct password | `.xls` without password | `.xls` with missing/wrong password | `.xls` with correct password | `.xlsb` without password | `.xlsb` with missing/wrong password | `.xlsb` with correct password |
+The exception names describe the editing engines' behavior with the static test workbooks. Their opening password is `test` when encrypted.
+
+| Engine or importer | `.xlsx` without password | `.xlsx` with missing/wrong password | `.xlsx` with correct password | `.xls` without password | `.xls` with missing/wrong password | `.xls` with correct password | `.xlsb` without password | `.xlsb` with missing/wrong password | `.xlsb` with correct password |
 |---|---|---|---|---|---|---|---|---|---|
 | Microsoft Excel | Supported | `FilePasswordProtectedMismatchException` | Supported | Supported | `FilePasswordProtectedMismatchException` | Supported | Supported | `FilePasswordProtectedMismatchException` | Supported |
 | EPPlus 4 / Free FixCalcs | Supported | `FilePasswordProtectedMismatchException` | Supported | `BinaryXlsFileNotSupportedException` | `BinaryXlsFileNotSupportedException` | `BinaryXlsFileNotSupportedException` | `BinaryXlsbFileNotSupportedException` | `FilePasswordProtectedMismatchException` | `BinaryXlsbFileNotSupportedException` |
@@ -433,3 +435,6 @@ The following table summarizes the expected behavior when opening static test wo
 | FreeSpire.Xls | Supported | `FilePasswordProtectedMismatchException` | Supported | Supported | `FilePasswordProtectedMismatchException` | Supported | Supported | `FilePasswordProtectedMismatchException` | Supported |
 | CompuMaster.Excel.OpenXml | Supported | `FilePasswordProtectedMismatchException` | [Supported encryption formats](ExcelOps-OpenXml/COMPATIBILITY.md#password-encrypted-workbooks) | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported |
 | CompuMaster.Excel.ClosedXml | Supported | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported |
+| [CompuMaster.Excel.NpoiApacheEdition](ExcelOps-NpoiApacheEdition/README.md) | Unsupported | Unsupported | Unsupported | **Import only** (BIFF8 with formulas) | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported |
+| [CompuMaster.Excel.ExcelDataReader](ExcelOps-ExcelDataReader/README.md) | **Import only** (values) | Unsupported | Unsupported | **Import only** (values) | Unsupported | Unsupported | **Import only** (values) | Unsupported | Unsupported |
+| [CompuMaster.Excel.Cellwright](ExcelOps-Cellwright/README.md) | Unsupported | Unsupported | Unsupported | **Import only** (supported formulas and styles) | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported |
