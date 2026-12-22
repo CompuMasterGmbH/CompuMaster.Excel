@@ -31,15 +31,23 @@ Embed a read-only XLSX worksheet view in an Avalonia app with the [worksheet pre
   * **CompuMaster.Excel.OpenXml**
     * Automate Excel workbooks on Windows, Linux and macOS without installing Microsoft Excel. Edit templates, recalculate formulas, update references and export worksheets and charts. See the [engine guide](ExcelOps-OpenXml/README.md) and the [Excel compatibility guide](ExcelOps-OpenXml/COMPATIBILITY.md) for supported operations, differences and examples.
 
+### Import older workbooks into Open XML
+
+These optional importers run on Windows, Linux and macOS without Microsoft Excel. Install the NuGet package that matches your input and the content you need to keep.
+
+- **[CompuMaster.Excel.NpoiApacheEdition](https://www.nuget.org/packages/CompuMaster.Excel.NpoiApacheEdition)** (.NET 8+) imports Excel 97–2003 XLS workbooks with formulas and stored results. [NPOI guide](ExcelOps-NpoiApacheEdition/README.md)
+- **[CompuMaster.Excel.ExcelDataReader](https://www.nuget.org/packages/CompuMaster.Excel.ExcelDataReader)** (.NET 8+) extracts stored values from XLS, XLSB and XLSX. [ExcelDataReader guide](ExcelOps-ExcelDataReader/README.md)
+- **[CompuMaster.Excel.Cellwright](https://www.nuget.org/packages/CompuMaster.Excel.Cellwright)** (.NET 10+) converts XLS asynchronously, including supported styles and objects. [Cellwright guide](ExcelOps-Cellwright/README.md)
+
+Each importer returns an editable Open XML workbook in memory and a report. Review the report before editing, saving as XLSX or exporting to PDF. See the [XLS import example](#import-an-xls-workbook-and-export-a-pdf).
+
 ### Choosing an Excel engine
 
 For binary workbooks, start with the [file format table](#file-format-support-by-engine). The [XLS import comparison](XLS-IMPORT.md) covers 137 Excel round trips and 489 additional XLS files tested on 21 December 2026. It shows where a correct stored value can hide a broken formula.
 
-Use `CompuMaster.Excel.NpoiApacheEdition` for XLS formulas with optional German and Italian name translation or `CompuMaster.Excel.ExcelDataReader` for stored values on .NET 8 or later. On .NET 10, `CompuMaster.Excel.Cellwright` provides a separate XLS conversion path. All three expose an editable Open XML workbook and an import report.
+The table covers editing engines and importers. Check the terms of the specific version you plan to distribute, including [transitive dependencies](XLS-IMPORT.md#package-versions-and-licensing).
 
-The table below gives an overview of the available engines. Check the terms of the specific version you plan to distribute.
-
-| Engine | Pros | Cons | Note on licensing or support | Manufacturer website |
+| Engine or importer | Pros | Cons | Note on licensing or support | Reference |
 |--------|------|------|------------------------------|----------------------|
 | Microsoft Excel | Native Excel calculation and file conversion | Requires desktop Excel on Windows for this adapter. [Converting through XLS can change formulas and workbook features.](XLS-IMPORT.md#what-the-round-trip-preserved) | * licensing per user (!)<br/>* NOT recommended/supported for software deployment, for servers or for similar automation <sup>1)</sup> | www.microsoft.com |
 | Epplus 5 or higher | + Speed | - no export of chart images<br/>- calculation issue when re-opening in MS Excel <sup>2)</sup><br/>- limited VBA/macro support  | * Polyform license<br/>* limited community licensing<br/>* commercial licensing available | www.epplussoftware.com |
@@ -49,6 +57,9 @@ The table below gives an overview of the available engines. Check the terms of t
 | FreeSpire.Xls | + Speed<br/>+ Charts export (windows platform only) | - Limitations by manufacturer due to free edition<br/>- calculation issue when re-opening in MS Excel <sup>2)</sup><br/>- limited VBA/macro support | * "free license"<br/>* no official support by manufacturer | www.e-iceblue.com |
 | CompuMaster.Excel.ClosedXml | Edit XML workbooks, preserve stored results and export HTML | Binary XLS and XLSB require conversion. Encrypted workbooks are unsupported. | MIT license | [Engine guide](ExcelOps-ClosedXml/README.md) |
 | CompuMaster.Excel.OpenXml | + Headless Excel workbook automation on Windows, Linux and macOS<br/>+ Broad Excel formula and workbook compatibility<br/>+ Preserves embedded images and updates supported references<br/>+ Opens and saves password-encrypted Office Agile workbooks | Formula calculation is opt-in. Some integrations require Windows. Binary XLS and XLSB require conversion. | MIT license | [Excel compatibility guide](ExcelOps-OpenXml/COMPATIBILITY.md) |
+| CompuMaster.Excel.NpoiApacheEdition (import) | Keeps XLS formulas, array ranges, number formats and merged cells. | Limited styling. Skips chart sheets and omits images, defined names and VBA. | MIT adapter with NPOI 2.7.7 (Apache-2.0). Pinned to a legacy version. | [NPOI conversion policy](XLS-IMPORT.md#npoi-conversion-policy) |
+| CompuMaster.Excel.ExcelDataReader (import) | Reads stored values across three formats, including binary XLSB. | Discards formula expressions. Missing results can appear as empty cells. | MIT adapter with ExcelDataReader 3.9.0 (MIT). | [Values-only import](ExcelOps-ExcelDataReader/README.md) |
+| CompuMaster.Excel.Cellwright (import) | Converts XLS to XLSX with style and object mapping. Reports conversion and validation issues. | Some formulas and references cannot be converted. Review warnings before saving. | MIT adapter with Cellwright.Xls 0.2.0 (Apache-2.0). | [Cellwright conversion policy](XLS-IMPORT.md#cellwright-conversion-policy) |
 
 PLEASE NOTE:
 
@@ -70,17 +81,23 @@ Formula syntax covers function names, argument separators and numeric literals. 
 | CompuMaster.EPPlus4 / Free FixCalcs | Invariant formula syntax. | Culture handling varies by function. For example, one argument parser tries invariant numbers and then uses the current .NET culture for dates. `TEXT` reads separators from the current culture. [Argument parser](Epplus-FixCalcsEdition/EPPlus/FormulaParsing/Excel/Functions/DoubleArgumentParser.cs) / [TEXT implementation](Epplus-FixCalcsEdition/EPPlus/FormulaParsing/Excel/Functions/Text/Text.cs) |
 | EPPlus 8.4 | English function names and commas between arguments. [EPPlus formula calculation](https://epplussoftware.com/docs/formulas-and-filters/formula-calculation/) | EPPlus 8.4 exposes no general evaluation culture in `ExcelCalculationOption`. [EPPlus calculation options](https://epplussoftware.com/docs/api/8.0/OfficeOpenXml.FormulaParsing.ExcelCalculationOption/) |
 | Spire.XLS 13.2.4 and FreeSpire.XLS 12.7.0 | Both tested versions evaluated `=SUM(1.5,2)` and returned `#NAME?` for `=SUMME(1,5;2)` with `de-DE`. | Spire has a native `Workbook.CultureInfo` property. In both tested versions, `VALUE("1,5")` returned 15 with `de-DE`. The ExcelOps Spire adapters do not map the common option to the native property. [Spire Workbook.CultureInfo reference](https://www.e-iceblue.com/apireference/net/Spire.XLS/html/d341e801-b15a-f77c-1014-9ec675244cd3.htm) |
+| NPOI Apache Edition (import) | Can translate selected German and Italian add-in names when enabled. | Uses BIFF country records or an explicit `SourceFormulaCulture` for translation. [Translation rules](XLS-IMPORT.md#deciding-when-to-translate-a-function-name) |
+| ExcelDataReader (import) | Reads stored results only. | No formulas remain to evaluate. |
+| Cellwright (import) | Converted formulas may retain localized function names. | Check unresolved names before recalculation. |
+
+Automatic calculation is disabled during import. A stored result can be out of date even if the import succeeds. After conversion, the Open XML rules apply to the returned workbook.
 
 ### PDF export and printing by engine
 
 | Engine | PDF output | Printing |
 | --- | --- | --- |
-| Open XML | Headless worksheet, chart sheet, ordered selection and workbook PDF on Windows and Linux. File and stream output. | Print-ready PDF using saved worksheet layout. |
+| Open XML | Headless PDF export on Windows, Linux and macOS. Write a worksheet, chart sheet, ordered selection or workbook to a file or stream. | Print-ready PDF using saved worksheet layout. |
+| NPOI Apache Edition, ExcelDataReader and Cellwright (import) | Call `result.Workbook.ExportWorkbookToPdf(...)` after import. Open XML renders the converted workbook. | Check the imported layout and stored values before printing. |
 | Microsoft Excel | Native workbook, worksheet and chart-sheet PDF files on Windows with Excel installed. | Windows printer and driver-managed print-to-file. |
 | FreeSpire.XLS and Spire.XLS | Workbook and worksheet PDF files subject to the edition's conversion limits. | Windows printer and driver-managed print-to-file. |
 | EPPlus engines | PDF export unavailable through ExcelOps. | ExcelOps printer output unavailable. |
 
-See the [Open XML PDF guide](ExcelOps-OpenXml/pdf-export.md) for examples, runtime requirements and layout limits.
+Installed fonts can affect line and page breaks. See the [Open XML PDF guide](ExcelOps-OpenXml/pdf-export.md) for examples, runtime requirements and layout limits.
 
 ### Custom workbook document properties
 
@@ -95,6 +112,9 @@ workbook.SetCustomPropertyValue("Sample.Culture", "");
 A missing property returns `null`. A stored empty string returns `""`. Property names are matched without regard to case. Updates preserve unrelated properties and their stored types. The Microsoft Excel adapter accepts strings up to 255 characters per property. Use a package-based engine when longer values are required. [Microsoft Excel custom document properties](https://learn.microsoft.com/en-us/office/vba/api/excel.workbook.customdocumentproperties)
 
 ### Common helper libraries
+
+  * **[CompuMaster.Excel.OpenXml.Import](https://www.nuget.org/packages/CompuMaster.Excel.OpenXml.Import)** (.NET 8+)
+    * All three importers install this dependency automatically. Its [shared result and report](ExcelOps-OpenXml-Import/README.md) provide the workbook, cell and formula counts, and conversion warnings.
 
   * **CompuMaster.EPPlus4** 
     * a fork of Epplus 4.5 with LGPL license, providing features to clear calculation caches which might lead to wrong calculation cache reset behavioiur in MS Excel (MS Excel doesn't recalculate all required cells)
@@ -162,6 +182,27 @@ dotnet test ExcelOpsTest/TestExcelOps.vbproj -f net8.0 --filter FullyQualifiedNa
   * Pay attention to required licensing of the 3rd party components (commercial vs. community licensing, user licensing, etc.)
 
 ## Examples
+
+### Import an XLS workbook and export a PDF
+
+Install `CompuMaster.Excel.NpoiApacheEdition` on .NET 8 or later. This example stops on formula warnings and uses the stored results for PDF export. Check the report for layout changes as well.
+
+```csharp
+using System;
+using System.IO;
+using CompuMaster.Excel.ExcelOps;
+
+using var result = NpoiWorkbookImporter.ImportWorkbook("input.xls");
+foreach (var issue in result.Report.Issues)
+    Console.WriteLine($"{issue.Kind} {issue.SheetName} {issue.Address} {issue.Message}");
+
+if (result.Report.HasFormulaWarnings)
+    throw new InvalidDataException("Review the imported formulas before exporting.");
+
+result.Workbook.ExportWorkbookToPdf("report.pdf");
+```
+
+See the [XLSX save example and alternative importers](XLS-IMPORT.md#import-and-review) for the other conversion paths.
 
 
 ### HTML export resource limits
@@ -367,7 +408,19 @@ leads to following output
 
 ## File format support by engine
 
-Opening a file and preserving its contents during conversion are separate requirements. See the [XLS import comparison](XLS-IMPORT.md) for measured differences in values, formulas, merged ranges and sheet types. The optional import packages convert workbooks before editing and are listed separately in the comparison.
+Opening a file and preserving its contents during conversion are separate requirements. See the [XLS import comparison](XLS-IMPORT.md) for measured differences in values, formulas, merged ranges and sheet types. Choose an importer to convert a workbook in memory or an editing engine to open the original file directly.
+
+### Import into Open XML
+
+These entry points accept unencrypted files or streams. They have no password parameter. A dash means the importer does not offer that input format.
+
+| Importer | `.xls` | `.xlsb` | `.xlsx` | Entry point |
+| --- | --- | --- | --- | --- |
+| NPOI Apache Edition | BIFF8, including formulas | — | — | `NpoiWorkbookImporter.ImportWorkbook` |
+| ExcelDataReader | Stored values | Stored values | Stored values | `ExcelDataReaderWorkbookImporter.ImportValues` |
+| Cellwright | Conversion to XLSX, including supported formulas | — | — | `CellwrightWorkbookImporter.ImportWorkbookAsync` |
+
+### Open directly with an editing engine
 
 The following table summarizes the expected behavior when opening static test workbooks with or without a password. Password-protected test workbooks use `test` as the valid password.
 
