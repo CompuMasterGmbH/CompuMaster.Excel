@@ -44,8 +44,11 @@ public sealed class WorkbookImportReport
 {
     private readonly List<WorkbookImportIssue> issues = new();
 
-    internal WorkbookImportReport(string? scope = null)
+    internal ImportBudget Budget { get; }
+
+    internal WorkbookImportReport(ImportBudget budget, string? scope = null)
     {
+        Budget = budget;
         Issues = issues.AsReadOnly();
         Add(new(WorkbookImportIssueKind.LimitedLayout,
             scope ?? "The import covers cells, number formats, sheet visibility and merged ranges. " +
@@ -75,6 +78,7 @@ public sealed class WorkbookImportReport
     {
         if (issue.Kind == WorkbookImportIssueKind.TranslatedFunction) TranslatedFormulaCount++;
         else if (issue.Kind is not (WorkbookImportIssueKind.LimitedLayout or WorkbookImportIssueKind.RepairedFormatting)) HasFormulaWarnings = true;
+        Budget.Issue(issues.Count + 1, issue);
         issues.Add(issue);
     }
 }
@@ -85,10 +89,12 @@ public sealed class WorkbookImportResult : IDisposable
 {
     internal static WorkbookImportResult Open(MemoryStream buffer, WorkbookImportReport report)
     {
+        report.Budget.Token.ThrowIfCancellationRequested();
         buffer.Position = 0;
         var options = new ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly)
         {
-            DisableCalculationEngine = true, DisableInitialCalculation = true
+            DisableCalculationEngine = true, DisableInitialCalculation = true,
+            OpenXmlPackageLoadLimits = report.Budget.Limits.PackageLimits
         };
         return new WorkbookImportResult(new OpenXmlExcelDataOperations(buffer, options), report);
     }

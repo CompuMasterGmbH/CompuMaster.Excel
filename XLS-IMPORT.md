@@ -33,6 +33,47 @@ This example requires a conservative formula review. A values-only export delibe
 
 All importers accept a file or a stream, read from the current stream position, leave caller streams open and keep the result in memory. Dispose the result after editing or saving. No recalculation is requested during conversion. Editing cells with calculation disabled can leave stale values. Choose an appropriate recalculation policy for subsequent edits. The Open XML engine's [structural edit rules](ExcelOps-OpenXml/COMPATIBILITY.md) apply after conversion. Size the process for both input and output, isolate untrusted workbooks and restrict execution time and memory. Inspect formulas and links before opening the result in Excel. The report can contain sensitive formula text.
 
+### Import limits and untrusted input
+
+All overloads now use `WorkbookImportLimits`. Existing calls can fail on large workbooks that previously imported. The importer takes a snapshot of the settings before reading. Each numeric limit must be positive. Exceeding a limit stops the conversion without returning a partial workbook.
+
+| Setting | Default | Scope per import |
+| --- | ---: | --- |
+| `MaxInputBytes` | 128 MiB | Source bytes from the current stream position |
+| `MaxOutputBytes` | 128 MiB | Generated XLSX package |
+| `MaxWorksheets` | 1,000 | Worksheets |
+| `MaxCells` | 10,000,000 | Materialized cells |
+| `MaxCellVisits` | 50,000,000 | Cell positions scanned by the adapter |
+| `MaxTextCharacters` | 134,217,728 | Mapped text, including formulas |
+| `MaxMergedRanges` | 100,000 | Merged ranges |
+| `MaxStyles` | 64,000 | Cell formats including the default |
+| `MaxReportIssues` | 10,000 | All issues including scope notices |
+| `MaxReportCharacters` | 4,194,304 | Issue messages, sheet names, addresses and formulas |
+
+For example, restrict an upload to 8 MiB and 100,000 cells. Choose one importer for each stream.
+
+```csharp
+using CompuMaster.Excel.ExcelOps;
+
+var limits = new WorkbookImportLimits { MaxInputBytes = 8L * 1024 * 1024, MaxCells = 100_000 };
+using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+using var result = NpoiWorkbookImporter.ImportWorkbook(input,
+    new NpoiImportOptions { Limits = limits, CancellationToken = stop.Token });
+// using var result = ExcelDataReaderWorkbookImporter.ImportValues(input, limits, stop.Token);
+// using var result = await CellwrightWorkbookImporter.ImportWorkbookAsync(input,
+//     new CellwrightImportOptions { Limits = limits }, stop.Token);
+```
+
+A seekable stream with too many bytes remaining fails before the first read. A forward-only stream can consume one extra byte to detect overflow. `WorkbookImportLimitExceededException` exposes `LimitName` and `Maximum`. Invalid packages, ZIP expansion limits and parser errors can raise other exceptions such as `InvalidDataException`. Cancellation is cooperative. A synchronous read, parser call or final workbook open can outlast the requested timeout.
+
+`PackageLimits` uses the [Open XML load limits](ExcelOps-OpenXml/COMPATIBILITY.md#workbook-load-limits) by default. Every generated package must fit both `MaxOutputBytes` and `PackageLimits.MaxInputBytes`. For larger trusted files, review both settings and the expansion limits before raising them.
+
+- NPOI loads the BIFF workbook before mapping limits apply. Visits count physical cells. ExcelDataReader visits every column in each returned row, including empty positions. Both count cell text, formulas and number format strings per mapped cell.
+- ExcelDataReader also checks ZIP sizes and expansion before passing XLSB and XLSX packages to the reader. These checks do not control the reader's internal XML processing.
+- Cellwright retains its native parser limits and applies stricter input, cell and text limits when requested. Additional checks run on the generated package, including styled empty cells, shared and inline strings, string results, defined names and formulas. Some checks therefore run after the converter has allocated memory.
+
+For untrusted files, run the conversion in an isolated worker with enforced memory and time limits. A small input can require substantial parser memory. These checks do not sanitize links or formulas. Prefer `ImportValues` when expressions are unnecessary and protect reports as workbook data.
+
 ### NPOI conversion policy
 
 - By default a formula that cannot be rendered or requires a missing external workbook link stops the import with the address and original exception. Enable `AllowCachedValueFallback` only if a stored result is acceptable. Look for `MissingFormula` in the report. A successfully rendered formula can still contain an unresolved name.

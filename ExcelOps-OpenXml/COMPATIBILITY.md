@@ -39,6 +39,8 @@ on `ExcelDataOperationsBase`.
 
 ## Workbook load limits
 
+For conversion from XLS, XLSB or XLSX, also review the [import limits and parser-specific restrictions](../XLS-IMPORT.md#import-limits-and-untrusted-input).
+
 The Open XML engine checks the compressed input and ZIP expansion before opening a workbook. It reads each entry through a fixed-size buffer to confirm its uncompressed size, and applies character limits to the SDK and the engine's package XML readers. File paths, byte arrays and streams use the same limits. [Open XML SDK OpenSettings](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.packaging.opensettings) / [EPPlus4 load-limit design](https://github.com/CompuMasterGmbH/CompuMaster.Excel/pull/22)
 
 | Limit | Default |

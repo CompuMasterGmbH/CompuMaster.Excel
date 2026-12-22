@@ -1,5 +1,7 @@
 ﻿# CompuMaster.Excel.Cellwright
 
+Set `CellwrightImportOptions.Limits` and pass a cancellation token to `ImportWorkbookAsync` to control the import. [Default limits and precautions for untrusted files](https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/XLS-IMPORT.md#import-limits-and-untrusted-input) apply to existing calls too.
+
 Convert legacy XLS files to editable Open XML workbooks in memory on .NET 10 or later using [Cellwright.Xls](https://www.nuget.org/packages/Cellwright.Xls/0.2.0) (Apache-2.0).
 
 ```csharp

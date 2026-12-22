@@ -10,6 +10,9 @@ namespace CompuMaster.Excel.ExcelOps;
 /// <summary>Controls how the Cellwright importer handles unsupported formulas.</summary>
 public sealed class CellwrightImportOptions
 {
+    /// <summary>Gets or sets the import limits, subject to Cellwright's own parser ceilings.</summary>
+    public WorkbookImportLimits Limits { get; set; } = new();
+
     /// <summary>Gets or sets whether to retain a cached value for invalid array constants and external references.</summary>
     /// <remarks>The default is false. Affected expressions are reported by sheet and address.</remarks>
     public bool AllowCachedValueFallback { get; set; }
@@ -27,6 +30,8 @@ public static class CellwrightWorkbookImporter
     /// <param name="cancellationToken">Requests cancellation during conversion.</param>
     /// <returns>A disposable result that owns the target workbook.</returns>
     /// <exception cref="NotSupportedException">An expression requires unsupported array data or external links.</exception>
+    /// <exception cref="WorkbookImportLimitExceededException">The conversion exceeded an import limit.</exception>
+    /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
     public static Task<WorkbookImportResult> ImportWorkbookAsync(string path, CancellationToken cancellationToken = default)
         => ImportWorkbookAsync(path, new CellwrightImportOptions(), cancellationToken);
 
@@ -38,6 +43,7 @@ public static class CellwrightWorkbookImporter
     public static async Task<WorkbookImportResult> ImportWorkbookAsync(string path, CellwrightImportOptions options,
         CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         using var input = File.OpenRead(path);
         return await ImportWorkbookAsync(input, options, cancellationToken).ConfigureAwait(false);
     }
@@ -48,6 +54,8 @@ public static class CellwrightWorkbookImporter
     /// <returns>A disposable result with Cellwright warnings and the first schema error, if any.</returns>
     /// <remarks>Counts describe the generated XLSX, including any styled empty cells. No recalculation is requested.</remarks>
     /// <exception cref="NotSupportedException">An expression requires unsupported array data or external links.</exception>
+    /// <exception cref="WorkbookImportLimitExceededException">The conversion exceeded an import limit.</exception>
+    /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
     public static Task<WorkbookImportResult> ImportWorkbookAsync(Stream input, CancellationToken cancellationToken = default)
         => ImportWorkbookAsync(input, new CellwrightImportOptions(), cancellationToken);
 
@@ -63,29 +71,54 @@ public static class CellwrightWorkbookImporter
         ArgumentNullException.ThrowIfNull(options);
         bool allowFallback = options.AllowCachedValueFallback;
         cancellationToken.ThrowIfCancellationRequested();
-        var report = new WorkbookImportReport("Cellwright maps the XLS workbook to XLSX. Check layout, objects and unsupported features.");
+        var budget = new ImportBudget(options.Limits, cancellationToken);
+        var report = new WorkbookImportReport(budget, "Cellwright maps the XLS workbook to XLSX. Check layout, objects and unsupported features.");
         void Warn(WorkbookWarning warning) => report.Add(new(WorkbookImportIssueKind.ConverterWarning,
             $"{warning.Code}: {warning.Message}", Address: warning.Cell?.ToString()));
 
         using var snapshot = new MemoryStream();
-        await input.CopyToAsync(snapshot, cancellationToken).ConfigureAwait(false);
-        snapshot.Position = 0;
-        var book = await XlsWorkbook.LoadAsync(snapshot, new XlsLoadOptions { OnWarning = Warn }, cancellationToken)
-            .ConfigureAwait(false);
-        using var buffer = new MemoryStream();
-        await book.SaveAsync(buffer, new SaveOptions { LeaveOpen = true, OnWarning = Warn }, cancellationToken)
-            .ConfigureAwait(false);
+        await budget.CopyInputAsync(input, snapshot).ConfigureAwait(false);
+        var defaults = DocumentLoadBudget.Default;
+        var parserLimits = defaults with
+        {
+            MaxInputBytes = Math.Min(defaults.MaxInputBytes, budget.Limits.MaxInputBytes),
+            MaxCells = Math.Min(defaults.MaxCells, budget.Limits.MaxCells),
+            MaxTotalCellTextCharacters = Math.Min(defaults.MaxTotalCellTextCharacters, budget.Limits.MaxTextCharacters)
+        };
+        using var buffer = budget.CreateOutput();
+        try
+        {
+            var book = await XlsWorkbook.LoadAsync(snapshot, new XlsLoadOptions { OnWarning = Warn, Budget = parserLimits }, cancellationToken)
+                .ConfigureAwait(false);
+            await book.SaveAsync(buffer, new SaveOptions { LeaveOpen = true, OnWarning = Warn }, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (DocumentLoadLimitException ex)
+        {
+            string name = ex.LimitName == nameof(DocumentLoadBudget.MaxTotalCellTextCharacters)
+                ? nameof(WorkbookImportLimits.MaxTextCharacters) : ex.LimitName;
+            throw new WorkbookImportLimitExceededException(name, ex.Limit, ex);
+        }
+        catch (Exception ex) when (budget.Failure is { } failure && !ReferenceEquals(ex, failure))
+        {
+            throw new WorkbookImportLimitExceededException(failure.LimitName, failure.Maximum, ex);
+        }
 
-        buffer.Position = 0;
-        using (var document = SpreadsheetDocument.Open(buffer, true, new OpenSettings { AutoSave = false }))
+        budget.ValidatePackage(buffer);
+        var settings = new OpenSettings { AutoSave = false, MaxCharactersInPart = budget.Limits.PackageLimits.MaxXmlPartCharacters };
+        using (var document = SpreadsheetDocument.Open(buffer, true, settings))
         {
             var part = document.WorkbookPart!;
+            budget.Styles(part.WorkbookStylesPart?.Stylesheet?.CellFormats?.ChildElements.Count ?? 0);
+            if (part.SharedStringTablePart?.SharedStringTable is { } strings)
+                foreach (var value in strings.Elements<SharedStringItem>()) budget.Text(value.InnerText.Length);
             var names = part.Workbook!.DefinedNames;
             if (names != null)
             {
                 bool removed = false;
                 foreach (var name in names.Elements<DocumentFormat.OpenXml.Spreadsheet.DefinedName>().ToList())
                 {
+                    budget.Text(name.Text.Length);
                     var problem = UnsupportedExpression(name.Text);
                     if (problem == null) continue;
                     if (!allowFallback)
@@ -103,12 +136,17 @@ public static class CellwrightWorkbookImporter
             foreach (var sheet in part.WorksheetParts)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                report.WorksheetCount++;
+                budget.Sheets(++report.WorksheetCount);
+                foreach (var merge in sheet.Worksheet!.Descendants<MergeCell>()) budget.Merge();
                 bool changed = false;
                 foreach (var cell in sheet.Worksheet!.Descendants<Cell>())
                 {
-                    report.CellCount++;
+                    budget.Visit();
+                    budget.Cells(++report.CellCount);
+                    if (cell.InlineString is { } inline) budget.Text(inline.InnerText.Length);
+                    if (cell.DataType?.Value == CellValues.String) budget.Text(cell.CellValue?.Text.Length ?? 0);
                     if (cell.CellFormula is not { } formula) continue;
+                    budget.Text(formula.Text.Length);
                     var problem = UnsupportedExpression(formula.Text);
                     if (problem == null)
                     {

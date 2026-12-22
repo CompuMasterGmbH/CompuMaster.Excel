@@ -49,7 +49,12 @@ Namespace ExcelOps
         End Sub
 
         Private Sub ValidatePackageInput(snapshot As MemoryStream)
-            Dim limits = PackageLoadLimits
+            ValidateImportPackage(snapshot, PackageLoadLimits, Threading.CancellationToken.None)
+        End Sub
+
+        ' Shared with the import adapters before any third-party ZIP reader sees the snapshot.
+        Friend Shared Sub ValidateImportPackage(snapshot As MemoryStream, limits As OpenXmlPackageLoadLimits, cancellationToken As Threading.CancellationToken)
+            cancellationToken.ThrowIfCancellationRequested()
             CheckDeclaredZipEntryCount(snapshot, limits.MaxZipEntries)
             snapshot.Position = 0
             Using archive As New ZipArchive(snapshot, ZipArchiveMode.Read, leaveOpen:=True)
@@ -59,6 +64,7 @@ Namespace ExcelOps
 
                 Dim remainingTotal = limits.MaxTotalUncompressedBytes
                 For Each entry In archive.Entries
+                    cancellationToken.ThrowIfCancellationRequested()
                     If entry.Length > limits.MaxEntryBytes Then
                         Throw New InvalidDataException("An Open XML ZIP entry exceeds the uncompressed entry size limit.")
                     End If
@@ -76,10 +82,12 @@ Namespace ExcelOps
 
                 Dim buffer(32767) As Byte
                 For Each entry In archive.Entries
+                    cancellationToken.ThrowIfCancellationRequested()
                     ' Validate the size while reading actual data. The declared limits then also bound the total.
                     Dim remainingEntry = entry.Length
                     Using content = entry.Open()
                         Do
+                            cancellationToken.ThrowIfCancellationRequested()
                             Dim request = CInt(Math.Min(buffer.Length, remainingEntry))
                             If request < buffer.Length Then request += 1
                             Dim bytesRead = content.Read(buffer, 0, request)
