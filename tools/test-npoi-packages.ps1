@@ -34,6 +34,7 @@ function Test-ImportConsumer([string]$framework, [string]$variant) {
 
 # External packages are already in the NuGet cache after the solution build.
 Test-ImportConsumer net8.0 Default
+Test-ImportConsumer net8.0 SignedApi
 Test-ImportConsumer net10.0 Unsigned
 Test-ImportConsumer net10.0 Signed
 if ($IsWindows) { Test-ImportConsumer net48 Unsigned }

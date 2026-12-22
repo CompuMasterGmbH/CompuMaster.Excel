@@ -5,12 +5,14 @@
     <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
     <LangVersion>latest</LangVersion>
-    <DefaultItemExcludes>$(DefaultItemExcludes);Bridge/**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);Bridge/**;SignedLibrary/**</DefaultItemExcludes>
+    <DefineConstants Condition="'$(MathNetVariant)' == 'SignedApi' and '$(TargetFramework)' == 'net8.0'">$(DefineConstants);SIGNED_API</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <!-- Test existing Open XML applications, direct imports and transitive imports. -->
     <PackageReference Include="CompuMaster.Excel.OpenXml" Version="[$(ImportPackageVersion)]" Condition="'$(TargetFramework)' == 'net48'" />
     <PackageReference Include="CompuMaster.Excel.NpoiApacheEdition" Version="[$(ImportPackageVersion)]" Condition="'$(TargetFramework)' == 'net8.0'" />
+    <ProjectReference Include="SignedLibrary/SignedLibrary.csproj" Condition="'$(MathNetVariant)' == 'SignedApi' and '$(TargetFramework)' == 'net8.0'" />
     <ProjectReference Include="Bridge/Bridge.csproj" Condition="'$(TargetFramework)' == 'net10.0'" />
     <PackageReference Include="MathNet.Numerics" Version="5.0.0" Condition="'$(MathNetVariant)' == 'Unsigned'" />
     <PackageReference Include="MathNet.Numerics.Signed" Version="5.0.0" Condition="'$(MathNetVariant)' == 'Signed' and '$(TargetFramework)' != 'net48'" />

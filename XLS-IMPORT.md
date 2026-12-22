@@ -164,9 +164,11 @@ The Apache edition pins 2.7.7. Plan for a legacy upstream dependency even when t
 
 Open XML keeps its unsigned [MathNet.Numerics 5.0.0](https://www.nuget.org/packages/MathNet.Numerics/5.0.0) dependency. NPOI 2.7.7 also requests `MathNet.Numerics.Signed`. Both packages contain `MathNet.Numerics.dll` with different assembly identities. Using both files can cause MSB3243 or CS0433.
 
-The NPOI package includes a `buildTransitive` target for SDK-style projects. It selects one assembly for compilation and deployment. The default is unsigned. A direct reference to `MathNet.Numerics.Signed` in the consuming project selects the signed assembly instead. Both packages remain visible at restore time. Keep the default NuGet build assets enabled. A single application cannot rely on loading both assembly identities in its default load context.
+The NPOI package includes a `buildTransitive` target for SDK-style projects. It selects one assembly for compilation and deployment. A direct Math.NET package reference in the application takes priority. Otherwise the importer checks the restore graph for the current target framework. If other libraries request only the signed variant, it selects that DLL. In all other cases it defaults to unsigned. Both packages remain visible at restore time. Keep the default NuGet build assets enabled.
 
-The [package consumer test](tools/test-npoi-packages.ps1) runs published applications with direct and indirect references. It exercises Open XML on .NET Framework 4.8 and both Open XML and NPOI on .NET 8 and 10. The .NET 10 test also switches the Math.NET variant in the same publish directory.
+For example, an existing library returning a signed `Matrix<double>` needs the same identity in the calling application. Selecting the unsigned DLL could cause CS0012. The importer detects the library's package dependency even without a direct reference in the application. If two independent libraries expose incompatible Math.NET identities in their public APIs, a single DLL cannot satisfy both. Use library versions built for the same identity.
+
+The [package consumer test](tools/test-npoi-packages.ps1) runs published applications with direct and indirect references. It exercises Open XML on .NET Framework 4.8 and both Open XML and NPOI on .NET 8 and 10. The .NET 8 test includes a library returning a signed matrix. The .NET 10 test also switches the Math.NET variant in the same publish directory.
 
 ## Scope of verification
 

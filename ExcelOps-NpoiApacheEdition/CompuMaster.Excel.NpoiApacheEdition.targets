@@ -1,13 +1,31 @@
 ﻿<Project>
   <!-- NPOI 2.7.7 and Open XML restore different packages containing MathNet.Numerics.dll.
        Keep compile and runtime assets consistent. Prefer Open XML's unsigned variant
-       unless the consuming project explicitly references the signed variant. -->
+       unless the application or its other dependencies require the signed variant. -->
   <Target Name="CompuMasterExcelNpoiSelectMathNet" AfterTargets="ResolvePackageAssets"
           Condition="'@(ResolvedCompileFileDefinitions->WithMetadataValue('NuGetPackageId', 'MathNet.Numerics'))' != '' and
                      '@(ResolvedCompileFileDefinitions->WithMetadataValue('NuGetPackageId', 'MathNet.Numerics.Signed'))' != ''">
+    <!-- A library can expose signed Math.NET types in its public API. Inspect the SDK's
+         restore graph for this framework only if the application has no explicit preference. -->
+    <ResolvePackageDependencies ProjectPath="$(MSBuildProjectFullPath)" ProjectAssetsFile="$(ProjectAssetsFile)"
+                                ProjectLanguage="$(Language)" TargetFramework="$(TargetFramework)"
+                                Condition="'@(PackageReference->WithMetadataValue('Identity', 'MathNet.Numerics'))' == '' and
+                                           '@(PackageReference->WithMetadataValue('Identity', 'MathNet.Numerics.Signed'))' == ''">
+      <Output TaskParameter="PackageDependencies" ItemName="_CompuMasterNpoiDependencies" />
+    </ResolvePackageDependencies>
+    <ItemGroup>
+      <_CompuMasterNpoiFramework Include="@(_CompuMasterNpoiDependencies->WithMetadataValue('ParentTarget', '$(TargetFramework)'))" />
+      <_CompuMasterNpoiSigned Include="@(_CompuMasterNpoiFramework)"
+          Condition="$([System.String]::Copy('%(_CompuMasterNpoiFramework.Identity)').ToUpperInvariant().StartsWith('MATHNET.NUMERICS.SIGNED/')) and
+                     !$([System.String]::Copy('%(_CompuMasterNpoiFramework.ParentPackage)').ToUpperInvariant().StartsWith('NPOI/'))" />
+      <_CompuMasterNpoiUnsigned Include="@(_CompuMasterNpoiFramework)"
+          Condition="$([System.String]::Copy('%(_CompuMasterNpoiFramework.Identity)').ToUpperInvariant().StartsWith('MATHNET.NUMERICS/')) and
+                     !$([System.String]::Copy('%(_CompuMasterNpoiFramework.ParentPackage)').ToUpperInvariant().StartsWith('COMPUMASTER.EXCEL.OPENXML/'))" />
+    </ItemGroup>
     <PropertyGroup>
       <_CompuMasterNpoiExcludedPackage>MathNet.Numerics.Signed</_CompuMasterNpoiExcludedPackage>
-      <_CompuMasterNpoiExcludedPackage Condition="'@(PackageReference->WithMetadataValue('Identity', 'MathNet.Numerics.Signed'))' != ''">MathNet.Numerics</_CompuMasterNpoiExcludedPackage>
+      <_CompuMasterNpoiExcludedPackage Condition="'@(PackageReference->WithMetadataValue('Identity', 'MathNet.Numerics.Signed'))' != '' or
+                                                  ('@(_CompuMasterNpoiSigned)' != '' and '@(_CompuMasterNpoiUnsigned)' == '')">MathNet.Numerics</_CompuMasterNpoiExcludedPackage>
     </PropertyGroup>
     <ItemGroup>
       <ResolvedCompileFileDefinitions Remove="@(ResolvedCompileFileDefinitions->WithMetadataValue('NuGetPackageId', '$(_CompuMasterNpoiExcludedPackage)'))" />

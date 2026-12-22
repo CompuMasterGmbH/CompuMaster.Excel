@@ -9,8 +9,14 @@ using NPOI.HSSF.UserModel;
 // Referencing a public Math.NET type also detects duplicate compile assets (CS0433).
 var assembly = typeof(MathNet.Numerics.SpecialFunctions).Assembly.GetName();
 bool signed = assembly.GetPublicKeyToken() is { Length: > 0 };
-if (signed != (args[0] == "Signed"))
+if (signed != (args[0] is "Signed" or "SignedApi"))
     throw new InvalidOperationException($"Unexpected Math.NET identity for {args[0]}: {assembly}.");
+
+#if SIGNED_API
+// CS0012 if adding the importer changes the identity of the library's return type.
+if (Matrices.Identity().Determinant() != 1)
+    throw new InvalidOperationException("Unexpected determinant from the signed library.");
+#endif
 
 using var xml = new OpenXmlExcelDataOperations(null, OpenMode.CreateFile,
     new ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadWrite) { DisableCalculationEngine = false });
