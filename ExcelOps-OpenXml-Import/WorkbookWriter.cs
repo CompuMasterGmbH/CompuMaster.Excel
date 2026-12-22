@@ -8,7 +8,8 @@ namespace CompuMaster.Excel.ExcelOps;
 
 internal sealed class WorkbookWriter : IDisposable
 {
-    private readonly MemoryStream buffer = new();
+    private readonly MemoryStream buffer;
+    private readonly ImportBudget budget;
     private readonly SpreadsheetDocument document;
     private readonly WorkbookPart part;
     private readonly Sheets sheets = new();
@@ -19,10 +20,13 @@ internal sealed class WorkbookWriter : IDisposable
     private Worksheet worksheet = null!;
     private Row? row;
     private MergeCells? merges;
-    internal WorkbookImportReport Report { get; } = new();
+    internal WorkbookImportReport Report { get; }
 
-    internal WorkbookWriter(bool date1904)
+    internal WorkbookWriter(bool date1904, ImportBudget budget)
     {
+        this.budget = budget;
+        Report = new WorkbookImportReport(budget);
+        buffer = budget.CreateOutput();
         document = SpreadsheetDocument.Create(buffer, SpreadsheetDocumentType.Workbook);
         part = document.AddWorkbookPart();
         part.Workbook = new Workbook(new WorkbookProperties { Date1904 = date1904 }, sheets);
@@ -47,6 +51,7 @@ internal sealed class WorkbookWriter : IDisposable
 
     internal void AddSheet(string name, SheetStateValues state)
     {
+        budget.Sheets(Report.WorksheetCount + 1);
         name = SafeName(name, candidate => sheets.Elements<Sheet>()
             .Any(s => string.Equals(s.Name?.Value, candidate, StringComparison.OrdinalIgnoreCase)));
         var sheet = part.AddNewPart<WorksheetPart>();
@@ -70,6 +75,7 @@ internal sealed class WorkbookWriter : IDisposable
 
     internal void Merge(int top, int left, int bottom, int right)
     {
+        budget.Merge();
         if (merges == null) worksheet.Append(merges = new MergeCells());
         merges.Append(new MergeCell { Reference = Address(top, left) + ":" + Address(bottom, right) });
     }
@@ -77,6 +83,7 @@ internal sealed class WorkbookWriter : IDisposable
     private uint Style(string format)
     {
         if (styleIds.TryGetValue(format, out var index)) return index;
+        budget.Styles(styleIds.Count + 2);
         index = (uint)styleIds.Count + 1;
         styleIds.Add(format, index);
         formats.Append(new NumberingFormat { NumberFormatId = 163 + index, FormatCode = format });
@@ -94,6 +101,8 @@ internal sealed class WorkbookWriter : IDisposable
         string? formula = null, string? arrayRange = null)
     {
         if (value == null && formula == null && error == null) return;
+        budget.Cells(Report.CellCount + 1);
+        budget.Text((long)((value as string)?.Length ?? 0) + (formula?.Length ?? 0) + (format?.Length ?? 0));
         if (row == null || row.RowIndex!.Value != r + 1)
             data.Append(row = new Row { RowIndex = (uint)r + 1 });
         var cell = new Cell { CellReference = Address(r, column) };
@@ -148,6 +157,15 @@ internal sealed class WorkbookWriter : IDisposable
         }
     }
 
+    private bool closed;
+    private void ClosePackage()
+    {
+        if (closed) return;
+        // A failed ZIP flush may already have disposed the underlying package.
+        closed = true;
+        document.Dispose();
+    }
+
     internal WorkbookImportResult Finish()
     {
         var first = sheets.Elements<Sheet>().FirstOrDefault(s => s.State?.Value == SheetStateValues.Visible)
@@ -162,13 +180,13 @@ internal sealed class WorkbookWriter : IDisposable
                 new Fill(new PatternFill { PatternType = PatternValues.Gray125 })),
             new Borders(new Border()), new CellStyleFormats(new CellFormat()), styles,
             new CellStyles(new CellStyle { Name = "Normal", FormatId = 0, BuiltinId = 0 }));
-        document.Dispose();
+        ClosePackage();
         return WorkbookImportResult.Open(buffer, Report);
     }
 
     public void Dispose()
     {
-        document.Dispose();
-        buffer.Dispose();
+        try { ClosePackage(); }
+        finally { buffer.Dispose(); }
     }
 }

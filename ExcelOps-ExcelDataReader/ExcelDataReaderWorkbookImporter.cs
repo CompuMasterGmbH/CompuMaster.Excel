@@ -13,29 +13,54 @@ public static class ExcelDataReaderWorkbookImporter
     /// <summary>Imports worksheet values from an XLS, XLSB or XLSX file.</summary>
     /// <param name="path">Path of an unencrypted workbook.</param>
     /// <returns>A disposable result that owns an independent workbook.</returns>
-    public static WorkbookImportResult ImportValues(string path)
+    /// <exception cref="WorkbookImportLimitExceededException">The conversion exceeded an import limit.</exception>
+    public static WorkbookImportResult ImportValues(string path) => ImportValues(path, new WorkbookImportLimits());
+
+    /// <inheritdoc cref="ImportValues(string)"/>
+    /// <param name="path">Path of an unencrypted workbook.</param>
+    /// <param name="limits">Resource limits applied during import.</param>
+    /// <param name="cancellationToken">Requests cancellation between reads and during mapping.</param>
+    /// <exception cref="WorkbookImportLimitExceededException">The conversion exceeded an import limit.</exception>
+    /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
+    public static WorkbookImportResult ImportValues(string path, WorkbookImportLimits limits,
+        CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         using var input = File.OpenRead(path);
-        return ImportValues(input);
+        return ImportValues(input, limits, cancellationToken);
     }
 
     /// <summary>Imports worksheet values from the stream's current position.</summary>
     /// <param name="input">A readable workbook stream. The caller retains ownership.</param>
     /// <returns>A disposable result with a values-only warning and no formulas.</returns>
-    public static WorkbookImportResult ImportValues(Stream input)
+    /// <exception cref="WorkbookImportLimitExceededException">The conversion exceeded an import limit.</exception>
+    public static WorkbookImportResult ImportValues(Stream input) => ImportValues(input, new WorkbookImportLimits());
+
+    /// <inheritdoc cref="ImportValues(Stream)"/>
+    /// <param name="input">A readable stream. The caller retains ownership.</param>
+    /// <param name="limits">Resource limits applied during import.</param>
+    /// <param name="cancellationToken">Requests cancellation between reads and during mapping.</param>
+    /// <exception cref="WorkbookImportLimitExceededException">The conversion exceeded an import limit.</exception>
+    /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
+    public static WorkbookImportResult ImportValues(Stream input, WorkbookImportLimits limits,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(input);
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         using var snapshot = new MemoryStream();
-        input.CopyTo(snapshot);
-        snapshot.Position = 0;
+        var budget = new ImportBudget(limits, cancellationToken);
+        budget.CopyInput(input, snapshot);
+        // Detect a ZIP container by its bytes, including when a caller supplies a stream or a renamed file.
+        if (snapshot.Length >= 2 && snapshot.GetBuffer().AsSpan(0, 2).SequenceEqual("PK"u8))
+            budget.ValidatePackage(snapshot);
         using var reader = ExcelReaderFactory.CreateReader(snapshot);
-        using var target = new WorkbookWriter(date1904: false);
+        using var target = new WorkbookWriter(date1904: false, budget);
         target.Report.Add(new(WorkbookImportIssueKind.ValuesOnly,
             "Only stored values are available. Formula text, missing results and stale results cannot be identified. " +
             "Calendar dates are converted to the 1900 system through .NET dates."));
         do
         {
+            cancellationToken.ThrowIfCancellationRequested();
             target.AddSheet(reader.Name, reader.VisibleState?.ToLowerInvariant() switch
             {
                 "hidden" => SheetStateValues.Hidden,
@@ -45,8 +70,10 @@ public static class ExcelDataReaderWorkbookImporter
             int row = 0;
             while (reader.Read())
             {
+                budget.Visit(reader.FieldCount);
                 for (int col = 0; col < reader.FieldCount; col++)
                 {
+                    if ((col & 255) == 0) cancellationToken.ThrowIfCancellationRequested();
                     var error = reader.GetCellError(col);
                     object? value = reader.GetValue(col);
                     if (value == null && !error.HasValue) continue;

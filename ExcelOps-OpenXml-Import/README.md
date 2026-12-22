@@ -1,5 +1,7 @@
 ﻿# CompuMaster.Excel.OpenXml.Import
 
+`WorkbookImportLimits` controls input, output, cell mapping and report sizes across the three importers. [Default limits and precautions for untrusted files](https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/XLS-IMPORT.md#import-limits-and-untrusted-input) apply to existing calls too.
+
 Shared types for in-memory workbook imports on .NET 8 or later. Install a reader to create a `WorkbookImportResult`.
 
 - `CompuMaster.Excel.NpoiApacheEdition` imports XLS cells and formulas with optional named-function translation.

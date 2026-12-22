@@ -11,6 +11,13 @@ namespace CompuMaster.Excel.ExcelOps;
 /// <summary>Controls how the XLS importer handles named functions and unreadable expressions.</summary>
 public sealed class NpoiImportOptions
 {
+    /// <summary>Gets or sets the resource limits applied during import.</summary>
+    public WorkbookImportLimits Limits { get; set; } = new();
+
+    /// <summary>Gets or sets the cancellation token checked during copying and cell mapping.</summary>
+    /// <remarks>The synchronous NPOI parser cannot be interrupted by this token.</remarks>
+    public CancellationToken CancellationToken { get; set; }
+
     /// <summary>Gets or sets whether to translate recognized German and Italian add-in names to invariant names.</summary>
     /// <remarks>The default is false. The importer examines BIFF references, never the application's current culture.</remarks>
     public bool TranslateKnownFunctionNames { get; set; }
@@ -36,8 +43,11 @@ public static class NpoiWorkbookImporter
     /// <param name="path">Path of an unencrypted BIFF8 workbook.</param>
     /// <param name="options">Optional translation and fallback settings.</param>
     /// <returns>A disposable result that owns the target workbook.</returns>
+    /// <exception cref="WorkbookImportLimitExceededException">The conversion exceeded an import limit.</exception>
+    /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
     public static WorkbookImportResult ImportWorkbook(string path, NpoiImportOptions? options = null)
     {
+        options?.CancellationToken.ThrowIfCancellationRequested();
         using var input = File.OpenRead(path);
         return ImportWorkbook(input, options);
     }
@@ -47,19 +57,23 @@ public static class NpoiWorkbookImporter
     /// <param name="options">Optional translation and fallback settings.</param>
     /// <returns>A disposable result that owns an independent workbook.</returns>
     /// <exception cref="NotSupportedException">A formula could not be rendered and fallback is disabled, or no visible worksheet is available.</exception>
+    /// <exception cref="WorkbookImportLimitExceededException">The conversion exceeded an import limit.</exception>
+    /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
     public static WorkbookImportResult ImportWorkbook(Stream input, NpoiImportOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         options ??= new NpoiImportOptions();
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         using var snapshot = new MemoryStream();
-        input.CopyTo(snapshot);
-        snapshot.Position = 0;
+        var budget = new ImportBudget(options.Limits, options.CancellationToken);
+        budget.CopyInput(input, snapshot);
         using var book = new HSSFWorkbook(snapshot, false);
-        using var target = new WorkbookWriter(book.IsDate1904());
+        budget.Sheets(book.NumberOfSheets);
+        using var target = new WorkbookWriter(book.IsDate1904(), budget);
         // BIFF sheet references use indexes. Rename invalid sheet titles before rendering any formula.
         for (int i = 0; i < book.NumberOfSheets; i++)
         {
+            budget.Token.ThrowIfCancellationRequested();
             string original = book.GetSheetName(i);
             string safe = target.SafeName(original, candidate =>
             {
@@ -75,6 +89,7 @@ public static class NpoiWorkbookImporter
 
         for (int i = 0; i < book.NumberOfSheets; i++)
         {
+            budget.Token.ThrowIfCancellationRequested();
             var sheet = (HSSFSheet)book.GetSheetAt(i);
             // The first BOF describes the sheet itself. Embedded charts can introduce later BOFs.
             if (sheet.Sheet.Records.FirstOrDefault() is not BOFRecord bof || (int)bof.Type != 0x10)
@@ -88,8 +103,12 @@ public static class NpoiWorkbookImporter
                 : book.IsSheetHidden(i) ? SheetStateValues.Hidden : SheetStateValues.Visible);
             foreach (IRow row in sheet)
             {
+                budget.Token.ThrowIfCancellationRequested();
                 foreach (var cell in row.Cells)
+                {
+                    budget.Visit();
                     ImportCell(cell, target, formulas);
+                }
             }
 
             for (int j = 0; j < sheet.NumMergedRegions; j++)

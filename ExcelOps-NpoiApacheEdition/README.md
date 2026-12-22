@@ -1,5 +1,7 @@
 ﻿# CompuMaster.Excel.NpoiApacheEdition
 
+Set `NpoiImportOptions.Limits` and `CancellationToken` to control the import. [Default limits and precautions for untrusted files](https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/XLS-IMPORT.md#import-limits-and-untrusted-input) apply to existing calls too.
+
 Import an unencrypted Excel 97–2003 XLS file into an editable in-memory Open XML workbook on .NET 8 or later. No desktop Excel installation is required.
 
 ```csharp
