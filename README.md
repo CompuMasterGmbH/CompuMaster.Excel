@@ -87,6 +87,12 @@ Formula syntax covers function names, argument separators and numeric literals. 
 
 Automatic calculation is disabled during import. A stored result can be out of date even if the import succeeds. After conversion, the Open XML rules apply to the returned workbook.
 
+### Asynchronous operations and thread safety
+
+Open XML opens, saves, recalculates and exports PDFs synchronously. Its awaitable HTML file exports render the HTML on the calling thread and write the file asynchronously. For a responsive desktop UI, see [Open XML async support and limitations](ExcelOps-OpenXml/COMPATIBILITY.md#asynchronous-operations).
+
+Open XML synchronizes individual workbook operations. Coordinate sequences such as reading a cell and writing an updated value. EPPlus 4 requires external coordination for all shared workbook access. See [EPPlus 4 known issues](#known-issues).
+
 ### PDF export and printing by engine
 
 | Engine | PDF output | Printing |

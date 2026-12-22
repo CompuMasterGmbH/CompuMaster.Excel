@@ -46,6 +46,12 @@ workbook.SaveCopyAs("filled.xlsx", SaveOptionsForDisabledCalculationEngines.NoRe
 - Saved worksheet changes include the default SpreadsheetML namespace for compatibility with EPPlus 4 editing.
 - Direct writes can update shared-formula cells and single-cell legacy arrays. Clear an entire multi-cell legacy array or data-table output range before replacing its contents.
 
+## Asynchronous operations
+
+Opening, saving, recalculation and PDF export run synchronously. Use `ExportSheetToHtmlFileAsync` or `ExportWorkbookToHtmlFileAsync` to await the file write. HTML rendering still runs on the calling thread. `PrepareReverseDependencyIndexAsync` builds an index in the background after calculation.
+
+A single workbook synchronizes individual operations. Coordinate multi-step edits and shared output destinations in your application. See [async support, cancellation and a desktop UI example](https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/ExcelOps-OpenXml/COMPATIBILITY.md#asynchronous-operations).
+
 ## Headless PDF export
 
 Export print-ready PDFs from a worksheet, chart sheet, ordered sheet selection or workbook. See the [PDF export guide](https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/ExcelOps-OpenXml/pdf-export.md) for examples, formula cache policy, rendering limitations and platform requirements.
