@@ -23,7 +23,7 @@
     <ProjectReference Include="../ExcelOps-OpenXml-Import/ExcelOps-OpenXml-Import.csproj" />
     <PackageReference Include="NPOI" Version="[2.7.7]" />
     <Compile Include="../ExcelOps-NpoiShared/*.cs" Link="%(Filename)%(Extension)" />
-    <EmbeddedResource Include="../ExcelOps-OpenXml/GermanFormulaNames.tsv" LogicalName="GermanFormulaNames.tsv" />
+    <EmbeddedResource Include="../ExcelOps-NpoiShared/BiffAddInNames.tsv" LogicalName="BiffAddInNames.tsv" />
   </ItemGroup>
   <ItemGroup>
     <None Update="CompuMaster.Excel.NpoiApacheEdition.targets" Pack="true" PackagePath="buildTransitive/net8.0/" />

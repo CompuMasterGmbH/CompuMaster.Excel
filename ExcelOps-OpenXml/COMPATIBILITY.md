@@ -216,6 +216,8 @@ The method builds the index from the recorded graph on a background task. Formul
 
 ### Choose a formula evaluation culture when opening workbooks
 
+The German `FORMULATEXT` display table includes the ETS, cube and web function names verified in the [Excel language comparison](../tools/ExcelFunctionNames/README.md). For example, `IMAGE(A1)` displays as `=BILD(A1)`. The stored formula remains invariant. This display mapping does not fetch images, contact services or enable calculation of unsupported functions. See the [function catalog](../tools/excel-function-catalog.csv) for evaluator coverage and Microsoft references.
+
 **Formula syntax** defines how you write function names, argument separators and numeric literals. Use invariant formula text such as `SUM(1.5,2)` with `WriteCellFormula`. Open XML stores the formula in invariant syntax. In a German Excel interface with standard German separators, the user enters the same formula as `=SUMME(1,5;2)`. [Excel FormulaLocal reference](https://learn.microsoft.com/en-us/office/vba/api/excel.range.formulalocal)
 
 **Formula evaluation culture** determines how the evaluator interprets number and date text, formats results, and orders text in functions such as `SORT`. The following examples use identical invariant input syntax.

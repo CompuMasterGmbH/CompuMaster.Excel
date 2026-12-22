@@ -10,16 +10,10 @@ namespace CompuMaster.Excel.ExcelOps;
 // built-in function IDs and normal sheet references out of the translation path.
 internal sealed class FormulaImport : IFormulaRenderingWorkbook
 {
-    private static readonly Lazy<Dictionary<string, string>> GermanNames = new(LoadNames);
+    private static readonly Lazy<Dictionary<string, Dictionary<string, string>>> Names = new(LoadNames);
     private readonly HSSFEvaluationWorkbook renderer;
     private readonly HashSet<int> addInSheets = new();
     private readonly WorkbookImportReport report;
-    private static readonly Dictionary<string, string> ItalianNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["DATA.MESE"] = "EDATE",
-        ["FINE.MESE"] = "EOMONTH",
-        ["GIORNI.LAVORATIVI.TOT"] = "NETWORKDAYS"
-    };
     private readonly Dictionary<string, string>? aliases;
     private readonly bool allowFallback;
     private bool unresolved;
@@ -40,7 +34,7 @@ internal sealed class FormulaImport : IFormulaRenderingWorkbook
                 { DefaultCountry: 39, CurrentCountry: 39 } => "it",
                 _ => null
             };
-            aliases = language switch { "de" => GermanNames.Value, "it" => ItalianNames, _ => null };
+            if (language != null) Names.Value.TryGetValue(language, out aliases);
         }
 
         var books = records.OfType<SupBookRecord>().ToArray();
@@ -56,30 +50,21 @@ internal sealed class FormulaImport : IFormulaRenderingWorkbook
         }
     }
 
-    private static Dictionary<string, string> LoadNames()
+    // Only verified BIFF add-in names belong here. Excel's display dictionary includes
+    // built-in functions and cannot establish how an XLS expression was stored.
+    private static Dictionary<string, Dictionary<string, string>> LoadNames()
     {
-        using var stream = typeof(FormulaImport).Assembly.GetManifestResourceStream("GermanFormulaNames.tsv")!;
+        using var stream = typeof(FormulaImport).Assembly.GetManifestResourceStream("BiffAddInNames.tsv")!;
         using var reader = new StreamReader(stream);
-        // Only map the legacy add-in functions identified in Excel BIFF8 fixtures.
-        // A display-name dictionary also contains built-ins and must not rename arbitrary UDFs.
-        var supported = new HashSet<string>(StringComparer.Ordinal)
-        {
-            "ACCRINT", "ACCRINTM", "AMORDEGRC", "AMORLINC", "BIN2DEC", "BIN2HEX", "BIN2OCT",
-            "COMPLEX", "CONVERT", "COUPDAYBS", "COUPDAYS", "COUPDAYSNC", "COUPNCD", "COUPNUM",
-            "COUPPCD", "CUMIPMT", "CUMPRINC", "DEC2BIN", "DEC2HEX", "DEC2OCT", "DISC", "DOLLARDE",
-            "DOLLARFR", "EDATE", "EFFECT", "EOMONTH", "ERF", "ERFC", "FACTDOUBLE", "FVSCHEDULE",
-            "GCD", "GESTEP", "HEX2BIN", "HEX2DEC", "HEX2OCT", "IMAGINARY", "IMCONJUGATE", "IMPOWER",
-            "IMPRODUCT", "IMREAL", "IMSQRT", "IMSUM", "INTRATE", "ISEVEN", "ISODD", "LCM", "MROUND",
-            "MULTINOMIAL", "NETWORKDAYS", "OCT2BIN", "OCT2DEC", "OCT2HEX", "ODDFPRICE", "ODDFYIELD",
-            "ODDLPRICE", "ODDLYIELD", "PRICE", "PRICEDISC", "PRICEMAT", "RANDBETWEEN", "RECEIVED",
-            "SERIESSUM", "SQRTPI", "TBILLEQ", "TBILLPRICE", "TBILLYIELD", "WEEKNUM", "WORKDAY",
-            "XIRR", "XNPV", "YEARFRAC", "YIELD", "YIELDDISC", "YIELDMAT"
-        };
-        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var names = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
         while (reader.ReadLine() is { } line)
         {
-            var pair = line.Split('\t');
-            if (supported.Contains(pair[0]) && pair[0] != pair[1]) names.Add(pair[1], pair[0]);
+            var fields = line.Split('\t');
+            if (fields.Length != 3 || fields.Any(string.IsNullOrWhiteSpace) || fields[1] == fields[2])
+                throw new InvalidDataException("Invalid BIFF add-in translation.");
+            if (!names.TryGetValue(fields[0], out var language))
+                names.Add(fields[0], language = new(StringComparer.OrdinalIgnoreCase));
+            language.Add(fields[2], fields[1]);
         }
         return names;
     }
