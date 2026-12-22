@@ -25,4 +25,8 @@
     <Compile Include="../ExcelOps-NpoiShared/*.cs" Link="%(Filename)%(Extension)" />
     <EmbeddedResource Include="../ExcelOps-OpenXml/GermanFormulaNames.tsv" LogicalName="GermanFormulaNames.tsv" />
   </ItemGroup>
+  <ItemGroup>
+    <None Update="CompuMaster.Excel.NpoiApacheEdition.targets" Pack="true" PackagePath="buildTransitive/net8.0/" />
+  </ItemGroup>
+  <Import Project="CompuMaster.Excel.NpoiApacheEdition.targets" />
 </Project>

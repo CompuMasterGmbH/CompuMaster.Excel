@@ -160,7 +160,13 @@ The [2.8.0 announcement](https://github.com/nissl-lab/npoi/discussions/1751) exp
 
 The Apache edition pins 2.7.7. Plan for a legacy upstream dependency even when the wrapper receives updates. NPOI brings in [ImageSharp 3.2.1](https://www.nuget.org/packages/SixLabors.ImageSharp/3.2.1) transitively. Review the [Six Labors terms](https://sixlabors.com/pricing/) if you change the dependency graph. A separate edition using official NPOI 2.8+ binaries is [deferred pending licensing clarification](https://github.com/CompuMasterGmbH/CompuMaster.Excel/issues/124). The Apache project links the importer sources from `ExcelOps-NpoiShared` so that a future project can reuse them with its own dependency and licensing metadata.
 
-**Dependency change for Open XML consumers.** Open XML now references [MathNet.Numerics.Signed 5.0.0](https://www.nuget.org/packages/MathNet.Numerics.Signed/5.0.0) to match NPOI. The previous unsigned package caused MSB3243 when both packages were present. The strong name changes assembly identity. If you also reference MathNet.Numerics directly or transitively, check for conflicts and align the variants before deployment. Tests exercise matrix and Bessel calculations on .NET 8 and 10.
+### Math.NET and the NPOI adapter
+
+Open XML keeps its unsigned [MathNet.Numerics 5.0.0](https://www.nuget.org/packages/MathNet.Numerics/5.0.0) dependency. NPOI 2.7.7 also requests `MathNet.Numerics.Signed`. Both packages contain `MathNet.Numerics.dll` with different assembly identities. Using both files can cause MSB3243 or CS0433.
+
+The NPOI package includes a `buildTransitive` target for SDK-style projects. It selects one assembly for compilation and deployment. The default is unsigned. A direct reference to `MathNet.Numerics.Signed` in the consuming project selects the signed assembly instead. Both packages remain visible at restore time. Keep the default NuGet build assets enabled. A single application cannot rely on loading both assembly identities in its default load context.
+
+The [package consumer test](tools/test-npoi-packages.ps1) runs published applications with direct and indirect references. It exercises Open XML on .NET Framework 4.8 and both Open XML and NPOI on .NET 8 and 10. The .NET 10 test also switches the Math.NET variant in the same publish directory.
 
 ## Scope of verification
 

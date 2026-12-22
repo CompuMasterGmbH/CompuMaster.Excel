@@ -70,7 +70,7 @@ The limits bound package reading. For processing files supplied by unknown parti
 
 ## Earlier Excel XML formats
 
-Binary Excel 97–2003 files and Excel 2002/2003 XML spreadsheets require different readers. The [XLS import comparison](../XLS-IMPORT.md) covers the three optional import packages, 137 Excel control files and 489 additional workbooks. Open XML now depends on `MathNet.Numerics.Signed` 5.0.0 to match NPOI. Applications that reference the unsigned assembly should check for MSB3243 and align their dependencies. A formula can retain its saved result but return `#NAME?` when recalculated if a converter writes a localized add-in name such as `AUFGELZINS` instead of [ACCRINT](https://support.microsoft.com/en-us/excel/functions/accrint-function). Verify the stored formula and recalculate representative cells after converting.
+Binary Excel 97–2003 files and Excel 2002/2003 XML spreadsheets require different readers. The [XLS import comparison](../XLS-IMPORT.md) covers the three optional import packages, 137 Excel control files and 489 additional workbooks. Open XML continues to use the unsigned `MathNet.Numerics` 5.0.0 package. The optional [NPOI importer](../ExcelOps-NpoiApacheEdition/README.md) handles the additional signed dependency during the build. A formula can retain its saved result but return `#NAME?` when recalculated if a converter writes a localized add-in name such as `AUFGELZINS` instead of [ACCRINT](https://support.microsoft.com/en-us/excel/functions/accrint-function). Verify the stored formula and recalculate representative cells after converting.
 
 | Input | Open XML engine behavior |
 | --- | --- |

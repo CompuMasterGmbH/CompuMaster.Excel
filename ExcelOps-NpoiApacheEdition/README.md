@@ -20,6 +20,8 @@ Both translation and fallback are off by default. Pass `NpoiImportOptions` to en
 
 This MIT wrapper pins [NPOI 2.7.7](https://www.nuget.org/packages/NPOI/2.7.7) (Apache-2.0). Treat this as a legacy dependency. Wrapper updates do not imply upstream maintenance. Review transitive dependencies separately. The official 2.8 binaries have additional terms and are excluded.
 
+Open XML uses unsigned `MathNet.Numerics`. NPOI brings in `MathNet.Numerics.Signed` as well. This package automatically selects the unsigned DLL unless your application directly references the signed package. Both packages may appear in the restore graph. Leave the default `buildTransitive` assets enabled so SDK-style projects compile and publish with one DLL. See [Math.NET compatibility](https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/XLS-IMPORT.md#mathnet-and-the-npoi-adapter) for details.
+
 Inspect `Report.Issues` before editing or saving. Automatic calculation is disabled during import. Stored results can be stale. With untrusted inputs, isolate the process, limit memory and execution time, and review formulas and links before opening the output in a spreadsheet application. Do not log sensitive formula text.
 
 See the [dated import comparison](https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/XLS-IMPORT.md) for measurements, limitations, licensing and alternatives.

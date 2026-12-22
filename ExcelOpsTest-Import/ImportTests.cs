@@ -286,8 +286,9 @@ public class ImportTests
     }
 
     [Test]
-    public void SignedNumericsCanBeUsedByBothEngines()
+    public void BothEnginesUseUnsignedNumerics()
     {
+        Assert.That(typeof(MathNet.Numerics.SpecialFunctions).Assembly.GetName().GetPublicKeyToken(), Is.Null.Or.Empty);
         using var book = new HSSFWorkbook();
         var sheet = book.CreateSheet("Matrix");
         var first = sheet.CreateRow(0);
