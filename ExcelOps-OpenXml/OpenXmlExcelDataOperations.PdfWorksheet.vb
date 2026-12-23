@@ -18,6 +18,7 @@ Namespace ExcelOps
             Private ReadOnly _settings As PdfExportSettings
             Private ReadOnly _styles As Stylesheet
             Private ReadOnly _palette As String()
+            Private ReadOnly _indexedColors As String()
             Private ReadOnly _pivotStyles As ExportPivotStyle()
             Private ReadOnly _rows As Dictionary(Of Integer, Row)
             Private ReadOnly _cells As ILookup(Of Integer, (RowIndex As Integer, ColumnIndex As Integer, Value As Cell))
@@ -39,6 +40,8 @@ Namespace ExcelOps
                 _settings = settings
                 _styles = owner.CurrentStyles
                 _palette = owner.GetThemePalette()
+                _indexedColors = If(_styles?.Colors?.IndexedColors?.Elements(Of RgbColor)().Take(64).
+                    Select(Function(item) item.Rgb?.Value).ToArray(), Array.Empty(Of String)())
                 _pivotStyles = PivotExportStyles(part, name, _styles)
                 Dim data = GetSheetData(part)
                 _rows = EnumerateWorksheetRows(data).ToDictionary(Function(row) row.Index, Function(row) row.Value)
@@ -75,8 +78,10 @@ Namespace ExcelOps
                 Dim headingHeight = If(headings, PrintedColumnHeadingHeight, 0.0)
                 Dim x = margins.Left
                 Dim y = margins.Top
-                Dim gridWidth = (headingWidth + columns.Sum(Function(band) band.Length)) * scale
-                Dim gridHeight = (headingHeight + rows.Sum(Function(band) band.Length)) * scale
+                Dim cellWidth = columns.Sum(Function(band) band.Length)
+                Dim cellHeight = rows.Sum(Function(band) band.Length)
+                Dim gridWidth = (headingWidth + cellWidth) * scale
+                Dim gridHeight = (headingHeight + cellHeight) * scale
                 If If(_printOptions?.HorizontalCentered?.Value, False) Then x += Math.Max(0, width - gridWidth) / 2
                 If If(_printOptions?.VerticalCentered?.Value, False) Then y += Math.Max(0, height - gridHeight) / 2
                 canvas.Save()
@@ -89,8 +94,11 @@ Namespace ExcelOps
                     For Each column In columns
                         canvas.Save()
                         canvas.ClipRect(SkRect(column.Offset, row.Offset, column.Offset + column.Length, row.Offset + row.Length))
-                        canvas.Translate(CSng(column.Offset - _layout.ColumnPositions(column.Cells.First)), CSng(row.Offset - _layout.RowPositions(row.Cells.First)))
-                        DrawCells(canvas, row.Cells, column.Cells)
+                        Dim left = _layout.ColumnPositions(column.Cells.First) - column.Offset
+                        Dim top = _layout.RowPositions(row.Cells.First) - row.Offset
+                        canvas.Translate(CSng(-left), CSng(-top))
+                        ' Repeated titles share an internal edge with the data band.
+                        DrawCells(canvas, row.Cells, column.Cells, SkRect(left, top, left + cellWidth, top + cellHeight))
                         DrawDrawings(canvas, row.Cells, column.Cells)
                         canvas.Restore()
                     Next
@@ -138,11 +146,13 @@ Namespace ExcelOps
                 End Using
             End Sub
 
-            Private Sub DrawCells(canvas As SKCanvas, rows As OpenXmlPrintPagination.Band, columns As OpenXmlPrintPagination.Band)
+            Private Sub DrawCells(canvas As SKCanvas, rows As OpenXmlPrintPagination.Band, columns As OpenXmlPrintPagination.Band, bounds As SKRect)
                 Dim visibleMerges = _merges.Where(Function(merge) merge.AddressEnd.RowIndex >= rows.First AndAlso merge.AddressStart.RowIndex < rows.AfterLast AndAlso
                     merge.AddressEnd.ColumnIndex >= columns.First AndAlso merge.AddressStart.ColumnIndex < columns.AfterLast).ToArray()
                 Dim text As New List(Of (Box As SKRect, Overflow As SKRect, Content As String, Value As Object, Style As PdfCellStyle))
                 Dim gridlines = If(_printOptions?.GridLines?.Value, False)
+                Dim borders As New Dictionary(Of SKRect, BorderPropertiesType)
+                Dim spacers As New List(Of SKRect)
                 Using paint As New SKPaint With {.IsAntialias = True}
                     For row = rows.First To rows.AfterLast - 1
                         If _layout.RowPositions(row) = _layout.RowPositions(row + 1) Then Continue For
@@ -170,16 +180,17 @@ Namespace ExcelOps
                                 canvas.DrawLine(box.Left, box.Bottom, box.Right, box.Bottom, paint)
                                 canvas.DrawLine(box.Right, box.Top, box.Right, box.Bottom, paint)
                             End If
-                            DrawCellBorders(canvas, box, style, paint)
-                            If cell Is Nothing AndAlso Not _hasConditionalRules Then Continue For
+                            If cell Is Nothing AndAlso Not _hasConditionalRules Then
+                                CollectCellBorders(borders, spacers, box, style.Border, merged Is Nothing)
+                                Continue For
+                            End If
                             Dim value = CellValue(row, column, cell)
                             Dim conditional = ConditionalCell(row, column, value, style)
                             If conditional.Fill.HasValue Then
                                 paint.Color = conditional.Fill.Value
                                 canvas.DrawRect(box, paint)
-
                             End If
-                            If conditional.Style IsNot style OrElse conditional.Fill.HasValue Then DrawCellBorders(canvas, box, conditional.Style, paint)
+                            CollectCellBorders(borders, spacers, box, conditional.Style.Border, merged Is Nothing AndAlso value Is Nothing)
                             DrawConditionalVisual(canvas, box, conditional, paint)
                             If value Is Nothing OrElse Not conditional.ShowValue Then Continue For
                             If merged IsNot Nothing Then
@@ -203,6 +214,14 @@ Namespace ExcelOps
                             If conditional.Icon.HasValue Then box.Left += 12.0F
                             text.Add((box, overflow, content, value, conditional.Style))
                         Next
+                    Next
+                    ' A later cell can supply a stronger shared edge. Resolve those conflicts before collapsing spacers.
+                    For Each spacer In spacers
+                        CollapseSpacerBorders(borders, spacer, bounds)
+                    Next
+                    ' Paint each shared edge once, after neighboring fills can no longer cover it.
+                    For Each edge In borders
+                        DrawCellBorder(canvas, edge.Value, edge.Key, bounds, paint)
                     Next
                 End Using
                 For Each entry In text

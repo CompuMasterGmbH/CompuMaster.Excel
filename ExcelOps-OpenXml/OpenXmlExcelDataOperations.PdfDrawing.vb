@@ -94,7 +94,7 @@ Namespace ExcelOps
                 Dim drawings As List(Of PdfDrawing) = Nothing
                 If Not _drawings.TryGetValue(key, drawings) Then
                     If _drawingGrid Is Nothing Then
-                        _drawingGrid = CreatePrintDrawingGrid(_part, _layout.DigitAdvance, _layout.QuantizedColumns, _layout.PrintPointsFromPixels)
+                        _drawingGrid = CreatePrintDrawingGrid(_part, _layout.DigitAdvance, _layout.RowScale, _layout.QuantizedColumns, _layout.PrintPointsFromPixels)
                     End If
                     Const pointsPerPixel As Double = 0.75
                     Dim left = _layout.ColumnPositions(columns.First)

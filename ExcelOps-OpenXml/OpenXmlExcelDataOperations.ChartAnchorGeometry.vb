@@ -62,9 +62,9 @@ Namespace ExcelOps
                 CLng(Math.Ceiling((If(format?.BaseColumnWidth?.Value, 8UI) * digitWidth + 5) / 8.0)) * 8)
         End Function
 
-        Private Shared Function ReadChartRowPositions(data As SheetData, format As SheetFormatProperties, Optional useExactPoints As Boolean = False) As Long()
+        Private Shared Function ReadChartRowPositions(data As SheetData, format As SheetFormatProperties, Optional useExactPoints As Boolean = False, Optional rowScale As Double = 1) As Long()
             Dim defaultVisibleHeight = If(format?.DefaultRowHeight?.Value, 15.0)
-            Dim defaultHeight = If(If(format?.ZeroHeight?.Value, False), 0L, AnchorRowHeight(defaultVisibleHeight, useExactPoints))
+            Dim defaultHeight = If(If(format?.ZeroHeight?.Value, False), 0L, AnchorRowHeight(defaultVisibleHeight * rowScale, useExactPoints))
             Dim positions(RowCount) As Long
             For i = 1 To RowCount
                 positions(i) = defaultHeight
@@ -75,7 +75,7 @@ Namespace ExcelOps
                 If If(row.Hidden?.Value, False) Then
                     positions(rowIndex) = 0
                 Else
-                    positions(rowIndex) = AnchorRowHeight(If(row.Height?.Value, defaultVisibleHeight), useExactPoints)
+                    positions(rowIndex) = AnchorRowHeight(If(row.Height?.Value, defaultVisibleHeight) * rowScale, useExactPoints)
                 End If
             Next
             SumChartPositions(positions)
