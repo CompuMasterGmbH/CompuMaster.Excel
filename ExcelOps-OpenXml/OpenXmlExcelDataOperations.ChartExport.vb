@@ -253,9 +253,9 @@ Namespace ExcelOps
             Friend ReadOnly Columns As Lazy(Of Long())
 
             Friend Sub New(worksheet As WorksheetPart, Optional useExactRowPoints As Boolean = False,
-                           Optional readColumnPositions As Func(Of Long()) = Nothing)
+                           Optional readColumnPositions As Func(Of Long()) = Nothing, Optional rowScale As Double = 1)
                 Dim format = worksheet.Worksheet.GetFirstChild(Of SheetFormatProperties)()
-                Rows = New Lazy(Of Long())(Function() ReadChartRowPositions(GetSheetData(worksheet), format, useExactRowPoints))
+                Rows = New Lazy(Of Long())(Function() ReadChartRowPositions(GetSheetData(worksheet), format, useExactRowPoints, rowScale))
                 Columns = New Lazy(Of Long())(If(readColumnPositions, Function() ReadChartColumnPositions(
                     worksheet.Worksheet.GetFirstChild(Of Columns)(), DefaultChartColumnWidth(format), 7)))
             End Sub

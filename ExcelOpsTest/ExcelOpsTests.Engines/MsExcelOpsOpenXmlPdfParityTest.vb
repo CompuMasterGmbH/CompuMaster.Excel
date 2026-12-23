@@ -12,6 +12,72 @@ Namespace ExcelOpsTests.Engines
 
     Partial Public Class MsExcelOpsTest
 
+        ' Use the same synthetic report in both engines, including a partial final page.
+        <TestCase(True, 717, 45)>
+        <TestCase(False, 33, 3)>
+        Public Sub OpenXmlPdfExport_MatchesExcelForFittedReport(scaleHeader As Boolean, count As Integer, pages As Integer)
+            CompareSavedWorksheetPdfs("fitted-report-" & scaleHeader.ToString(), "Inventory",
+                Sub(pathToWorkbook, directory)
+                    Using output = File.Create(pathToWorkbook)
+                        OpenXmlPdfExportTest.WriteReportWorkbook(output, count, fit:=True, scaleHeader:=scaleHeader)
+                    End Using
+                End Sub,
+                Sub(expected, actual, diagnostics)
+                    Assert.That(expected.NumberOfPages, [Is].EqualTo(pages))
+                    Assert.That(actual.NumberOfPages, [Is].EqualTo(pages), String.Join(Environment.NewLine, diagnostics))
+                    For number = 1 To pages
+                        Dim native = expected.GetPage(number)
+                        Dim rendered = actual.GetPage(number)
+                        Dim reference = native.GetWords().OrderByDescending(Function(word) word.BoundingBox.Bottom).ToArray()
+                        Dim result = rendered.GetWords().OrderByDescending(Function(word) word.BoundingBox.Bottom).ToArray()
+                        Dim label = $"page {number}"
+                        CompareReportBorders(native, rendered, label)
+                        Assert.That(result.Select(Function(word) word.Text), [Is].EquivalentTo(reference.Select(Function(word) word.Text)), label)
+                        Dim rows = reference.Where(Function(word) word.Text.StartsWith("Item", StringComparison.Ordinal)).ToArray()
+                        Dim printed = result.Where(Function(word) word.Text.StartsWith("Item", StringComparison.Ordinal)).ToArray()
+                        For index = 0 To rows.Length - 1
+                            Assert.That(printed(index).Text, [Is].EqualTo(rows(index).Text), label)
+                            Assert.That(printed(index).BoundingBox.Bottom, [Is].EqualTo(rows(index).BoundingBox.Bottom).Within(3), label & " " & rows(index).Text)
+                        Next
+                        For Each token In {"Inventory", "Report"}
+                            Dim original = reference.Single(Function(word) word.Text = token).Letters(0)
+                            Dim exported = result.Single(Function(word) word.Text = token).Letters(0)
+                            Assert.That(exported.PointSize, [Is].EqualTo(original.PointSize).Within(0.15), label & " " & token)
+                            Assert.That(exported.FontName.Contains("Bold"), [Is].EqualTo(original.FontName.Contains("Bold")), label & " " & token)
+                        Next
+                    Next
+                End Sub)
+        End Sub
+
+        Private Shared Sub CompareReportBorders(native As UglyToad.PdfPig.Content.Page,
+                                                rendered As UglyToad.PdfPig.Content.Page, label As String)
+            ' Excel fills thin rectangles. Skia strokes lines in the 74% worksheet coordinate system.
+            ' Sample inside the first data row so merged runs and individual segments are comparable.
+            Dim referenceY = native.Height - 128
+            Dim resultY = rendered.Height - 128
+            Dim reference = native.Paths.Where(Function(path) path.IsFilled).
+                Select(Function(path) (Box:=path.GetBoundingRectangle().Value, Ink:=path.FillColor)).
+                Where(Function(edge) edge.Box.Width < 2 AndAlso edge.Box.Bottom < referenceY AndAlso edge.Box.Top > referenceY).
+                OrderBy(Function(edge) edge.Box.Left).ToArray()
+            Dim result = rendered.Paths.Where(Function(path) path.IsStroked).
+                Select(Function(path) (Box:=path.GetBoundingRectangle().Value, Ink:=path.StrokeColor, Width:=path.LineWidth)).
+                Where(Function(edge) edge.Box.Bottom < resultY AndAlso edge.Box.Top > resultY).
+                OrderBy(Function(edge) edge.Box.Left).ToArray()
+            Assert.That(reference.Length, [Is].EqualTo(5), label & " Excel rules")
+            Assert.That(result.Length, [Is].EqualTo(reference.Length), label & " Open XML rules")
+            For index = 0 To reference.Length - 1
+                Dim box = reference(index).Box
+                Dim rule = label & " rule " & index.ToString(CultureInfo.InvariantCulture)
+                Assert.That(result(index).Box.Left, [Is].EqualTo(box.Left + box.Width / 2).Within(1.5), rule & " center")
+                Assert.That(result(index).Width * 0.74, [Is].EqualTo(box.Width).Within(0.03), rule & " width")
+                Dim expectedColor = reference(index).Ink.ToRGBValues()
+                Dim actualColor = result(index).Ink.ToRGBValues()
+                Assert.That(actualColor.Item1, [Is].EqualTo(expectedColor.Item1).Within(0.01), rule & " red")
+                Assert.That(actualColor.Item2, [Is].EqualTo(expectedColor.Item2).Within(0.01), rule & " green")
+                Assert.That(actualColor.Item3, [Is].EqualTo(expectedColor.Item3).Within(0.01), rule & " blue")
+            Next
+        End Sub
+
         <Test>
         Public Sub OpenXmlPdfExport_MatchesExcelForEmbeddedPrintHeaderAndFooterPictures()
             CompareSavedWorksheetPdfs("header-footer-pictures", ChartDataSheet,

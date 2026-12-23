@@ -29,7 +29,10 @@ Namespace ExcelOps
                 If String.IsNullOrEmpty(value) Then Return
                 Dim sections As List(Of PdfHeaderRun)() = {New List(Of PdfHeaderRun), New List(Of PdfHeaderRun), New List(Of PdfHeaderRun)}
                 Dim section = 1
-                Dim style As New PdfCellStyle With {.Family = CellStyle(0).Family, .Size = 11}
+                Dim normal As New PdfCellStyle With {.Family = "Calibri"}
+                ApplyPdfFont(normal, NormalPrintFont(_styles))
+                Dim defaults As New PdfCellStyle With {.Family = normal.Family, .Size = normal.Size}
+                Dim style = defaults.Copy()
                 Dim copy As New StringBuilder()
                 Dim flush As Action = Sub()
                                           If copy.Length = 0 Then Return
@@ -63,7 +66,7 @@ Namespace ExcelOps
                         Case "L"c, "C"c, "R"c
                             flush()
                             section = If(code = "L"c, 0, If(code = "C"c, 1, 2))
-                            style = New PdfCellStyle With {.Family = CellStyle(0).Family}
+                            style = defaults.Copy()
                         Case "P"c, "N"c
                             Dim number = If(code = "P"c, pageNumber, total)
                             If code = "P"c AndAlso index + 1 < value.Length AndAlso (value(index) = "+"c OrElse value(index) = "-"c) AndAlso Char.IsDigit(value(index + 1)) Then
@@ -102,8 +105,10 @@ Namespace ExcelOps
                             Dim type = value.Substring(index, finish - index).Split(","c)
                             If type(0) <> "-" AndAlso type(0) <> "" Then style.Family = type(0)
                             If type.Length > 1 AndAlso type(1) <> "-" Then
-                                style.Bold = type(1).IndexOf("Bold", StringComparison.OrdinalIgnoreCase) >= 0
-                                style.Italic = type(1).IndexOf("Italic", StringComparison.OrdinalIgnoreCase) >= 0
+                                style.Bold = type(1).IndexOf("Bold", StringComparison.OrdinalIgnoreCase) >= 0 OrElse
+                                    type(1).IndexOf("Fett", StringComparison.OrdinalIgnoreCase) >= 0
+                                style.Italic = type(1).IndexOf("Italic", StringComparison.OrdinalIgnoreCase) >= 0 OrElse
+                                    type(1).IndexOf("Kursiv", StringComparison.OrdinalIgnoreCase) >= 0
                             End If
                             index = finish + 1
                         Case "K"c
@@ -142,7 +147,7 @@ Namespace ExcelOps
                             Next
                         Next
                         Dim lineHeights = lines.Select(Function(line) CSng(line.Select(
-                            Function(run) If(run.Picture Is Nothing, run.Style.Size * 1.2, run.Picture.Height)).DefaultIfEmpty(13.2).Max() * scale)).ToArray()
+                            Function(run) If(run.Picture Is Nothing, run.Style.Size * 1.2, run.Picture.Height)).DefaultIfEmpty(defaults.Size * 1.2).Max() * scale)).ToArray()
                         Dim y = CSng(If(bottom, edge - lineHeights.Sum(), edge))
                         For lineIndex = 0 To lines.Count - 1
                             Dim line = lines(lineIndex)

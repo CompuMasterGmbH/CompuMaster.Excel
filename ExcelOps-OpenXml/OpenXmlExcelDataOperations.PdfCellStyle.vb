@@ -90,6 +90,12 @@ Namespace ExcelOps
             End Sub
 
             Private Function PdfColor(color As ColorType) As SKColor?
+                If color?.Indexed IsNot Nothing AndAlso color.Indexed.Value < CUInt(_indexedColors.Length) Then
+                    Dim rgb = _indexedColors(CInt(color.Indexed.Value))
+                    If rgb IsNot Nothing AndAlso (rgb.Length = 6 OrElse rgb.Length = 8) Then
+                        Return SKColor.Parse(ApplyTint("#" & rgb.Substring(rgb.Length - 6), If(color.Tint?.Value, 0.0)))
+                    End If
+                End If
                 Dim css = ResolveColor(color, _palette)
                 If css Is Nothing AndAlso color?.Indexed?.Value = 0UI Then Return SKColors.Black
                 If css Is Nothing Then Return Nothing
@@ -113,7 +119,7 @@ Namespace ExcelOps
                 If Not _typefaces.TryGetValue(key, face) Then
                     Dim style = If(bold, If(italic, SKFontStyle.BoldItalic, SKFontStyle.Bold), If(italic, SKFontStyle.Italic, SKFontStyle.Normal))
                     Dim fonts = SKFontManager.Default
-                    face = fonts.MatchFamily(family, style)
+                    face = MatchPrintTypeface(family, style)
                     If face Is Nothing OrElse Not String.Equals(face.FamilyName, family, StringComparison.OrdinalIgnoreCase) Then
                         If face Is Nothing Then face = fonts.MatchFamily(Nothing, style)
                         If face Is Nothing Then face = fonts.MatchFamily("Arial", style)
@@ -226,23 +232,66 @@ Namespace ExcelOps
                 End While
             End Function
 
-            Private Sub DrawCellBorders(canvas As SKCanvas, box As SKRect, style As PdfCellStyle, paint As SKPaint)
-                Dim border = style.Border
+            Private Shared Sub CollectCellBorders(edges As Dictionary(Of SKRect, BorderPropertiesType), spacers As List(Of SKRect),
+                                                  box As SKRect, border As Border, empty As Boolean)
+                If empty AndAlso box.Width <= 1 Then spacers.Add(box)
                 If border Is Nothing Then Return
-                DrawCellBorder(canvas, border.LeftBorder, box.Left, box.Top, box.Left, box.Bottom, paint)
-                DrawCellBorder(canvas, border.TopBorder, box.Left, box.Top, box.Right, box.Top, paint)
-                DrawCellBorder(canvas, border.RightBorder, box.Right, box.Top, box.Right, box.Bottom, paint)
-                DrawCellBorder(canvas, border.BottomBorder, box.Left, box.Bottom, box.Right, box.Bottom, paint)
-                If If(border.DiagonalDown?.Value, False) Then DrawCellBorder(canvas, border.DiagonalBorder, box.Left, box.Top, box.Right, box.Bottom, paint)
-                If If(border.DiagonalUp?.Value, False) Then DrawCellBorder(canvas, border.DiagonalBorder, box.Left, box.Bottom, box.Right, box.Top, paint)
+                AddBorder(edges, New SKRect(box.Left, box.Top, box.Left, box.Bottom), border.LeftBorder)
+                AddBorder(edges, New SKRect(box.Right, box.Top, box.Right, box.Bottom), border.RightBorder)
+                AddBorder(edges, New SKRect(box.Left, box.Top, box.Right, box.Top), border.TopBorder)
+                AddBorder(edges, New SKRect(box.Left, box.Bottom, box.Right, box.Bottom), border.BottomBorder)
+                If If(border.DiagonalDown?.Value, False) Then AddBorder(edges, box, border.DiagonalBorder)
+                If If(border.DiagonalUp?.Value, False) Then AddBorder(edges, New SKRect(box.Left, box.Bottom, box.Right, box.Top), border.DiagonalBorder)
             End Sub
 
-            Private Sub DrawCellBorder(canvas As SKCanvas, border As BorderPropertiesType, x1 As Single, y1 As Single, x2 As Single, y2 As Single, paint As SKPaint)
-                Dim line = If(border?.Style?.Value, BorderStyleValues.None)
-                If line = BorderStyleValues.None Then Return
+            Private Sub CollapseSpacerBorders(edges As Dictionary(Of SKRect, BorderPropertiesType), box As SKRect, bounds As SKRect)
+                If box.Left <= bounds.Left Then Return
+                Dim left As New SKRect(box.Left, box.Top, box.Left, box.Bottom)
+                Dim right As New SKRect(box.Right, box.Top, box.Right, box.Bottom)
+                ' Excel shows one rule at the far side of an empty, one-screen-pixel spacer.
+                Dim first As BorderPropertiesType = Nothing, second As BorderPropertiesType = Nothing
+                If edges.TryGetValue(left, first) AndAlso edges.TryGetValue(right, second) AndAlso
+                    first.Style.Value = BorderStyleValues.Thin AndAlso second.Style.Value = BorderStyleValues.Thin AndAlso
+                    If(PdfColor(first.Color), SKColors.Black) = If(PdfColor(second.Color), SKColors.Black) Then
+                    edges.Remove(left)
+                End If
+            End Sub
+
+            Private Shared Sub AddBorder(edges As Dictionary(Of SKRect, BorderPropertiesType), edge As SKRect, border As BorderPropertiesType)
+                If border?.Style Is Nothing OrElse border.Style.Value = BorderStyleValues.None Then Return
+                Dim previous As BorderPropertiesType = Nothing
+                If Not edges.TryGetValue(edge, previous) OrElse BorderExtent(border.Style.Value) > BorderExtent(previous.Style.Value) Then
+                    edges(edge) = border
+                End If
+            End Sub
+
+            Private Shared Function BorderStroke(line As BorderStyleValues) As Single
+                If line = BorderStyleValues.Hair Then Return 0.3F
+                If line = BorderStyleValues.Thin Then Return CSng(8 * ReferencePdfPointsPerDot)
+                If line = BorderStyleValues.Thick Then Return 2.25F
+                If line = BorderStyleValues.Medium OrElse line = BorderStyleValues.MediumDashed OrElse
+                    line = BorderStyleValues.MediumDashDot OrElse line = BorderStyleValues.MediumDashDotDot Then Return 1.5F
+                Return 0.75F
+            End Function
+
+            Private Shared Function BorderExtent(line As BorderStyleValues) As Single
+                Return BorderStroke(line) / 2 + If(line = BorderStyleValues.Double, 0.65F, 0.0F)
+            End Function
+
+            Private Sub DrawCellBorder(canvas As SKCanvas, border As BorderPropertiesType, edge As SKRect, bounds As SKRect, paint As SKPaint)
+                Dim line = border.Style.Value
                 paint.Color = If(PdfColor(border.Color), SKColors.Black)
-                paint.StrokeWidth = If(line = BorderStyleValues.Hair, 0.3F,
-                    If(line = BorderStyleValues.Thick, 2.25F, If(line.ToString().StartsWith("medium", StringComparison.OrdinalIgnoreCase), 1.5F, 0.75F)))
+                paint.StrokeWidth = BorderStroke(line)
+                ' Keep the entire outer stroke inside the page grid, including both strokes of a double border.
+                Dim inset = BorderExtent(line)
+                If edge.Left = edge.Right Then
+                    If edge.Left = bounds.Left Then edge.Offset(inset, 0)
+                    If edge.Right = bounds.Right Then edge.Offset(-inset, 0)
+                ElseIf edge.Top = edge.Bottom Then
+                    If edge.Top = bounds.Top Then edge.Offset(0, inset)
+                    If edge.Bottom = bounds.Bottom Then edge.Offset(0, -inset)
+                End If
+                Dim x1 = edge.Left, y1 = edge.Top, x2 = edge.Right, y2 = edge.Bottom
                 Dim dash As Single() = Nothing
                 If line = BorderStyleValues.Dotted Then dash = {0.6F, 1.2F}
                 If line = BorderStyleValues.Dashed OrElse line = BorderStyleValues.MediumDashed Then dash = {3, 2}

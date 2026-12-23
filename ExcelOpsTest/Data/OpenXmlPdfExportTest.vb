@@ -11,7 +11,7 @@ Imports UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor
 Imports PdfPage = UglyToad.PdfPig.Content.Page
 
 <TestFixture>
-Public Class OpenXmlPdfExportTest
+Partial Public Class OpenXmlPdfExportTest
 
     Friend Shared ReadOnly PrinterWidthCases As TestCaseData() = {
         New TestCaseData(10, 100, 451.0, 2), New TestCaseData(10, 100, 451.7, 1),
@@ -19,6 +19,122 @@ Public Class OpenXmlPdfExportTest
         New TestCaseData(10, 80, 361.0, 2), New TestCaseData(10, 80, 361.5, 1),
         New TestCaseData(11, 80, 365.1, 2), New TestCaseData(11, 80, 365.7, 1)
     }
+
+    <Test>
+    Public Sub ExportPdf_UsesNormalFontSizeAndGermanHeaderStylesPerSection()
+        Using source As New MemoryStream(), output As New MemoryStream()
+            WritePrinterWidthWorkbook(source, 10, 100, 470)
+            Using document = SpreadsheetDocument.Open(source, True)
+                Dim sheet = document.WorkbookPart.WorksheetParts.First().Worksheet
+                sheet.AddChild(New HeaderFooter(
+                    New OddHeader("&L&""Arial,Fett""&16Strong&C&""Arial,Kursiv""Slanted&R&""Arial,Fett Kursiv""Both"),
+                    New OddFooter("Default&L&""Arial,Bold""Bold&RPlain")))
+            End Using
+            source.Position = 0
+            Using workbook = OpenPdfBook(source)
+                workbook.ExportSheetToPdfStream("Width", output)
+            End Using
+            Using pdf = PdfDocument.Open(output.ToArray())
+                Dim words = pdf.GetPage(1).GetWords().ToDictionary(Function(word) word.Text, Function(word) word.Letters(0))
+                Assert.That(words("Strong").PointSize, [Is].EqualTo(16).Within(0.1))
+                For Each token In {"Slanted", "Both", "Default", "Bold", "Plain"}
+                    Assert.That(words(token).PointSize, [Is].EqualTo(10).Within(0.1), token)
+                Next
+                Assert.That(words("Strong").FontName, [Is].EqualTo(words("Bold").FontName))
+                Assert.That(words("Plain").FontName, [Is].EqualTo(words("Default").FontName))
+                Using face = SkiaSharp.SKFontManager.Default.MatchFamily("Arial", SkiaSharp.SKFontStyle.Normal)
+                    If String.Equals(face?.FamilyName, "Arial", StringComparison.OrdinalIgnoreCase) Then
+                        Assert.That(words("Strong").FontName, Does.Contain("Bold"))
+                        Assert.That(words("Slanted").FontName, Does.Contain("Italic").And.Not.Contain("Bold"))
+                        Assert.That(words("Both").FontName, Does.Contain("Bold").And.Contain("Italic"))
+                        Assert.That(words("Plain").FontName, Does.Not.Contain("Bold"))
+                    End If
+                End Using
+            End Using
+        End Using
+    End Sub
+
+    <TestCase("Arial")>
+    <TestCase("Helvetica")>
+    Public Sub ExportPdf_FitsUsingPrinterDigitAndRowMetrics(family As String)
+        Using face = SkiaSharp.SKFontManager.Default.MatchFamily("Arial", SkiaSharp.SKFontStyle.Normal)
+            If Not String.Equals(face?.FamilyName, "Arial", StringComparison.OrdinalIgnoreCase) Then Assert.Ignore("The reference uses Arial.")
+        End Using
+        Using source As New MemoryStream(), output As New MemoryStream()
+            Using document = SpreadsheetDocument.Create(source, SpreadsheetDocumentType.Workbook)
+                Dim workbook = document.AddWorkbookPart()
+                workbook.Workbook = New Workbook(New Sheets())
+                workbook.AddNewPart(Of WorkbookStylesPart)().Stylesheet = New Stylesheet(
+                    New Fonts(New Font(New FontName With {.Val = family}, New FontSize With {.Val = 10})),
+                    New CellStyleFormats(New CellFormat()), New CellFormats(New CellFormat()))
+                Dim sheet = AddPdfSheet(workbook, 1UI, "Fit",
+                    New Row(PdfText("A1", "Start")) With {.RowIndex = 1UI},
+                    New Row(PdfText("A2", "Next")) With {.RowIndex = 2UI},
+                    New Row(PdfText("M17", "Edge")) With {.RowIndex = 17UI},
+                    New Row(PdfText("A18", "Last")) With {.RowIndex = 18UI}).Worksheet
+                sheet.AddChild(New SheetProperties(New PageSetupProperties With {.FitToPage = True}))
+                sheet.GetFirstChild(Of SheetFormatProperties)().DefaultRowHeight = 36
+                sheet.GetFirstChild(Of SheetFormatProperties)().DefaultColumnWidth = 15
+                sheet.Append(New PageMargins With {.Left = 0.3125, .Right = 0.3125, .Top = 1.0625, .Bottom = 1.0625, .Header = 0.2, .Footer = 0.2},
+                    New PageSetup With {.PaperSize = 9UI, .Orientation = OrientationValues.Landscape, .FitToWidth = 1UI, .FitToHeight = 0UI})
+            End Using
+            source.Position = 0
+            Using workbook = OpenPdfBook(source)
+                workbook.ExportSheetToPdfStream("Fit", output)
+            End Using
+            Using pdf = PdfDocument.Open(output.ToArray())
+                Assert.That(pdf.NumberOfPages, [Is].EqualTo(2))
+                Dim words = pdf.GetPage(1).GetWords().ToDictionary(Function(word) word.Text)
+                Assert.That(words("Start").Letters(0).PointSize, [Is].EqualTo(7.4).Within(0.05))
+                Assert.That(words("Start").BoundingBox.Bottom - words("Next").BoundingBox.Bottom, [Is].EqualTo(25.8).Within(0.1))
+                Assert.That(words.ContainsKey("Edge"), [Is].True)
+                Assert.That(PageText(pdf, 2), Does.Contain("Last"))
+            End Using
+        End Using
+    End Sub
+
+    <TestCase(False, 3)>
+    <TestCase(True, 5)>
+    Public Sub ExportPdf_PreservesOuterAndSharedBordersAcrossNarrowColumns(populated As Boolean, expectedLines As Integer)
+        Using source As New MemoryStream(), output As New MemoryStream()
+            Using document = SpreadsheetDocument.Create(source, SpreadsheetDocumentType.Workbook)
+                Dim workbook = document.AddWorkbookPart()
+                workbook.Workbook = New Workbook(New Sheets())
+                Dim border As New Border(
+                    New LeftBorder(New Color With {.Indexed = 1UI}) With {.Style = BorderStyleValues.Thin},
+                    New RightBorder(New Color With {.Indexed = 1UI}) With {.Style = BorderStyleValues.Thin})
+                workbook.AddNewPart(Of WorkbookStylesPart)().Stylesheet = New Stylesheet(
+                    New Borders(border), New CellFormats(New CellFormat With {.BorderId = 0UI}),
+                    New Colors(New IndexedColors(New RgbColor With {.Rgb = "FF000000"}, New RgbColor With {.Rgb = "FF336699"})))
+                Dim row As New Row(PdfText("A1", "Left")) With {.RowIndex = 1UI}
+                For Each address In {"B1", "C1"}
+                    row.Append(If(populated, PdfText(address, "X"), New Cell With {.CellReference = address}))
+                Next
+                row.Append(PdfText("D1", "Right"))
+                Dim sheet = AddPdfSheet(workbook, 1UI, "Edges", row).Worksheet
+                sheet.AddChild(New Columns(New Column With {.Min = 2UI, .Max = 3UI, .Width = 0.14, .CustomWidth = True}))
+                sheet.Append(New PageMargins With {.Left = 0.5, .Right = 0.5, .Top = 0.5, .Bottom = 0.5, .Header = 0.2, .Footer = 0.2})
+            End Using
+            source.Position = 0
+            Using workbook = OpenPdfBook(source)
+                workbook.ExportSheetToPdfStream("Edges", output)
+            End Using
+            Using pdf = PdfDocument.Open(output.ToArray())
+                Dim lines = pdf.GetPage(1).Paths.Where(Function(path) path.IsStroked).ToArray()
+                Assert.That(lines.Length, [Is].EqualTo(expectedLines))
+                Dim xs = lines.Select(Function(path) path.GetBoundingRectangle().Value.Left).OrderBy(Function(x) x).ToArray()
+                Assert.That(xs.First(), [Is].EqualTo(36.48).Within(0.02))
+                Assert.That(xs.Last(), [Is].EqualTo(36 + 2 * 115.5 + 1.5 - 0.48).Within(0.02))
+                For Each line In lines
+                    Assert.That(line.LineWidth, [Is].EqualTo(0.96).Within(0.01))
+                    Dim rgb = line.StrokeColor.ToRGBValues()
+                    Assert.That(rgb.Item1, [Is].EqualTo(0.2).Within(0.01))
+                    Assert.That(rgb.Item2, [Is].EqualTo(0.4).Within(0.01))
+                    Assert.That(rgb.Item3, [Is].EqualTo(0.6).Within(0.01))
+                Next
+            End Using
+        End Using
+    End Sub
 
     <Test>
     Public Sub ExportPdf_DrawsEmbeddedHeaderPictureOnEveryPage()
