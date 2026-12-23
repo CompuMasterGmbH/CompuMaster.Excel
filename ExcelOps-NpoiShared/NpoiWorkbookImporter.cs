@@ -2,15 +2,20 @@
 using System.Text;
 using DocumentFormat.OpenXml.Spreadsheet;
 using NPOI.HSSF.Record;
+using NPOI.HSSF.Record.Crypto;
 using NPOI.HSSF.UserModel;
 using NPOI.SS.UserModel;
 using CellType = NPOI.SS.UserModel.CellType;
 
 namespace CompuMaster.Excel.ExcelOps;
 
-/// <summary>Controls how the XLS importer handles named functions and unreadable expressions.</summary>
+/// <summary>Configures XLS opening and formula import.</summary>
 public sealed class NpoiImportOptions
 {
+    /// <summary>Gets or sets the password used to open the source workbook.</summary>
+    /// <remarks>Null or empty means no password. The imported workbook does not inherit encryption.</remarks>
+    public string? PasswordForOpening { get; set; }
+
     /// <summary>Gets or sets the resource limits applied during import.</summary>
     public WorkbookImportLimits Limits { get; set; } = new();
 
@@ -40,34 +45,40 @@ public sealed class NpoiImportOptions
 public static class NpoiWorkbookImporter
 {
     /// <summary>Imports an XLS workbook from a file.</summary>
-    /// <param name="path">Path of an unencrypted BIFF8 workbook.</param>
-    /// <param name="options">Optional translation and fallback settings.</param>
+    /// <param name="path">Path of a BIFF8 workbook.</param>
+    /// <param name="options">Optional opening and conversion settings.</param>
     /// <returns>A disposable result that owns the target workbook.</returns>
+    /// <exception cref="FilePasswordProtectedMismatchException">The opening password is missing or incorrect.</exception>
     /// <exception cref="WorkbookImportLimitExceededException">The conversion exceeded an import limit.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
     public static WorkbookImportResult ImportWorkbook(string path, NpoiImportOptions? options = null)
     {
         options?.CancellationToken.ThrowIfCancellationRequested();
         using var input = File.OpenRead(path);
-        return ImportWorkbook(input, options);
+        return ImportCore(input, options, path);
     }
 
     /// <summary>Imports an XLS workbook from the stream's current position.</summary>
-    /// <param name="input">A readable stream containing an unencrypted BIFF8 workbook. The caller retains ownership.</param>
-    /// <param name="options">Optional translation and fallback settings.</param>
+    /// <param name="input">A readable stream containing a BIFF8 workbook. The caller retains ownership.</param>
+    /// <param name="options">Optional opening and conversion settings.</param>
     /// <returns>A disposable result that owns an independent workbook.</returns>
     /// <exception cref="NotSupportedException">A formula could not be rendered and fallback is disabled, or no visible worksheet is available.</exception>
+    /// <exception cref="FilePasswordProtectedMismatchException">The opening password is missing or incorrect.</exception>
     /// <exception cref="WorkbookImportLimitExceededException">The conversion exceeded an import limit.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
     public static WorkbookImportResult ImportWorkbook(Stream input, NpoiImportOptions? options = null)
+        => ImportCore(input, options, null);
+
+    private static WorkbookImportResult ImportCore(Stream input, NpoiImportOptions? options, string? path)
     {
         ArgumentNullException.ThrowIfNull(input);
         options ??= new NpoiImportOptions();
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         using var snapshot = new MemoryStream();
         var budget = new ImportBudget(options.Limits, options.CancellationToken);
+        var password = options.PasswordForOpening;
         budget.CopyInput(input, snapshot);
-        using var book = new HSSFWorkbook(snapshot, false);
+        using var book = OpenWorkbook(snapshot, password, path);
         budget.Sheets(book.NumberOfSheets);
         using var target = new WorkbookWriter(book.IsDate1904(), budget);
         // BIFF sheet references use indexes. Rename invalid sheet titles before rendering any formula.
@@ -118,6 +129,29 @@ public static class NpoiWorkbookImporter
             }
         }
         return target.Finish();
+    }
+
+    private static HSSFWorkbook OpenWorkbook(Stream snapshot, string? password, string? path)
+    {
+        // NPOI 2.7.7 uses thread-local state. Scope it to the synchronous constructor,
+        // even for calls without a password on a reused worker thread.
+        var previous = Biff8EncryptionKey.CurrentUserPassword;
+        try
+        {
+            Biff8EncryptionKey.CurrentUserPassword = string.IsNullOrEmpty(password) ? null : password;
+            return new HSSFWorkbook(snapshot, false);
+        }
+        // The same exception also describes a packaged workbook passed to the BIFF reader.
+        catch (NPOI.EncryptedDocumentException ex) when (ex.Message is
+            "Default password is invalid for salt/verifier/verifierHash" or
+            "Supplied password is invalid for salt/verifier/verifierHash")
+        {
+            throw new FilePasswordProtectedMismatchException(path, ex);
+        }
+        finally
+        {
+            Biff8EncryptionKey.CurrentUserPassword = previous;
+        }
     }
 
     private static void ImportCell(ICell cell, WorkbookWriter target, FormulaImport formulas)

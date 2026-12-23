@@ -7,9 +7,13 @@ using Cell = DocumentFormat.OpenXml.Spreadsheet.Cell;
 
 namespace CompuMaster.Excel.ExcelOps;
 
-/// <summary>Controls how the Cellwright importer handles unsupported formulas.</summary>
+/// <summary>Configures XLS opening and formula fallback.</summary>
 public sealed class CellwrightImportOptions
 {
+    /// <summary>Gets or sets the password used to open the source workbook.</summary>
+    /// <remarks>Null or empty means no password. The imported workbook does not inherit encryption.</remarks>
+    public string? PasswordForOpening { get; set; }
+
     /// <summary>Gets or sets the import limits, subject to Cellwright's own parser ceilings.</summary>
     public WorkbookImportLimits Limits { get; set; } = new();
 
@@ -26,18 +30,19 @@ public sealed class CellwrightImportOptions
 public static class CellwrightWorkbookImporter
 {
     /// <summary>Imports an XLS workbook from a file.</summary>
-    /// <param name="path">Path of an unencrypted XLS workbook.</param>
+    /// <param name="path">Path of an XLS workbook.</param>
     /// <param name="cancellationToken">Requests cancellation during conversion.</param>
     /// <returns>A disposable result that owns the target workbook.</returns>
     /// <exception cref="NotSupportedException">An expression requires unsupported array data or external links.</exception>
+    /// <exception cref="FilePasswordProtectedMismatchException">The opening password is missing or incorrect.</exception>
     /// <exception cref="WorkbookImportLimitExceededException">The conversion exceeded an import limit.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
     public static Task<WorkbookImportResult> ImportWorkbookAsync(string path, CancellationToken cancellationToken = default)
         => ImportWorkbookAsync(path, new CellwrightImportOptions(), cancellationToken);
 
     /// <inheritdoc cref="ImportWorkbookAsync(string, CancellationToken)"/>
-    /// <param name="path">Path of an unencrypted XLS workbook.</param>
-    /// <param name="options">Controls fallback to cached values for unsupported formulas.</param>
+    /// <param name="path">Path of an XLS workbook.</param>
+    /// <param name="options">Controls opening, resource limits and formula fallback.</param>
     /// <param name="cancellationToken">Requests cancellation during conversion.</param>
     /// <exception cref="NotSupportedException">An unsupported expression cannot be retained safely.</exception>
     public static async Task<WorkbookImportResult> ImportWorkbookAsync(string path, CellwrightImportOptions options,
@@ -45,7 +50,7 @@ public static class CellwrightWorkbookImporter
     {
         cancellationToken.ThrowIfCancellationRequested();
         using var input = File.OpenRead(path);
-        return await ImportWorkbookAsync(input, options, cancellationToken).ConfigureAwait(false);
+        return await ImportCoreAsync(input, options, path, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Imports an XLS workbook from the stream's current position.</summary>
@@ -54,6 +59,7 @@ public static class CellwrightWorkbookImporter
     /// <returns>A disposable result with Cellwright warnings and the first schema error, if any.</returns>
     /// <remarks>Counts describe the generated XLSX, including any styled empty cells. No recalculation is requested.</remarks>
     /// <exception cref="NotSupportedException">An expression requires unsupported array data or external links.</exception>
+    /// <exception cref="FilePasswordProtectedMismatchException">The opening password is missing or incorrect.</exception>
     /// <exception cref="WorkbookImportLimitExceededException">The conversion exceeded an import limit.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
     public static Task<WorkbookImportResult> ImportWorkbookAsync(Stream input, CancellationToken cancellationToken = default)
@@ -61,14 +67,19 @@ public static class CellwrightWorkbookImporter
 
     /// <inheritdoc cref="ImportWorkbookAsync(Stream, CancellationToken)"/>
     /// <param name="input">A readable XLS stream. The caller retains ownership.</param>
-    /// <param name="options">Controls fallback to cached values for unsupported formulas.</param>
+    /// <param name="options">Controls opening, resource limits and formula fallback.</param>
     /// <param name="cancellationToken">Requests cancellation during conversion.</param>
     /// <exception cref="NotSupportedException">An unsupported expression cannot be retained safely.</exception>
-    public static async Task<WorkbookImportResult> ImportWorkbookAsync(Stream input, CellwrightImportOptions options,
+    public static Task<WorkbookImportResult> ImportWorkbookAsync(Stream input, CellwrightImportOptions options,
         CancellationToken cancellationToken = default)
+        => ImportCoreAsync(input, options, null, cancellationToken);
+
+    private static async Task<WorkbookImportResult> ImportCoreAsync(Stream input, CellwrightImportOptions options,
+        string? path, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(options);
+        var password = options.PasswordForOpening;
         bool allowFallback = options.AllowCachedValueFallback;
         cancellationToken.ThrowIfCancellationRequested();
         var budget = new ImportBudget(options.Limits, cancellationToken);
@@ -88,10 +99,22 @@ public static class CellwrightWorkbookImporter
         using var buffer = budget.CreateOutput();
         try
         {
-            var book = await XlsWorkbook.LoadAsync(snapshot, new XlsLoadOptions { OnWarning = Warn, Budget = parserLimits }, cancellationToken)
-                .ConfigureAwait(false);
+            var settingsForLoad = new XlsLoadOptions
+            {
+                Password = string.IsNullOrEmpty(password) ? null : password,
+                OnWarning = Warn,
+                Budget = parserLimits
+            };
+            var book = await XlsWorkbook.LoadAsync(snapshot, settingsForLoad, cancellationToken).ConfigureAwait(false);
             await book.SaveAsync(buffer, new SaveOptions { LeaveOpen = true, OnWarning = Warn }, cancellationToken)
                 .ConfigureAwait(false);
+        }
+        // XlsFormatException also covers malformed data and unsupported package formats.
+        catch (XlsFormatException ex) when (ex.Message is
+            "The workbook is encrypted and needs a password." or
+            "The password does not open this workbook.")
+        {
+            throw new FilePasswordProtectedMismatchException(path, ex);
         }
         catch (DocumentLoadLimitException ex)
         {

@@ -81,6 +81,27 @@ internal sealed class ImportBudget
         return true;
     }
 
+    // Both BIFF and encrypted packages use a compound container. Only the latter
+    // need the Open XML password-work and ZIP limits before ExcelDataReader runs.
+    internal MemoryStream? OpenEncryptedPackage(MemoryStream snapshot, string? password, string? path)
+    {
+        if (!OfficePackageEncryption.IsCompoundFile(snapshot)) return null;
+        using (var input = new MemoryStream(snapshot.GetBuffer(), 0, (int)snapshot.Length, writable: false))
+        using (var root = OpenMcdf.RootStorage.Open(input, OpenMcdf.StorageModeFlags.LeaveOpen))
+        {
+            if (!root.TryOpenStream("EncryptedPackage", out var package)) return null;
+            package.Dispose();
+        }
+
+        CheckPackageSize(snapshot.Length);
+        var options = new ExcelDataOperationsOptions(ExcelDataOperationsOptions.WriteProtectionMode.ReadOnly)
+        {
+            PasswordForOpening = password
+        };
+        OfficeFileEncryption encryption = null!;
+        return OfficePackageEncryption.OpenPackage(snapshot, options, path, Limits.PackageLimits, ref encryption);
+    }
+
     internal void ValidatePackage(MemoryStream stream)
     {
         CheckPackageSize(stream.Length);

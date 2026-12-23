@@ -1,6 +1,7 @@
 ﻿using System.Text;
 using DocumentFormat.OpenXml.Spreadsheet;
 using ExcelDataReader;
+using ExcelDataReader.Exceptions;
 
 namespace CompuMaster.Excel.ExcelOps;
 
@@ -11,28 +12,46 @@ namespace CompuMaster.Excel.ExcelOps;
 public static class ExcelDataReaderWorkbookImporter
 {
     /// <summary>Imports worksheet values from an XLS, XLSB or XLSX file.</summary>
-    /// <param name="path">Path of an unencrypted workbook.</param>
+    /// <param name="path">Path of a workbook.</param>
     /// <returns>A disposable result that owns an independent workbook.</returns>
+    /// <exception cref="FilePasswordProtectedMismatchException">The opening password is missing or incorrect.</exception>
     /// <exception cref="WorkbookImportLimitExceededException">The conversion exceeded an import limit.</exception>
     public static WorkbookImportResult ImportValues(string path) => ImportValues(path, new WorkbookImportLimits());
 
     /// <inheritdoc cref="ImportValues(string)"/>
-    /// <param name="path">Path of an unencrypted workbook.</param>
+    /// <param name="path">Path of a workbook.</param>
     /// <param name="limits">Resource limits applied during import.</param>
     /// <param name="cancellationToken">Requests cancellation between reads and during mapping.</param>
+    /// <exception cref="FilePasswordProtectedMismatchException">The opening password is missing or incorrect.</exception>
     /// <exception cref="WorkbookImportLimitExceededException">The conversion exceeded an import limit.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
     public static WorkbookImportResult ImportValues(string path, WorkbookImportLimits limits,
         CancellationToken cancellationToken = default)
+        => ImportFile(path, null, limits, cancellationToken);
+
+    /// <inheritdoc cref="ImportValues(string, WorkbookImportLimits, CancellationToken)"/>
+    /// <summary>Imports stored values using an opening password for the source file.</summary>
+    /// <param name="path">Path of the source workbook.</param>
+    /// <param name="passwordForOpening">The source password. Null or empty means no password.</param>
+    /// <param name="limits">Optional resource limits applied during import.</param>
+    /// <param name="cancellationToken">Requests cancellation between reads and during mapping.</param>
+    /// <remarks>The imported workbook does not inherit encryption.</remarks>
+    public static WorkbookImportResult ImportValuesWithPassword(string path, string? passwordForOpening,
+        WorkbookImportLimits? limits = null, CancellationToken cancellationToken = default)
+        => ImportFile(path, passwordForOpening, limits ?? new WorkbookImportLimits(), cancellationToken);
+
+    private static WorkbookImportResult ImportFile(string path, string? password, WorkbookImportLimits limits,
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         using var input = File.OpenRead(path);
-        return ImportValues(input, limits, cancellationToken);
+        return ImportCore(input, path, password, limits, cancellationToken);
     }
 
     /// <summary>Imports worksheet values from the stream's current position.</summary>
     /// <param name="input">A readable workbook stream. The caller retains ownership.</param>
     /// <returns>A disposable result with a values-only warning and no formulas.</returns>
+    /// <exception cref="FilePasswordProtectedMismatchException">The opening password is missing or incorrect.</exception>
     /// <exception cref="WorkbookImportLimitExceededException">The conversion exceeded an import limit.</exception>
     public static WorkbookImportResult ImportValues(Stream input) => ImportValues(input, new WorkbookImportLimits());
 
@@ -40,20 +59,58 @@ public static class ExcelDataReaderWorkbookImporter
     /// <param name="input">A readable stream. The caller retains ownership.</param>
     /// <param name="limits">Resource limits applied during import.</param>
     /// <param name="cancellationToken">Requests cancellation between reads and during mapping.</param>
+    /// <exception cref="FilePasswordProtectedMismatchException">The opening password is missing or incorrect.</exception>
     /// <exception cref="WorkbookImportLimitExceededException">The conversion exceeded an import limit.</exception>
     /// <exception cref="OperationCanceledException">Cancellation was requested.</exception>
     public static WorkbookImportResult ImportValues(Stream input, WorkbookImportLimits limits,
         CancellationToken cancellationToken = default)
+        => ImportCore(input, null, null, limits, cancellationToken);
+
+    /// <inheritdoc cref="ImportValues(Stream, WorkbookImportLimits, CancellationToken)"/>
+    /// <summary>Imports stored values using an opening password from the current stream position.</summary>
+    /// <param name="input">A readable workbook stream.</param>
+    /// <param name="passwordForOpening">The source password. Null or empty means no password.</param>
+    /// <param name="limits">Optional resource limits applied during import.</param>
+    /// <param name="cancellationToken">Requests cancellation between reads and during mapping.</param>
+    /// <remarks>The caller retains the stream. The imported workbook does not inherit encryption.</remarks>
+    public static WorkbookImportResult ImportValuesWithPassword(Stream input, string? passwordForOpening,
+        WorkbookImportLimits? limits = null, CancellationToken cancellationToken = default)
+        => ImportCore(input, null, passwordForOpening, limits ?? new WorkbookImportLimits(), cancellationToken);
+
+    private static WorkbookImportResult ImportCore(Stream input, string? path, string? password,
+        WorkbookImportLimits limits, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(input);
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         using var snapshot = new MemoryStream();
         var budget = new ImportBudget(limits, cancellationToken);
         budget.CopyInput(input, snapshot);
-        // Detect a ZIP container by its bytes, including when a caller supplies a stream or a renamed file.
-        if (snapshot.Length >= 2 && snapshot.GetBuffer().AsSpan(0, 2).SequenceEqual("PK"u8))
-            budget.ValidatePackage(snapshot);
-        using var reader = ExcelReaderFactory.CreateReader(snapshot);
+        using var package = budget.OpenEncryptedPackage(snapshot, password, path);
+        try
+        {
+            var source = package ?? snapshot;
+            if (package != null || (source.Length >= 2 && source.GetBuffer().AsSpan(0, 2).SequenceEqual("PK"u8)))
+                budget.ValidatePackage(source);
+            var configuration = new ExcelReaderConfiguration
+            {
+                Password = package == null && !string.IsNullOrEmpty(password) ? password : null
+            };
+            using var reader = ExcelReaderFactory.CreateReader(source, configuration);
+            return MapValues(reader, budget, cancellationToken);
+        }
+        catch (InvalidPasswordException ex)
+        {
+            throw new FilePasswordProtectedMismatchException(path, ex);
+        }
+        finally
+        {
+            if (package != null) System.Security.Cryptography.CryptographicOperations.ZeroMemory(package.GetBuffer());
+        }
+    }
+
+    private static WorkbookImportResult MapValues(IExcelDataReader reader, ImportBudget budget,
+        CancellationToken cancellationToken)
+    {
         using var target = new WorkbookWriter(date1904: false, budget);
         target.Report.Add(new(WorkbookImportIssueKind.ValuesOnly,
             "Only stored values are available. Formula text, missing results and stale results cannot be identified. " +

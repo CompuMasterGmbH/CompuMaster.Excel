@@ -2,7 +2,9 @@
 
 Pass `WorkbookImportLimits` and a cancellation token to `ImportValues` to control the import. [Default limits and precautions for untrusted files](https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/XLS-IMPORT.md#import-limits-and-untrusted-input) apply to existing calls too.
 
-Read stored values from unencrypted XLS, XLSB or XLSX files with [ExcelDataReader](https://github.com/ExcelDataReader/ExcelDataReader) and edit them in an in-memory Open XML workbook on .NET 8 or later.
+Read stored values from XLS, XLSB or XLSX files with [ExcelDataReader](https://github.com/ExcelDataReader/ExcelDataReader) and edit them in an in-memory Open XML workbook on .NET 8 or later.
+
+Use `ExcelDataReaderWorkbookImporter.ImportValuesWithPassword(input, password)` for encrypted XLS, XLSB or XLSX files. The imported workbook starts without encryption. See [opening passwords and exceptions](https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/XLS-IMPORT.md#opening-passwords).
 
 ```csharp
 using CompuMaster.Excel.ExcelOps;
