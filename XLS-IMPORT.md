@@ -33,6 +33,34 @@ This example requires a conservative formula review. A values-only export delibe
 
 All importers accept a file or a stream, read from the current stream position, leave caller streams open and keep the result in memory. Dispose the result after editing or saving. No recalculation is requested during conversion. Editing cells with calculation disabled can leave stale values. Choose an appropriate recalculation policy for subsequent edits. The Open XML engine's [structural edit rules](ExcelOps-OpenXml/COMPATIBILITY.md) apply after conversion. Size the process for both input and output, isolate untrusted workbooks and restrict execution time and memory. Inspect formulas and links before opening the result in Excel. The report can contain sensitive formula text.
 
+### Opening passwords
+
+Choose one call for the source path or stream. Supply `password` from your application. Callers retain ownership of input streams.
+
+```csharp
+using CompuMaster.Excel.ExcelOps;
+
+using var result = NpoiWorkbookImporter.ImportWorkbook(input,
+    new NpoiImportOptions { PasswordForOpening = password });
+// For stored values from XLS, XLSB or XLSX instead:
+// using var result = ExcelDataReaderWorkbookImporter.ImportValuesWithPassword(input, password);
+// For Cellwright on .NET 10 or later:
+// using var result = await CellwrightWorkbookImporter.ImportWorkbookAsync(input,
+//     new CellwrightImportOptions { PasswordForOpening = password });
+```
+
+**The new workbook is unencrypted.** Set an output password separately if required. The opening password applies only to file encryption. It does not change worksheet or workbook editing restrictions. Null or empty means no password.
+
+The importers throw `FilePasswordProtectedMismatchException` for recognized missing or incorrect passwords. Check `InnerException` for the original failure. `FilePath` is available for path calls. Earlier versions surfaced reader exceptions directly. A damaged file or an unsupported encryption scheme can still raise a different exception.
+
+NPOI and Cellwright accept encrypted XLS within the limits of their BIFF readers. ExcelDataReader reads XLS directly. For encrypted XLSX and XLSB the adapter first uses the [Open XML package reader](ExcelOps-OpenXml/COMPATIBILITY.md#password-encrypted-workbooks) and applies the configured password-work and ZIP limits before reading stored values. The [format matrix](README.md#open-directly-with-an-editing-engine) describes the tested workbooks.
+
+#### Concurrent NPOI imports
+
+Use separate streams and options for each call. The adapter temporarily sets NPOI 2.7.7's thread-local XLS password only while opening the in-memory snapshot. It clears any inherited value for calls without a password and restores the caller's value even if opening fails.
+
+The importer reads stored BIFF formula tokens. Applications that also use NPOI directly should avoid parsing XLS and XLSX formula text concurrently. The [parser shares the spreadsheet version](https://github.com/nissl-lab/npoi/blob/c2fc4514a3bd3b4e53a74412b04c32c42c40a630/main/SS/Formula/FormulaParser.cs#L90-L113) across instances. In a separate test, `SUM(A:A)` sometimes used the other format's row limit. Treat the [built-in format list](https://github.com/nissl-lab/npoi/blob/c2fc4514a3bd3b4e53a74412b04c32c42c40a630/main/HSSF/UserModel/HSSFDataFormat.cs#L79-L82) as read-only. Changing it can affect subsequent imports in the same process.
+
 ### Import limits and untrusted input
 
 All overloads now use `WorkbookImportLimits`. Existing calls can fail on large workbooks that previously imported. The importer takes a snapshot of the settings before reading. Each numeric limit must be positive. Exceeding a limit stops the conversion without returning a partial workbook.

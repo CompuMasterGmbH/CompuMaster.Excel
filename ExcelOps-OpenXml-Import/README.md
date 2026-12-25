@@ -4,6 +4,8 @@
 
 Shared types for in-memory workbook imports on .NET 8 or later. Install a reader to create a `WorkbookImportResult`.
 
+Readers accept opening passwords for supported input formats. The imported workbook starts without encryption. See [opening passwords and exceptions](https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/XLS-IMPORT.md#opening-passwords).
+
 - `CompuMaster.Excel.NpoiApacheEdition` imports XLS cells and formulas with optional named-function translation.
 - `CompuMaster.Excel.ExcelDataReader` imports stored values from XLS, XLSB and XLSX.
 - `CompuMaster.Excel.Cellwright` converts XLS through Cellwright on .NET 10.

@@ -418,19 +418,19 @@ Opening a file and preserving its contents during conversion are separate requir
 
 ### Import into Open XML
 
-These entry points accept unencrypted files or streams. They have no password parameter. A dash means the importer does not offer that input format.
+All three importers accept paths and streams with optional [opening passwords](XLS-IMPORT.md#opening-passwords). The imported workbook starts without encryption. A dash means the importer does not offer that input format.
 
 | Importer | `.xls` | `.xlsb` | `.xlsx` | Entry point |
 | --- | --- | --- | --- | --- |
 | NPOI Apache Edition | BIFF8, including formulas | — | — | `NpoiWorkbookImporter.ImportWorkbook` |
-| ExcelDataReader | Stored values | Stored values | Stored values | `ExcelDataReaderWorkbookImporter.ImportValues` |
+| ExcelDataReader | Stored values | Stored values | Stored values | `ExcelDataReaderWorkbookImporter.ImportValues` or `ImportValuesWithPassword` |
 | Cellwright | Conversion to XLSX, including supported formulas | — | — | `CellwrightWorkbookImporter.ImportWorkbookAsync` |
 
 ### Open directly with an editing engine
 
 **Supported** means the engine opens the file directly. **Import only** means the [importer](#import-into-open-xml) converts it into a separate, editable Open XML workbook. All three importers use [CompuMaster.Excel.OpenXml.Import](ExcelOps-OpenXml-Import/README.md).
 
-The table describes opening the sample [workbooks](ExcelOpsTest/test_data) by **file path**. The protected files use the opening password `test`. **No password parameter** means the adapter cannot accept an opening password. For those rows, **(missing)** gives the observed exception when calling the adapter with the encrypted file. See [library support](#password-support-in-the-underlying-libraries) below.
+The table describes opening the sample [workbooks](ExcelOpsTest/test_data) by **file path**. The protected files use the opening password `test`. The importers preserve the original exception in `InnerException` when they identify a missing or incorrect opening password. See [library support](#password-support-in-the-underlying-libraries) below.
 
 | Engine or importer | `.xlsx` without password | `.xlsx` with missing/wrong password | `.xlsx` with correct password | `.xls` without password | `.xls` with missing/wrong password | `.xls` with correct password | `.xlsb` without password | `.xlsb` with missing/wrong password | `.xlsb` with correct password |
 |---|---|---|---|---|---|---|---|---|---|
@@ -441,15 +441,15 @@ The table describes opening the sample [workbooks](ExcelOpsTest/test_data) by **
 | [FreeSpire.Xls](ExcelOps-FreeSpireXls/README.md) | Supported | `FilePasswordProtectedMismatchException` | Supported | Supported | `FilePasswordProtectedMismatchException` | Supported | Supported | `FilePasswordProtectedMismatchException` | Supported |
 | [CompuMaster.Excel.OpenXml](ExcelOps-OpenXml/README.md) | Supported | `FilePasswordProtectedMismatchException` | [Supported encryption formats](ExcelOps-OpenXml/COMPATIBILITY.md#password-encrypted-workbooks) | `BinaryXlsFileNotSupportedException` | `BinaryXlsFileNotSupportedException` | `BinaryXlsFileNotSupportedException` | `BinaryXlsbFileNotSupportedException` | `BinaryXlsbFileNotSupportedException` | `BinaryXlsbFileNotSupportedException` |
 | [CompuMaster.Excel.ClosedXml](ExcelOps-ClosedXml/README.md) | Supported | `NotSupportedException` | `NotSupportedException` | `NotSupportedException` | `NotSupportedException` | `NotSupportedException` | `NotSupportedException` | `NotSupportedException` | `NotSupportedException` |
-| [CompuMaster.Excel.NpoiApacheEdition](ExcelOps-NpoiApacheEdition/README.md) | `OfficeXmlFileException` | XLS only | XLS only | **Import only** (BIFF8 with formulas) | `EncryptedDocumentException` (missing) | No password parameter | `OfficeXmlFileException` | XLS only | XLS only |
-| [CompuMaster.Excel.ExcelDataReader](ExcelOps-ExcelDataReader/README.md) | **Import only** (values) | `InvalidPasswordException` (missing) | No password parameter | **Import only** (values) | `InvalidPasswordException` (missing) | No password parameter | **Import only** (values) | `InvalidPasswordException` (missing) | No password parameter |
-| [CompuMaster.Excel.Cellwright](ExcelOps-Cellwright/README.md) | `XlsFormatException` | XLS only | XLS only | **Import only** (supported formulas and styles) | `XlsFormatException` (missing) | No password parameter | `XlsFormatException` | XLS only | XLS only |
+| [CompuMaster.Excel.NpoiApacheEdition](ExcelOps-NpoiApacheEdition/README.md) | `OfficeXmlFileException` | XLS only | XLS only | **Import only** (BIFF8 with formulas) | `FilePasswordProtectedMismatchException` | **Import only** (BIFF8 with formulas) | `OfficeXmlFileException` | XLS only | XLS only |
+| [CompuMaster.Excel.ExcelDataReader](ExcelOps-ExcelDataReader/README.md) | **Import only** (values) | `FilePasswordProtectedMismatchException` | **Import only** (values) | **Import only** (values) | `FilePasswordProtectedMismatchException` | **Import only** (values) | **Import only** (values) | `FilePasswordProtectedMismatchException` | **Import only** (values) |
+| [CompuMaster.Excel.Cellwright](ExcelOps-Cellwright/README.md) | `XlsFormatException` | XLS only | XLS only | **Import only** (supported formulas and styles) | `FilePasswordProtectedMismatchException` | **Import only** (supported formulas and styles) | `XlsFormatException` | XLS only | XLS only |
 
 **XLS only** means the adapter has no reader for that format. On the encrypted XLSB and XLSX samples, NPOI reports `EncryptedDocumentException` and Cellwright reports `XlsFormatException` when called without a password. Both exceptions can also indicate a different problem. Do not treat either type alone as proof of a wrong password.
 
 ### Password support in the underlying libraries
 
-On 22 December 2026 we tested the libraries directly on Windows with .NET 10. Each successful read with the correct password returned `OK` in A1. These results cover the sample files only. The ExcelOps import methods currently accept unencrypted input.
+On 22 December 2026 we tested the libraries directly on Windows with .NET 10. Each successful read with the correct password returned `OK` in A1. These results cover the sample files only. The adapters expose a subset of the library features listed here.
 
 | Library and entry point | Protected XLS | Protected XLSB | Protected XLSX |
 |---|---|---|---|

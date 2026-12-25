@@ -4,6 +4,8 @@ Set `CellwrightImportOptions.Limits` and pass a cancellation token to `ImportWor
 
 Convert legacy XLS files to editable Open XML workbooks in memory on .NET 10 or later using [Cellwright.Xls](https://www.nuget.org/packages/Cellwright.Xls/0.2.0) (Apache-2.0).
 
+Set `CellwrightImportOptions.PasswordForOpening` for encrypted XLS files. The imported workbook starts without encryption. See [opening passwords and exceptions](https://github.com/CompuMasterGmbH/CompuMaster.Excel/blob/main/XLS-IMPORT.md#opening-passwords).
+
 ```csharp
 using CompuMaster.Excel.ExcelOps;
 using static CompuMaster.Excel.ExcelOps.ExcelDataOperationsBase;
