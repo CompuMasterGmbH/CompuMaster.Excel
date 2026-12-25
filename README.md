@@ -428,19 +428,33 @@ These entry points accept unencrypted files or streams. They have no password pa
 
 ### Open directly with an editing engine
 
-**Supported** means the engine opens the file directly. **Import only** means the [importer](#import-into-open-xml) converts the file into a separate, editable Open XML workbook. The three importers share [CompuMaster.Excel.OpenXml.Import](ExcelOps-OpenXml-Import/README.md) and accept only unencrypted input. None of their import methods takes a password.
+**Supported** means the engine opens the file directly. **Import only** means the [importer](#import-into-open-xml) converts it into a separate, editable Open XML workbook. All three importers use [CompuMaster.Excel.OpenXml.Import](ExcelOps-OpenXml-Import/README.md).
 
-The exception names describe the editing engines' behavior with the static test workbooks. Their opening password is `test` when encrypted.
+The table describes opening the sample [workbooks](ExcelOpsTest/test_data) by **file path**. The protected files use the opening password `test`. **No password parameter** means the adapter cannot accept an opening password. For those rows, **(missing)** gives the observed exception when calling the adapter with the encrypted file. See [library support](#password-support-in-the-underlying-libraries) below.
 
 | Engine or importer | `.xlsx` without password | `.xlsx` with missing/wrong password | `.xlsx` with correct password | `.xls` without password | `.xls` with missing/wrong password | `.xls` with correct password | `.xlsb` without password | `.xlsb` with missing/wrong password | `.xlsb` with correct password |
 |---|---|---|---|---|---|---|---|---|---|
-| Microsoft Excel | Supported | `FilePasswordProtectedMismatchException` | Supported | Supported | `FilePasswordProtectedMismatchException` | Supported | Supported | `FilePasswordProtectedMismatchException` | Supported |
-| EPPlus 4 / Free FixCalcs | Supported | `FilePasswordProtectedMismatchException` | Supported | `BinaryXlsFileNotSupportedException` | `BinaryXlsFileNotSupportedException` | `BinaryXlsFileNotSupportedException` | `BinaryXlsbFileNotSupportedException` | `FilePasswordProtectedMismatchException` | `BinaryXlsbFileNotSupportedException` |
-| EPPlus Polyform | Supported | `FilePasswordProtectedMismatchException` | Supported | `BinaryXlsFileNotSupportedException` | `BinaryXlsFileNotSupportedException` | `BinaryXlsFileNotSupportedException` | `BinaryXlsbFileNotSupportedException` | `FilePasswordProtectedMismatchException` | `BinaryXlsbFileNotSupportedException` |
-| Spire.Xls | Supported | `FilePasswordProtectedMismatchException` | Supported | Supported | `FilePasswordProtectedMismatchException` | Supported | Supported | `FilePasswordProtectedMismatchException` | Supported |
-| FreeSpire.Xls | Supported | `FilePasswordProtectedMismatchException` | Supported | Supported | `FilePasswordProtectedMismatchException` | Supported | Supported | `FilePasswordProtectedMismatchException` | Supported |
-| CompuMaster.Excel.OpenXml | Supported | `FilePasswordProtectedMismatchException` | [Supported encryption formats](ExcelOps-OpenXml/COMPATIBILITY.md#password-encrypted-workbooks) | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported |
-| CompuMaster.Excel.ClosedXml | Supported | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported |
-| [CompuMaster.Excel.NpoiApacheEdition](ExcelOps-NpoiApacheEdition/README.md) | Unsupported | Unsupported | Unsupported | **Import only** (BIFF8 with formulas) | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported |
-| [CompuMaster.Excel.ExcelDataReader](ExcelOps-ExcelDataReader/README.md) | **Import only** (values) | Unsupported | Unsupported | **Import only** (values) | Unsupported | Unsupported | **Import only** (values) | Unsupported | Unsupported |
-| [CompuMaster.Excel.Cellwright](ExcelOps-Cellwright/README.md) | Unsupported | Unsupported | Unsupported | **Import only** (supported formulas and styles) | Unsupported | Unsupported | Unsupported | Unsupported | Unsupported |
+| [Microsoft Excel](ExcelOps-MicrosoftExcel/README.md) | Supported | `FilePasswordProtectedMismatchException` | Supported | Supported | `FilePasswordProtectedMismatchException` | Supported | Supported | `FilePasswordProtectedMismatchException` | Supported |
+| [EPPlus 4 / Free FixCalcs](ExcelOps-EpplusFreeFixCalcsEdition/README.md) | Supported | `FilePasswordProtectedMismatchException` | Supported | `BinaryXlsFileNotSupportedException` | `BinaryXlsFileNotSupportedException` | `BinaryXlsFileNotSupportedException` | `BinaryXlsbFileNotSupportedException` | `FilePasswordProtectedMismatchException` | `BinaryXlsbFileNotSupportedException` |
+| [EPPlus Polyform](ExcelOps-EpplusPolyform/README.md) | Supported | `FilePasswordProtectedMismatchException` | Supported | `BinaryXlsFileNotSupportedException` | `BinaryXlsFileNotSupportedException` | `BinaryXlsFileNotSupportedException` | `BinaryXlsbFileNotSupportedException` | `FilePasswordProtectedMismatchException` | `BinaryXlsbFileNotSupportedException` |
+| [Spire.Xls](ExcelOps-SpireXls/README.md) | Supported | `FilePasswordProtectedMismatchException` | Supported | Supported | `FilePasswordProtectedMismatchException` | Supported | Supported | `FilePasswordProtectedMismatchException` | Supported |
+| [FreeSpire.Xls](ExcelOps-FreeSpireXls/README.md) | Supported | `FilePasswordProtectedMismatchException` | Supported | Supported | `FilePasswordProtectedMismatchException` | Supported | Supported | `FilePasswordProtectedMismatchException` | Supported |
+| [CompuMaster.Excel.OpenXml](ExcelOps-OpenXml/README.md) | Supported | `FilePasswordProtectedMismatchException` | [Supported encryption formats](ExcelOps-OpenXml/COMPATIBILITY.md#password-encrypted-workbooks) | `BinaryXlsFileNotSupportedException` | `BinaryXlsFileNotSupportedException` | `BinaryXlsFileNotSupportedException` | `BinaryXlsbFileNotSupportedException` | `BinaryXlsbFileNotSupportedException` | `BinaryXlsbFileNotSupportedException` |
+| [CompuMaster.Excel.ClosedXml](ExcelOps-ClosedXml/README.md) | Supported | `NotSupportedException` | `NotSupportedException` | `NotSupportedException` | `NotSupportedException` | `NotSupportedException` | `NotSupportedException` | `NotSupportedException` | `NotSupportedException` |
+| [CompuMaster.Excel.NpoiApacheEdition](ExcelOps-NpoiApacheEdition/README.md) | `OfficeXmlFileException` | XLS only | XLS only | **Import only** (BIFF8 with formulas) | `EncryptedDocumentException` (missing) | No password parameter | `OfficeXmlFileException` | XLS only | XLS only |
+| [CompuMaster.Excel.ExcelDataReader](ExcelOps-ExcelDataReader/README.md) | **Import only** (values) | `InvalidPasswordException` (missing) | No password parameter | **Import only** (values) | `InvalidPasswordException` (missing) | No password parameter | **Import only** (values) | `InvalidPasswordException` (missing) | No password parameter |
+| [CompuMaster.Excel.Cellwright](ExcelOps-Cellwright/README.md) | `XlsFormatException` | XLS only | XLS only | **Import only** (supported formulas and styles) | `XlsFormatException` (missing) | No password parameter | `XlsFormatException` | XLS only | XLS only |
+
+**XLS only** means the adapter has no reader for that format. On the encrypted XLSB and XLSX samples, NPOI reports `EncryptedDocumentException` and Cellwright reports `XlsFormatException` when called without a password. Both exceptions can also indicate a different problem. Do not treat either type alone as proof of a wrong password.
+
+### Password support in the underlying libraries
+
+On 22 December 2026 we tested the libraries directly on Windows with .NET 10. Each successful read with the correct password returned `OK` in A1. These results cover the sample files only. The ExcelOps import methods currently accept unencrypted input.
+
+| Library and entry point | Protected XLS | Protected XLSB | Protected XLSX |
+|---|---|---|---|
+| NPOI 2.7.7 · `WorkbookFactory.Create(stream, password)` | Read | `XLSBUnsupportedException` | Read |
+| ExcelDataReader 3.9.0 · `ExcelReaderConfiguration.Password` | Read | Read | Read |
+| Cellwright.Xls 0.2.0 · `Spreadsheet.LoadAsync` with `XlsLoadOptions.Password` | Read | Read | Read |
+
+The NPOI adapter uses `HSSFWorkbook` and the Cellwright adapter uses `XlsWorkbook.LoadAsync`. Both target legacy XLS. For supported encrypted XLSX files, use [Open XML with `PasswordForOpening`](ExcelOps-OpenXml/COMPATIBILITY.md#password-encrypted-workbooks).
